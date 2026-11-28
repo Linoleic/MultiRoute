@@ -9,8 +9,10 @@ import android.os.Bundle
 import android.os.Binder
 import kotlinx.coroutines.runBlocking
 import com.multiroute.model.CHANNEL_DEFAULT
+import com.multiroute.util.ChannelFailoverResolver
 import com.multiroute.util.RouteRuleBuilder
 import com.multiroute.util.SuHelper
+import org.json.JSONObject
 
 /**
  * A rule target: the display key (`pkg` for the primary user, `pkg@<userId>` for an OEM clone space
@@ -89,6 +91,76 @@ class RouteConfigProvider : ContentProvider() {
         // Secondary SIM data channel auto-start preferences (off by default).
         const val KEY_SECONDARY_CELLULAR_AUTO_START = "secondary_cellular_auto_start"
         const val KEY_SECONDARY_CELLULAR_PREFERRED_MODE = "secondary_cellular_preferred_mode"
+
+        // Per-channel failover backup target map (JSON object) and optional foreground RTT auto-probe (off by default).
+        const val KEY_CHANNEL_BACKUP_MAP = "channel_backup_map"
+        const val KEY_CHANNEL_HEALTH_AUTO_PROBE = "channel_health_auto_probe"
+
+        fun parseChannelBackupMapJson(raw: String?): Map<String, String> {
+            if (raw.isNullOrBlank()) return emptyMap()
+            return try {
+                val obj = JSONObject(raw)
+                val parsed = LinkedHashMap<String, String>()
+                obj.keys().forEach { key ->
+                    val value = obj.optString(key)
+                    if (key.isNotBlank() && value.isNotBlank()) {
+                        parsed[key] = value
+                    }
+                }
+                ChannelFailoverResolver.sanitizeBackupMap(parsed)
+            } catch (_: Exception) {
+                emptyMap()
+            }
+        }
+
+        fun encodeChannelBackupMapJson(map: Map<String, String>): String {
+            val sanitized = ChannelFailoverResolver.sanitizeBackupMap(map)
+            val obj = JSONObject()
+            sanitized.toSortedMap().forEach { (k, v) -> obj.put(k, v) }
+            return obj.toString()
+        }
+
+        fun getChannelBackupMap(context: Context): Map<String, String> {
+            val sp = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            return parseChannelBackupMapJson(sp.getString(KEY_CHANNEL_BACKUP_MAP, null))
+        }
+
+        fun setChannelBackupMap(context: Context, map: Map<String, String>) {
+            val sp = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            val sanitized = ChannelFailoverResolver.sanitizeBackupMap(map)
+            if (sanitized.isEmpty()) {
+                sp.edit().remove(KEY_CHANNEL_BACKUP_MAP).apply()
+            } else {
+                sp.edit().putString(KEY_CHANNEL_BACKUP_MAP, encodeChannelBackupMapJson(sanitized)).apply()
+            }
+        }
+
+        fun setChannelBackup(context: Context, sourceChannel: String, backupChannel: String?): Boolean {
+            if (!ChannelFailoverResolver.isValidBackupTarget(sourceChannel)) return false
+            val current = getChannelBackupMap(context).toMutableMap()
+            if (backupChannel.isNullOrBlank() || backupChannel == CHANNEL_DEFAULT) {
+                current.remove(sourceChannel)
+                setChannelBackupMap(context, current)
+                return true
+            }
+            if (!ChannelFailoverResolver.isValidBackupTarget(backupChannel)) return false
+            if (ChannelFailoverResolver.wouldCreateCycle(current, sourceChannel, backupChannel)) {
+                return false
+            }
+            current[sourceChannel] = backupChannel
+            setChannelBackupMap(context, current)
+            return true
+        }
+
+        fun isChannelHealthAutoProbeEnabled(context: Context): Boolean {
+            val sp = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            return sp.getBoolean(KEY_CHANNEL_HEALTH_AUTO_PROBE, false)
+        }
+
+        fun setChannelHealthAutoProbeEnabled(context: Context, enabled: Boolean) {
+            context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                .edit().putBoolean(KEY_CHANNEL_HEALTH_AUTO_PROBE, enabled).apply()
+        }
 
         fun isSecondaryCellularAutoStartEnabled(context: Context): Boolean {
             val sp = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)

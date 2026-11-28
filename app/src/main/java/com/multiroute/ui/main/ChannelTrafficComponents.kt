@@ -45,6 +45,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.multiroute.R
+import com.multiroute.util.ChannelHealthStatus
+import com.multiroute.util.ChannelHealthTier
 import com.multiroute.util.ChannelTrafficStats
 import com.multiroute.util.ChannelTrafficTracker
 import com.multiroute.util.TrafficPoint
@@ -65,6 +67,114 @@ internal fun ObserveChannelTraffic(viewModel: MainScreenViewModel) {
         lifecycle.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             viewModel.observeChannelTraffic()
         }
+    }
+}
+
+/**
+ * Runs periodic 0-byte HTTP 204 RTT health probes ONLY while the user has explicitly opted in
+ * and the Channels tab is visible in the foreground. Zero outbound traffic when disabled.
+ */
+@Composable
+internal fun ObserveChannelHealth(viewModel: MainScreenViewModel, enabled: Boolean) {
+    if (!enabled) return
+    val lifecycle = LocalLifecycleOwner.current
+    LaunchedEffect(lifecycle, viewModel, enabled) {
+        lifecycle.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            viewModel.observeChannelHealth()
+        }
+    }
+}
+
+@Composable
+internal fun ChannelHealthBadge(
+    status: ChannelHealthStatus,
+    modifier: Modifier = Modifier
+) {
+    val dotColor = when (status.tier) {
+        ChannelHealthTier.GOOD -> Color(0xFF2E7D32)
+        ChannelHealthTier.FAIR -> Color(0xFFB26A00)
+        ChannelHealthTier.POOR -> MaterialTheme.colorScheme.error
+    }
+    val containerColor = when (status.tier) {
+        ChannelHealthTier.GOOD -> Color(0xFF2E7D32).copy(alpha = 0.14f)
+        ChannelHealthTier.FAIR -> Color(0xFFB26A00).copy(alpha = 0.14f)
+        ChannelHealthTier.POOR -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)
+    }
+    val label = if (status.lastSucceeded && status.latestRttMs != null) {
+        stringResource(R.string.channel_health_rtt_ms, status.latestRttMs)
+    } else {
+        stringResource(R.string.channel_health_no_internet)
+    }
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(6.dp),
+        color = containerColor
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .background(dotColor, CircleShape)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = dotColor,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
+}
+
+@Composable
+internal fun ChannelHealthInlineSummary(
+    status: ChannelHealthStatus,
+    modifier: Modifier = Modifier
+) {
+    val tierText = when (status.tier) {
+        ChannelHealthTier.GOOD -> stringResource(R.string.channel_health_tier_good)
+        ChannelHealthTier.FAIR -> stringResource(R.string.channel_health_tier_fair)
+        ChannelHealthTier.POOR -> stringResource(R.string.channel_health_tier_poor)
+    }
+    val avgText = status.averageRttMs?.let { stringResource(R.string.channel_health_rtt_ms, it) } ?: "--"
+    val rangeText = if (status.minRttMs != null && status.maxRttMs != null) {
+        "${status.minRttMs}–${status.maxRttMs} ms"
+    } else {
+        "--"
+    }
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = stringResource(R.string.channel_health_section),
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            ChannelHealthBadge(status = status)
+        }
+        Text(
+            text = stringResource(
+                R.string.channel_health_stats_line,
+                tierText,
+                avgText,
+                rangeText,
+                status.successRatePercent,
+                status.sampleCount
+            ),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 

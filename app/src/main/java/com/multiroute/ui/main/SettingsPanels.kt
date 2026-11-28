@@ -503,6 +503,30 @@ internal fun NetworkSettingsPanel(uiState: MainUiState, viewModel: MainScreenVie
                     )
                 }
             }
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(com.multiroute.R.string.settings_health_auto_probe),
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
+                    )
+                    Text(
+                        text = stringResource(com.multiroute.R.string.settings_health_auto_probe_desc),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.outline
+                    )
+                }
+                Switch(
+                    checked = uiState.isChannelHealthAutoProbeEnabled,
+                    onCheckedChange = { viewModel.toggleChannelHealthAutoProbe() }
+                )
+            }
         }
     }
 }

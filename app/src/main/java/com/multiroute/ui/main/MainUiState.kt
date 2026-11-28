@@ -85,6 +85,9 @@ data class ChannelProbeUiState(
     val testResults: Map<String, String> = emptyMap(),
     val isTesting: Boolean = false,
     val isTestingSingleChannel: Boolean = false,
+    val isProbingHealth: Boolean = false,
+    val channelBackups: Map<String, String> = emptyMap(),
+    val activeFailovers: Map<String, String> = emptyMap(),
     val testServerConfig: TestServerConfig = TestServerConfig()
 )
 
@@ -138,6 +141,7 @@ data class SystemEnvUiState(
     val isAutoFailoverEnabled: Boolean = true,
     val failoverHoldOffSeconds: Int = 3,
     val isFailoverProbeInternet: Boolean = true,
+    val isChannelHealthAutoProbeEnabled: Boolean = false,
     val diagnosticInfo: DiagnosticInfo? = null,
     val transparentProxyDiagnostics: TransparentProxyDiagnostics? = null,
     val isEnvironmentRefreshing: Boolean = false,
@@ -189,6 +193,9 @@ data class MainUiState(
     val testResults: Map<String, String> get() = channelProbe.testResults
     val isTesting: Boolean get() = channelProbe.isTesting
     val isTestingSingleChannel: Boolean get() = channelProbe.isTestingSingleChannel
+    val isProbingHealth: Boolean get() = channelProbe.isProbingHealth
+    val channelBackups: Map<String, String> get() = channelProbe.channelBackups
+    val activeFailovers: Map<String, String> get() = channelProbe.activeFailovers
     val testServerConfig: TestServerConfig get() = channelProbe.testServerConfig
 
     // Scenario profiles
@@ -230,6 +237,7 @@ data class MainUiState(
     val isAutoFailoverEnabled: Boolean get() = env.isAutoFailoverEnabled
     val failoverHoldOffSeconds: Int get() = env.failoverHoldOffSeconds
     val isFailoverProbeInternet: Boolean get() = env.isFailoverProbeInternet
+    val isChannelHealthAutoProbeEnabled: Boolean get() = env.isChannelHealthAutoProbeEnabled
     val diagnosticInfo: DiagnosticInfo? get() = env.diagnosticInfo
 
     internal fun mayBypassTransparentProxy(channel: NetworkChannel): Boolean =

@@ -16,7 +16,9 @@ import com.multiroute.model.NetworkChannel
 import com.multiroute.model.ScenarioTrigger
 import com.multiroute.model.ScenarioVpnCondition
 import com.multiroute.tile.TileRefreshHelper
+import com.multiroute.util.ChannelHealthStatus
 import com.multiroute.util.ChannelTrafficStats
+import com.multiroute.util.SuHelper
 import com.multiroute.wifi.DualWifiManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -57,6 +59,9 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     private val _channelTraffic = MutableStateFlow<Map<String, ChannelTrafficStats>>(emptyMap())
     val channelTraffic: StateFlow<Map<String, ChannelTrafficStats>> = _channelTraffic.asStateFlow()
 
+    private val _channelHealth = MutableStateFlow<Map<String, ChannelHealthStatus>>(emptyMap())
+    val channelHealth: StateFlow<Map<String, ChannelHealthStatus>> = _channelHealth.asStateFlow()
+
     internal val proxyUpstream = ProxyUpstreamController(application, viewModelScope, { _uiState.value.channels }) {
         refreshTransparentProxyDiagnostics(force = true)
     }
@@ -68,6 +73,7 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
             uiStateFlow = _uiState,
             cellularControlStateFlow = _cellularControlState,
             channelTrafficFlow = _channelTraffic,
+            channelHealthFlow = _channelHealth,
             onRefreshScenario = { scenarioDelegate.refreshScenarioState() }
         )
     }
@@ -118,6 +124,13 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
                 scenarioDelegate.refreshScenarioState()
             }
         }
+        viewModelScope.launch {
+            SuHelper.activeFailoverMap.collect { failovers ->
+                _uiState.update { state ->
+                    state.copy(channelProbe = state.channelProbe.copy(activeFailovers = failovers))
+                }
+            }
+        }
         envDelegate.loadTestServerConfig()
         envDelegate.refreshEnvironment()
         envDelegate.registerNetworkCallbacks()
@@ -141,6 +154,12 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
 
     // ------------------------------------------------------------------ Cellular Control
     suspend fun observeChannelTraffic() = envDelegate.observeChannelTraffic()
+    suspend fun observeChannelHealth() = envDelegate.observeChannelHealth()
+    fun probeChannelsHealthNow() = envDelegate.probeChannelsHealthNow()
+    fun probeSingleChannelHealth(channel: NetworkChannel) = envDelegate.probeSingleChannelHealth(channel)
+    fun toggleChannelHealthAutoProbe() = envDelegate.toggleChannelHealthAutoProbe()
+    fun setChannelBackup(sourceChannelId: String, backupChannelId: String?) =
+        envDelegate.setChannelBackup(sourceChannelId, backupChannelId)
     suspend fun refreshCellularControlState() = envDelegate.refreshCellularControlState()
     fun setCellularDetailsExpanded(expanded: Boolean) = envDelegate.setCellularDetailsExpanded(expanded)
     fun setCellularPreferredMode(mode: Int) = envDelegate.setCellularPreferredMode(mode)

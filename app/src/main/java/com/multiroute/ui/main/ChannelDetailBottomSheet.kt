@@ -24,6 +24,7 @@ import com.multiroute.R
 import com.multiroute.model.AppItem
 import com.multiroute.model.NetworkChannel
 import com.multiroute.ui.wifi.hotspotBandLabel
+import com.multiroute.util.ChannelHealthStatus
 import com.multiroute.util.ChannelTrafficStats
 import com.multiroute.util.HotspotHookState
 import com.multiroute.util.HotspotUpstreamPolicy
@@ -44,6 +45,10 @@ internal fun ChannelDetailBottomSheet(
     testResult: String?,
     isTestingSingle: Boolean,
     trafficFlow: StateFlow<Map<String, ChannelTrafficStats>>? = null,
+    healthStatus: ChannelHealthStatus? = null,
+    isProbingHealth: Boolean = false,
+    backupTarget: String? = null,
+    activeFailoverTarget: String? = null,
     testServerName: String = "",
     testServerUrl: String = "",
     mayBypassTransparentProxy: Boolean = false,
@@ -52,6 +57,8 @@ internal fun ChannelDetailBottomSheet(
     onChangeHotspotUpstream: (() -> Unit)? = null,
     onOpenHotspotSettings: (() -> Unit)? = null,
     onChangeVpnUpstream: (() -> Unit)? = null,
+    onProbeHealth: (() -> Unit)? = null,
+    onChangeBackupChannel: (() -> Unit)? = null,
     onTestChannel: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -71,6 +78,10 @@ internal fun ChannelDetailBottomSheet(
             testResult = testResult,
             isTestingSingle = isTestingSingle,
             trafficFlow = trafficFlow,
+            healthStatus = healthStatus,
+            isProbingHealth = isProbingHealth,
+            backupTarget = backupTarget,
+            activeFailoverTarget = activeFailoverTarget,
             testServerName = testServerName,
             testServerUrl = testServerUrl,
             mayBypassTransparentProxy = mayBypassTransparentProxy,
@@ -80,6 +91,8 @@ internal fun ChannelDetailBottomSheet(
             onOpenHotspotSettings = onOpenHotspotSettings,
             showCloseButton = true,
             onChangeVpnUpstream = onChangeVpnUpstream,
+            onProbeHealth = onProbeHealth,
+            onChangeBackupChannel = onChangeBackupChannel,
             onTestChannel = onTestChannel,
             onDismiss = onDismiss
         )
@@ -98,6 +111,10 @@ internal fun ChannelDetailContent(
     testResult: String?,
     isTestingSingle: Boolean,
     trafficFlow: StateFlow<Map<String, ChannelTrafficStats>>? = null,
+    healthStatus: ChannelHealthStatus? = null,
+    isProbingHealth: Boolean = false,
+    backupTarget: String? = null,
+    activeFailoverTarget: String? = null,
     testServerName: String = "",
     testServerUrl: String = "",
     mayBypassTransparentProxy: Boolean = false,
@@ -108,6 +125,8 @@ internal fun ChannelDetailContent(
     showCloseButton: Boolean = true,
     modifier: Modifier = Modifier,
     onChangeVpnUpstream: (() -> Unit)? = null,
+    onProbeHealth: (() -> Unit)? = null,
+    onChangeBackupChannel: (() -> Unit)? = null,
     onTestChannel: () -> Unit,
     onDismiss: () -> Unit = {}
 ) {
@@ -324,6 +343,31 @@ internal fun ChannelDetailContent(
                         label = stringResource(com.multiroute.R.string.ui_metered),
                         value = if (channel.isMetered) stringResource(com.multiroute.R.string.ui_metered_yes) else stringResource(com.multiroute.R.string.ui_metered_no)
                     )
+                    if (!channel.isHotspot) {
+                        val ctx = LocalContext.current
+                        val backupDisplay = if (backupTarget.isNullOrBlank()) {
+                            stringResource(com.multiroute.R.string.channel_backup_default)
+                        } else {
+                            channels.firstOrNull { it.id == backupTarget || it.interfaceName == backupTarget }
+                                ?.let { NetworkUtils.channelLabel(ctx, it) }
+                                ?: NetworkUtils.savedTargetLabel(ctx, backupTarget)
+                        }
+                        DetailPropertyRow(
+                            label = stringResource(com.multiroute.R.string.channel_backup_label),
+                            value = backupDisplay,
+                            onChange = onChangeBackupChannel
+                        )
+                        if (activeFailoverTarget != null) {
+                            val activeLabel = channels.firstOrNull {
+                                it.id == activeFailoverTarget || it.interfaceName == activeFailoverTarget
+                            }?.let { NetworkUtils.channelLabel(ctx, it) } ?: activeFailoverTarget
+                            Text(
+                                text = stringResource(com.multiroute.R.string.channel_failover_active_note, activeLabel),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.tertiary
+                            )
+                        }
+                    }
                 }
             }
 
@@ -403,7 +447,7 @@ internal fun ChannelDetailContent(
                 }
             }
 
-            // 3. 通道独立公网出口测试
+            // 3. 通道连通与出口诊断（统一卡片）
             Text(
                 text = stringResource(com.multiroute.R.string.ui_egress_diag),
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
@@ -455,6 +499,11 @@ internal fun ChannelDetailContent(
                         modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        if (healthStatus != null) {
+                            ChannelHealthInlineSummary(status = healthStatus)
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                        }
+
                         if (testResult != null) {
                             val isFailed = NetworkUtils.isFailure(testResult)
                             Surface(
@@ -515,7 +564,7 @@ internal fun ChannelDetailContent(
 
                         Button(
                             onClick = onTestChannel,
-                            enabled = !isTestingSingle,
+                            enabled = !isTestingSingle && !isProbingHealth,
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(10.dp)
                         ) {
@@ -530,6 +579,30 @@ internal fun ChannelDetailContent(
                                 Icon(painterResource(R.drawable.ic_symbol_travel_explore), contentDescription = null)
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(stringResource(com.multiroute.R.string.ui_test_channel_egress, channel.interfaceName))
+                            }
+                        }
+
+                        if (onProbeHealth != null) {
+                            OutlinedButton(
+                                onClick = onProbeHealth,
+                                enabled = !isProbingHealth && !isTestingSingle,
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                if (isProbingHealth) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                } else {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_symbol_speed),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(stringResource(com.multiroute.R.string.channel_health_quick_204))
                             }
                         }
                     }

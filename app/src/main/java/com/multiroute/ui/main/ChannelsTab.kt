@@ -42,6 +42,8 @@ import com.multiroute.model.CHANNEL_DEFAULT
 import com.multiroute.model.NetworkChannel
 import com.multiroute.theme.AppMotion
 import com.multiroute.theme.RoutingDimensions
+import com.multiroute.util.ChannelFailoverResolver
+import com.multiroute.util.ChannelHealthStatus
 import com.multiroute.util.ChannelTrafficStats
 import com.multiroute.util.NetworkUtils
 import com.multiroute.wifi.DualWifiManager
@@ -64,6 +66,7 @@ fun ChannelsTab(
     val cellularState by viewModel.cellularControlState.collectAsState()
     ObserveNetworkManagement(viewModel)
     ObserveChannelTraffic(viewModel)
+    ObserveChannelHealth(viewModel, uiState.isChannelHealthAutoProbeEnabled)
     LaunchedEffect(dualWifiStatus.isHotspotEnabled, dualWifiStatus.hotspotIface) {
         val hasHotspotChannel = uiState.channels.any { it.isHotspot }
         val activeIface = uiState.channels.firstOrNull { it.isHotspot }?.interfaceName
@@ -101,6 +104,7 @@ fun ChannelsTab(
     var showProxyPicker by rememberSaveable { mutableStateOf(false) }
     var showProxySetup by rememberSaveable { mutableStateOf(false) }
     var showHotspotPicker by rememberSaveable { mutableStateOf(false) }
+    var backupSourceChannel by remember { mutableStateOf<NetworkChannel?>(null) }
     val proxyController = viewModel.proxyUpstream
     val proxyState by proxyController.state.collectAsStateWithLifecycle()
     val proxyProfile = proxyState.profile
@@ -146,6 +150,37 @@ fun ChannelsTab(
                         SettingsSectionLabel(stringResource(R.string.ui_active_channels, listChannels.size))
                     }
 
+                    if (uiState.activeFailovers.isNotEmpty()) {
+                        item(key = "active-failovers-banner") {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = MaterialTheme.shapes.medium,
+                                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_symbol_warning),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                        tint = MaterialTheme.colorScheme.onTertiaryContainer
+                                    )
+                                    Text(
+                                        text = stringResource(
+                                            R.string.channel_failover_banner,
+                                            uiState.activeFailovers.entries.joinToString(" · ") { "${it.key} → ${it.value}" }
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     if (listChannels.isEmpty()) {
                         item(key = "channels-empty") {
                             Card(
@@ -175,6 +210,10 @@ fun ChannelsTab(
                                 channel = channel,
                                 testResult = uiState.testResults[channel.id],
                                 trafficFlow = viewModel.channelTraffic,
+                                healthFlow = viewModel.channelHealth,
+                                backupTarget = uiState.channelBackups[channel.id],
+                                activeFailoverTarget = uiState.activeFailovers[channel.id]
+                                    ?: uiState.activeFailovers[channel.interfaceName],
                                 selected = dualPane && activeDetail?.id == channel.id,
                                 compact = dualPane,
                                 vpnUpstreamAction = when {
@@ -380,6 +419,7 @@ fun ChannelsTab(
                                 VerticalDivider(Modifier.fillMaxHeight())
                                 ChannelInspector(
                                     inspected, uiState, viewModel,
+                                    onChangeBackup = { backupSourceChannel = inspected },
                                     onDismiss = { showTopologyDetail = false }, modifier = Modifier.width(340.dp).fillMaxHeight()
                                 )
                             }
@@ -434,6 +474,7 @@ fun ChannelsTab(
                         Modifier.fillMaxSize(), dualPane, leftPaneWidth, activeDetail, uiState, viewModel,
                         onSelectVpn = { vpnForPicker = it },
                         onSelectHotspot = { showHotspotPicker = true },
+                        onChangeBackup = { backupSourceChannel = it },
                         list = listPane
                     )
                 }
@@ -442,10 +483,13 @@ fun ChannelsTab(
     }
 
     if (showChannelTests && !uiState.showTestServerDialog) {
+        val healthMap by viewModel.channelHealth.collectAsState()
         ChannelsTestSheet(
             uiState = uiState,
+            healthMap = healthMap,
             onChangeServer = viewModel::openTestServerDialog,
             onRun = viewModel::runChannelTests,
+            onProbeHealth = viewModel::probeChannelsHealthNow,
             onTestSingle = viewModel::testSingleChannel,
             onDismiss = { onShowChannelTestsChange(false) }
         )
@@ -503,6 +547,18 @@ fun ChannelsTab(
                 viewModel.openHotspotSettings()
             },
             onDismiss = { showHotspotPicker = false }
+        )
+    }
+    backupSourceChannel?.let { source ->
+        ChannelBackupPickerSheet(
+            sourceChannel = source,
+            channels = uiState.channels,
+            backupMap = uiState.channelBackups,
+            onSelectBackup = { target ->
+                backupSourceChannel = null
+                viewModel.setChannelBackup(source.id, target)
+            },
+            onDismiss = { backupSourceChannel = null }
         )
     }
 }
@@ -567,6 +623,7 @@ private fun ChannelListLayout(
     viewModel: MainScreenViewModel,
     onSelectVpn: (NetworkChannel) -> Unit,
     onSelectHotspot: () -> Unit,
+    onChangeBackup: (NetworkChannel) -> Unit,
     list: @Composable (Modifier) -> Unit
 ) {
     if (dualPane) {
@@ -589,7 +646,14 @@ private fun ChannelListLayout(
                         )
                     }
                 } else {
-                    ChannelInspector(selected, uiState, viewModel, onSelectVpn = onSelectVpn, onSelectHotspot = onSelectHotspot)
+                    ChannelInspector(
+                        selected,
+                        uiState,
+                        viewModel,
+                        onSelectVpn = onSelectVpn,
+                        onSelectHotspot = onSelectHotspot,
+                        onChangeBackup = { onChangeBackup(selected) }
+                    )
                 }
             }
         }
@@ -608,9 +672,11 @@ private fun ChannelInspector(
     modifier: Modifier = Modifier.fillMaxSize(),
     onSelectVpn: ((NetworkChannel) -> Unit)? = null,
     onSelectHotspot: (() -> Unit)? = null,
+    onChangeBackup: (() -> Unit)? = null,
     onDismiss: (() -> Unit)? = null
 ) {
     val hotspotStatus by com.multiroute.wifi.DualWifiManager.status.collectAsState()
+    val healthMap by viewModel.channelHealth.collectAsState()
     val routedApps = remember(channel.id, channel.interfaceName, uiState.routing.baseApps) {
         uiState.routing.baseApps.filter { it.targetChannelId == channel.id || it.targetChannelId == channel.interfaceName }
     }
@@ -624,6 +690,11 @@ private fun ChannelInspector(
             testResult = uiState.testResults[channel.id],
             isTestingSingle = uiState.isTestingSingleChannel,
             trafficFlow = viewModel.channelTraffic,
+            healthStatus = healthMap[channel.id],
+            isProbingHealth = uiState.isProbingHealth,
+            backupTarget = uiState.channelBackups[channel.id],
+            activeFailoverTarget = uiState.activeFailovers[channel.id]
+                ?: uiState.activeFailovers[channel.interfaceName],
             testServerName = effectiveTestServer.displayName(LocalContext.current),
             testServerUrl = effectiveTestServer.activeUrl,
             mayBypassTransparentProxy = uiState.mayBypassTransparentProxy(channel),
@@ -634,6 +705,8 @@ private fun ChannelInspector(
             showCloseButton = onDismiss != null,
             modifier = Modifier.widthIn(max = RoutingDimensions.contentMaxWidth),
             onChangeVpnUpstream = if (channel.isVpn && onSelectVpn != null) ({ onSelectVpn(channel) }) else null,
+            onProbeHealth = if (!channel.isHotspot) ({ viewModel.probeSingleChannelHealth(channel) }) else null,
+            onChangeBackupChannel = if (!channel.isHotspot) onChangeBackup else null,
             onTestChannel = { viewModel.testSingleChannel(channel) },
             onDismiss = onDismiss ?: {}
         )
@@ -766,13 +839,15 @@ private fun HotspotUpstreamShortcut(
 @Composable
 private fun ChannelsTestSheet(
     uiState: MainUiState,
+    healthMap: Map<String, ChannelHealthStatus>,
     onChangeServer: () -> Unit,
     onRun: () -> Unit,
+    onProbeHealth: () -> Unit,
     onTestSingle: (NetworkChannel) -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    val busy = uiState.isTesting || uiState.isTestingSingleChannel
+    val busy = uiState.isTesting || uiState.isTestingSingleChannel || uiState.isProbingHealth
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberBottomSheetState(
@@ -857,6 +932,7 @@ private fun ChannelsTestSheet(
                             val failed = NetworkUtils.isFailure(rawResult)
                             val info = rawResult?.startsWith(NetworkUtils.INFO_PREFIX) == true
                             val summary = rawResult?.let { NetworkUtils.splitEgressLatency(it) }
+                            val health = healthMap[channel.id]
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -885,7 +961,9 @@ private fun ChannelsTestSheet(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                        if (summary?.latencyMs != null && !uiState.isTesting) {
+                                        if (!channel.isHotspot && health != null && !uiState.isTesting && !uiState.isProbingHealth) {
+                                            ChannelHealthBadge(status = health)
+                                        } else if (summary?.latencyMs != null && !uiState.isTesting) {
                                             Surface(
                                                 shape = RoundedCornerShape(50),
                                                 color = MaterialTheme.colorScheme.secondaryContainer
@@ -990,6 +1068,28 @@ private fun ChannelsTestSheet(
                     Text(stringResource(R.string.ui_test_channels))
                 }
             }
+            if (uiState.channels.any { !it.isHotspot }) {
+                OutlinedButton(
+                    onClick = onProbeHealth,
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !busy
+                ) {
+                    if (uiState.isProbingHealth) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_symbol_speed),
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.channel_health_quick_204))
+                }
+            }
         }
     }
 }
@@ -1003,12 +1103,17 @@ fun ChannelDetailCard(
     channel: NetworkChannel,
     testResult: String?,
     trafficFlow: StateFlow<Map<String, ChannelTrafficStats>>? = null,
+    healthFlow: StateFlow<Map<String, ChannelHealthStatus>>? = null,
+    backupTarget: String? = null,
+    activeFailoverTarget: String? = null,
     selected: Boolean = false,
     compact: Boolean = false,
     vpnUpstreamAction: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val healthMap = healthFlow?.collectAsState()?.value
+    val healthStatus = healthMap?.get(channel.id)
     val cardContainer by animateColorAsState(
         targetValue = when {
             selected -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
@@ -1136,6 +1241,9 @@ fun ChannelDetailCard(
                             )
                         }
                     }
+                    if (!channel.isHotspot && healthStatus != null) {
+                        ChannelHealthBadge(status = healthStatus)
+                    }
                 }
 
                 if (!compact) {
@@ -1187,6 +1295,21 @@ fun ChannelDetailCard(
             }
 
             vpnUpstreamAction?.invoke()
+
+            if (!channel.isHotspot && (activeFailoverTarget != null || !backupTarget.isNullOrBlank())) {
+                val failoverNote = if (activeFailoverTarget != null) {
+                    stringResource(R.string.channel_failover_active_note, activeFailoverTarget)
+                } else {
+                    stringResource(R.string.channel_backup_configured_short, backupTarget!!)
+                }
+                Text(
+                    text = failoverNote,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (activeFailoverTarget != null) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
 
             // 实时吞吐与速率波形（单栏下展示迷你波形；双栏左侧仅留紧凑速率，完整波形在右侧详情面板展示）
             if (!compact && trafficFlow != null) {
@@ -1245,6 +1368,111 @@ fun ChannelDetailCard(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun ChannelBackupPickerSheet(
+    sourceChannel: NetworkChannel,
+    channels: List<NetworkChannel>,
+    backupMap: Map<String, String>,
+    onSelectBackup: (String?) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val currentBackup = backupMap[sourceChannel.id]
+    val candidates = channels.filter { candidate ->
+        !candidate.isHotspot &&
+            candidate.id != sourceChannel.id &&
+            !ChannelFailoverResolver.wouldCreateCycle(backupMap, sourceChannel.id, candidate.id)
+    }
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.channel_backup_picker_title, NetworkUtils.channelLabel(context, sourceChannel)),
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+            )
+            Text(
+                text = stringResource(R.string.channel_backup_picker_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            val defaultSelected = currentBackup.isNullOrBlank()
+            Surface(
+                onClick = { onSelectBackup(null) },
+                shape = RoundedCornerShape(12.dp),
+                color = if (defaultSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                else MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = stringResource(R.string.channel_backup_default),
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
+                    )
+                    if (defaultSelected) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_symbol_check),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+            candidates.forEach { candidate ->
+                val isSelected = currentBackup == candidate.id || currentBackup == candidate.interfaceName
+                Surface(
+                    onClick = { onSelectBackup(candidate.id) },
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                    else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = NetworkUtils.channelLabel(context, candidate),
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
+                            )
+                            Text(
+                                text = candidate.interfaceName,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.outline
+                            )
+                        }
+                        if (isSelected) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_symbol_check),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+            }
+            if (candidates.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.channel_backup_no_candidates),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.outline
+                )
             }
         }
     }

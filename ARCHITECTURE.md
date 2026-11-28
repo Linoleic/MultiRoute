@@ -176,6 +176,7 @@ MultiRoute has no telemetry, analytics, crash-reporting, or advertising backend 
 - **Outbound requests**:
   - **Public-IP egress probe** on the Channels screen executes only when triggered manually by the user. `usesCleartextTraffic` remains enabled so custom LAN endpoints such as `http://192.168.1.1/ip` work; built-in presets use HTTPS.
   - **Auto-Failover connectivity validation** (toggleable in Settings) sends a single HTTP 204 request (0-byte body, no device IDs, app lists, or rules) only when a channel connects or recovers, to help detect captive portals or offline uplinks. When disabled, no probe requests are sent.
+  - **Channel RTT health auto-probing** (off by default in Settings) sends lightweight 0-byte HTTP 204 probes only while the user is actively viewing the Channels tab in the foreground. Manual RTT checks run only when tapped. When off, zero automatic requests are made.
 - **Permissions**:
   - `su`: Routing rules, `iptables`, boot recovery scripts, Dual Wi-Fi / Hotspot / ADB control, `/proc/net/dev` counters, and diagnostic snapshots.
   - `QUERY_ALL_PACKAGES`: Lists installed apps (and clone users via root package queries) locally for assignment.
@@ -185,5 +186,5 @@ MultiRoute has no telemetry, analytics, crash-reporting, or advertising backend 
 - **Android 7 – 10 (`< API 30`)**: Unsupported; required framework interfaces do not exist below Android 11.
 - **DNS & VPN**: Only IPv4 UDP/TCP port 53 is redirected; DoT (`853`), DoH, and IPv6 DNS are not rewritten. With a VPN active (`tun0`), when the LSPosed module is active, `VpnUidRoutingHook` automatically excludes apps explicitly assigned to physical channels from non-lockdown, non-platform `VpnService` UID ranges (leaving lockdown and platform-managed VPNs untouched). App pickers also restrict VPN owner UIDs and recognized VPN clients to reduce loops, though imported configs are still subject to VPN rules.
 - **Cloned-app enumeration**: Requires root package queries to list secondary Android users, displays numeric IDs (`(999)`), and applies to ROMs implementing clones as real Android users.
-- **Secondary cellular controls**: Requires two active SIMs, manages only the non-default data SIM without changing the system default SIM or auto-starting at boot, and relies on device/carrier dual-data support plus ROM handling of `mobile_data_preferred_uids`.
+- **Secondary cellular controls**: Requires two active SIMs, manages only the non-default data SIM without changing the system default SIM (optional boot auto-start is off by default), and relies on device/carrier dual-data support plus ROM handling of `mobile_data_preferred_uids`.
 - **Dual Wi-Fi screen-off retention**: Outside supported Xiaomi hooks, an optional foreground service monitors link status and attempts recovery, which cannot override firmware or hardware Doze behavior.

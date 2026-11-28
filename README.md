@@ -218,7 +218,7 @@ This is a **root** networking module that modifies kernel routing rules and inje
 
 - **No telemetry**: MultiRoute has no analytics, crash-reporting, telemetry, or advertising backend and does not require an account.
 - **Local storage & app list**: Configuration is stored in app-private storage (backups exclude Wi-Fi passwords, logs, and wireless ADB automation settings, while wireless ADB status and rolling logs stay in app `noBackupFilesDir`); `QUERY_ALL_PACKAGES` is used only to list installed apps and clone spaces locally.
-- **User-controlled outbound requests**: Channels public-IP probes run only when initiated manually. Optional connectivity validation under Auto-Failover sends a single HTTP 204 request only when a channel connects or recovers (with no continuous background polling and no device IDs, app lists, or rules) and makes no requests when turned off.
+- **User-controlled outbound requests**: Channels public-IP and RTT probes run when initiated manually. Optional connectivity validation under Auto-Failover sends a single HTTP 204 request only when a channel connects or recovers (with no continuous background polling and no device IDs, app lists, or rules) and makes no requests when turned off. Optional foreground-only RTT health auto-probing is **off by default**; when enabled, it sends lightweight 0-byte HTTP 204 probes only while the Channels tab is visible in the foreground, and sends zero requests when off.
 - **Root usage**: `su` is used for routing/DNS rules, boot scripts, Dual Wi-Fi / Hotspot / ADB operations, interface traffic counters, and diagnostic snapshots (see [Architecture](ARCHITECTURE.md#privacy--network-activity) for details).
 
 ## License & Acknowledgements

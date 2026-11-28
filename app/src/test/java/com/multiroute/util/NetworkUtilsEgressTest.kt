@@ -61,6 +61,15 @@ class NetworkUtilsEgressTest {
     }
 
     @Test
+    fun parseHttpStatusCodeExtractsStatusFromHttpResponseLines() {
+        assertEquals(204, NetworkUtils.parseHttpStatusCode("HTTP/1.1 204 No Content"))
+        assertEquals(200, NetworkUtils.parseHttpStatusCode("HTTP/1.0 200 OK"))
+        assertEquals(302, NetworkUtils.parseHttpStatusCode("HTTP/1.1 302 Found"))
+        assertNull(NetworkUtils.parseHttpStatusCode(null))
+        assertNull(NetworkUtils.parseHttpStatusCode("GARBAGE"))
+    }
+
+    @Test
     fun vpnChannelsSwitchDomesticPresetsToOverseasDefault() {
         val ipip = TestServerConfig(
             selectedPresetId = TestServerConfig.PRESET_IPIP,

@@ -1,0 +1,98 @@
+package com.multiroute.util
+
+import com.multiroute.model.CHANNEL_DEFAULT
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ChannelFailoverResolverTest {
+
+    private val simTarget = "sim_" + "a".repeat(64)
+
+    @Test
+    fun wouldCreateCycleDetectsSelfAndMultiHopCycles() {
+        val map = mapOf("wlan1" to "wlan0", "wlan0" to "rmnet_data0")
+        assertTrue(ChannelFailoverResolver.wouldCreateCycle(map, "wlan1", "wlan1"))
+        assertTrue(ChannelFailoverResolver.wouldCreateCycle(map, "rmnet_data0", "wlan1"))
+        assertFalse(ChannelFailoverResolver.wouldCreateCycle(map, "rmnet_data0", simTarget))
+    }
+
+    @Test
+    fun sanitizeBackupMapRemovesInvalidSelfAndCyclicEntries() {
+        val raw = linkedMapOf(
+            "wlan1" to "wlan0",
+            "wlan0" to "wlan1", // cycle
+            "rmnet_data0" to "rmnet_data0", // self
+            "bad;iface" to "wlan0", // invalid
+            simTarget to "wlan0" // valid
+        )
+        val sanitized = ChannelFailoverResolver.sanitizeBackupMap(raw)
+        assertEquals(mapOf("wlan1" to "wlan0", simTarget to "wlan0"), sanitized)
+    }
+
+    @Test
+    fun collectBackupCandidateInterfacesResolvesSimTargets() {
+        val candidates = ChannelFailoverResolver.collectBackupCandidateInterfaces(
+            backupMap = mapOf("wlan1" to simTarget, "wlan0" to "rmnet_data0"),
+            simInterfaces = mapOf(simTarget to listOf("rmnet_data1"))
+        )
+        assertEquals(setOf("rmnet_data1", "rmnet_data0"), candidates)
+    }
+
+    @Test
+    fun resolveAssignmentsUsesMultiHopBackupWhenPrimaryOffline() {
+        val res = ChannelFailoverResolver.resolveAssignments(
+            rawUidTargets = mapOf(
+                10100 to "wlan1",
+                10101 to simTarget,
+                10102 to CHANNEL_DEFAULT
+            ),
+            simInterfaces = mapOf(simTarget to listOf("rmnet_data1")),
+            onlineInterfaces = setOf("rmnet_data0"),
+            backupMap = mapOf(
+                "wlan1" to "wlan0",
+                "wlan0" to "rmnet_data0",
+                simTarget to "wlan1"
+            ),
+            autoFailoverEnabled = true
+        )
+        assertEquals(mapOf("rmnet_data0" to listOf(10100, 10101)), res.activeChannelMap)
+        assertEquals(mapOf("wlan1" to "rmnet_data0", simTarget to "rmnet_data0"), res.fallbackRoutes)
+    }
+
+    @Test
+    fun resolveAssignmentsSkipsFallbackWhenAutoFailoverDisabledOrVpnLoopOrHotspot() {
+        val disabled = ChannelFailoverResolver.resolveAssignments(
+            rawUidTargets = mapOf(10100 to "wlan1"),
+            simInterfaces = emptyMap(),
+            onlineInterfaces = setOf("wlan0"),
+            backupMap = mapOf("wlan1" to "wlan0"),
+            autoFailoverEnabled = false
+        )
+        assertTrue(disabled.activeChannelMap.isEmpty())
+        assertTrue(disabled.fallbackRoutes.isEmpty())
+
+        val hotspotBlocked = ChannelFailoverResolver.resolveAssignments(
+            rawUidTargets = mapOf(10100 to "wlan1"),
+            simInterfaces = emptyMap(),
+            onlineInterfaces = setOf("wlan2"),
+            backupMap = mapOf("wlan1" to "wlan2"),
+            autoFailoverEnabled = true,
+            hotspotInterfaces = setOf("wlan2")
+        )
+        assertTrue(hotspotBlocked.activeChannelMap.isEmpty())
+
+        val vpnLoopBlocked = ChannelFailoverResolver.resolveAssignments(
+            rawUidTargets = mapOf(10100 to "wlan1"),
+            simInterfaces = emptyMap(),
+            onlineInterfaces = setOf("tun0"),
+            backupMap = mapOf("wlan1" to "tun0"),
+            autoFailoverEnabled = true,
+            isVpnLoop = { uid, iface -> uid == 10100 && iface == "tun0" }
+        )
+        assertTrue(vpnLoopBlocked.activeChannelMap.isEmpty())
+        assertNull(vpnLoopBlocked.fallbackRoutes["wlan1"])
+    }
+}

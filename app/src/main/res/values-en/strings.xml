@@ -1092,4 +1092,27 @@
     <string name="tile_adb_listening">Active</string>
     <string name="tile_adb_no_wifi">No Wi-Fi</string>
     <string name="tile_action_failed">Failed</string>
+    <string name="settings_health_auto_probe">Auto-probe RTT on Channels tab</string>
+    <string name="settings_health_auto_probe_desc">Off by default; sends 0-byte HTTP 204 probes every 12s only while viewing Channels tab (zero automatic requests when off)</string>
+    <string name="channel_health_section">Link health (RTT)</string>
+    <string name="channel_health_check_now">Check RTT</string>
+    <string name="channel_health_rtt_ms">%1$d ms</string>
+    <string name="channel_health_timeout">Timeout</string>
+    <string name="channel_health_no_internet">No Internet</string>
+    <string name="channel_health_quick_204">Connectivity &amp; RTT only (204)</string>
+    <string name="channel_health_not_probed">Not probed yet (tap below or run an egress test to measure RTT)</string>
+    <string name="channel_health_tier_good">Good</string>
+    <string name="channel_health_tier_fair">Fair</string>
+    <string name="channel_health_tier_poor">Poor</string>
+    <string name="channel_health_stats_line">%1$s · avg %2$s · range %3$s · %4$d%% ok (%5$d)</string>
+    <string name="channel_backup_label">Backup channel</string>
+    <string name="channel_backup_default">System default network</string>
+    <string name="channel_backup_configured_short">Backup: %1$s</string>
+    <string name="channel_failover_active_note">Failover active: %1$s</string>
+    <string name="channel_failover_banner">Backup failover active: %1$s</string>
+    <string name="channel_backup_picker_title">Backup channel · %1$s</string>
+    <string name="channel_backup_picker_desc">When this channel goes offline or fails connectivity checks, traffic falls back here before system default (cycle-checked).</string>
+    <string name="channel_backup_no_candidates">No other candidate channels available</string>
+    <string name="channel_backup_saved">Backup channel updated and synced</string>
+    <string name="channel_backup_cycle_error">Cannot set: would create a backup cycle</string>
 </resources>

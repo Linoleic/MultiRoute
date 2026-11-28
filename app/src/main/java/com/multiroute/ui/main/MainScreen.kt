@@ -99,6 +99,7 @@ fun MainScreen(
     var programmaticTarget by remember { mutableStateOf<Int?>(null) }
     var vpnForUpstreamPicker by remember { mutableStateOf<NetworkChannel?>(null) }
     var showHotspotUpstreamPicker by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var backupSourceChannel by remember { mutableStateOf<NetworkChannel?>(null) }
     val latestSelectedTab by rememberUpdatedState(uiState.selectedTab)
     val tabScrollSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
 
@@ -508,6 +509,7 @@ fun MainScreen(
                     if (selectedChannel != null) {
                         val channel = selectedChannel
                         val hotspotStatus by com.multiroute.wifi.DualWifiManager.status.collectAsState()
+                        val healthMap by viewModel.channelHealth.collectAsState()
                         val routedApps = remember(channel.id, channel.interfaceName, uiState.routing.baseApps) {
                             uiState.routing.baseApps.filter { it.targetChannelId == channel.id || it.targetChannelId == channel.interfaceName }
                         }
@@ -520,6 +522,11 @@ fun MainScreen(
                             testResult = uiState.testResults[channel.id],
                             isTestingSingle = uiState.isTestingSingleChannel,
                             trafficFlow = viewModel.channelTraffic,
+                            healthStatus = healthMap[channel.id],
+                            isProbingHealth = uiState.isProbingHealth,
+                            backupTarget = uiState.channelBackups[channel.id],
+                            activeFailoverTarget = uiState.activeFailovers[channel.id]
+                                ?: uiState.activeFailovers[channel.interfaceName],
                             testServerName = effectiveTestServer.displayName(androidx.compose.ui.platform.LocalContext.current),
                             testServerUrl = effectiveTestServer.activeUrl,
                             mayBypassTransparentProxy = uiState.mayBypassTransparentProxy(channel),
@@ -543,8 +550,30 @@ fun MainScreen(
                                     vpnForUpstreamPicker = channel
                                 }
                             } else null,
+                            onProbeHealth = if (!channel.isHotspot) {
+                                { viewModel.probeSingleChannelHealth(channel) }
+                            } else null,
+                            onChangeBackupChannel = if (!channel.isHotspot) {
+                                {
+                                    viewModel.closeChannelDetail()
+                                    backupSourceChannel = channel
+                                }
+                            } else null,
                             onTestChannel = { viewModel.testSingleChannel(channel) },
                             onDismiss = { viewModel.closeChannelDetail() }
+                        )
+                    }
+
+                    backupSourceChannel?.let { source ->
+                        ChannelBackupPickerSheet(
+                            sourceChannel = source,
+                            channels = uiState.channels,
+                            backupMap = uiState.channelBackups,
+                            onSelectBackup = { target ->
+                                backupSourceChannel = null
+                                viewModel.setChannelBackup(source.id, target)
+                            },
+                            onDismiss = { backupSourceChannel = null }
                         )
                     }
 

@@ -271,4 +271,43 @@ class ConfigTransferTest {
         )
         assertNull(ConfigTransfer.parse(badFlag.toString()))
     }
+
+    @Test
+    fun channelBackupsAndHealthAutoProbeRoundTripAndRejectCycles() {
+        assertFalse(RouteConfigProvider.isValidRuleKey(RouteConfigProvider.KEY_CHANNEL_BACKUP_MAP))
+        assertFalse(RouteConfigProvider.isValidRuleKey(RouteConfigProvider.KEY_CHANNEL_HEALTH_AUTO_PROBE))
+
+        val simTarget = "sim_" + "a".repeat(64)
+        val valid = document().put(
+            "settings",
+            JSONObject()
+                .put("channelHealthAutoProbe", true)
+                .put("channelBackups", JSONObject().put("wlan1", "wlan0").put("wlan0", simTarget))
+        )
+        val parsed = ConfigTransfer.parse(valid.toString())!!
+        val settings = parsed.rulesSettings.getValue(ConfigTransfer.Section.ROUTING)
+        assertEquals(true, settings[RouteConfigProvider.KEY_CHANNEL_HEALTH_AUTO_PROBE])
+        assertEquals(
+            mapOf("wlan1" to "wlan0", "wlan0" to simTarget),
+            RouteConfigProvider.parseChannelBackupMapJson(settings[RouteConfigProvider.KEY_CHANNEL_BACKUP_MAP] as String)
+        )
+
+        val cyclic = document().put(
+            "settings",
+            JSONObject().put("channelBackups", JSONObject().put("wlan1", "wlan0").put("wlan0", "wlan1"))
+        )
+        assertNull(ConfigTransfer.parse(cyclic.toString()))
+
+        val selfLoop = document().put(
+            "settings",
+            JSONObject().put("channelBackups", JSONObject().put("wlan1", "wlan1"))
+        )
+        assertNull(ConfigTransfer.parse(selfLoop.toString()))
+
+        val badAutoProbe = document().put(
+            "settings",
+            JSONObject().put("channelHealthAutoProbe", "yes")
+        )
+        assertNull(ConfigTransfer.parse(badAutoProbe.toString()))
+    }
 }

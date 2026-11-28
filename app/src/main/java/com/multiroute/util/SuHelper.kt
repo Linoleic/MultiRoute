@@ -128,6 +128,9 @@ object SuHelper {
     fun readTextAsRoot(path: String): String? =
         shell.readTextAsRoot(path)
 
+    val activeFailoverMap: kotlinx.coroutines.flow.StateFlow<Map<String, String>>
+        get() = routeSync.activeFailoverMap
+
     suspend fun syncAllRouteRules(context: Context): Boolean =
         routeSync.syncAllRouteRules(context)
 

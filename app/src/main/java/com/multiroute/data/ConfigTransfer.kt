@@ -60,7 +60,8 @@ object ConfigTransfer {
         "keepSlaveWifiScreenOff" to RouteConfigProvider.KEY_KEEP_SLAVE_WIFI_SCREEN_OFF,
         "autoFailoverEnabled" to RouteConfigProvider.KEY_AUTO_FAILOVER_ENABLED,
         "failoverProbeInternet" to RouteConfigProvider.KEY_FAILOVER_PROBE_INTERNET,
-        "secondaryCellularAutoStart" to RouteConfigProvider.KEY_SECONDARY_CELLULAR_AUTO_START
+        "secondaryCellularAutoStart" to RouteConfigProvider.KEY_SECONDARY_CELLULAR_AUTO_START,
+        "channelHealthAutoProbe" to RouteConfigProvider.KEY_CHANNEL_HEALTH_AUTO_PROBE
     )
     private val schemes = setOf("auto", "aosp_overlay", "xiaomi_slave", "root_direct")
 
@@ -85,14 +86,20 @@ object ConfigTransfer {
             scenariosJson.put("routingPaused", true)
         }
         root.put("scenarios", scenariosJson)
-        root.put("settings", JSONObject()
+        val channelBackups = RouteConfigProvider.getChannelBackupMap(context)
+        val settingsObj = JSONObject()
             .put("dnsFollowsChannel", RouteConfigProvider.isDnsFollowsChannel(context))
             .put("keepSlaveWifiScreenOff", RouteConfigProvider.isKeepSlaveWifiScreenOff(context))
             .put("autoFailoverEnabled", RouteConfigProvider.isAutoFailoverEnabled(context))
             .put("failoverHoldOffSeconds", RouteConfigProvider.getFailoverHoldOffSeconds(context))
             .put("failoverProbeInternet", RouteConfigProvider.isFailoverProbeInternet(context))
             .put("secondaryCellularAutoStart", RouteConfigProvider.isSecondaryCellularAutoStartEnabled(context))
-            .put("secondaryCellularPreferredMode", RouteConfigProvider.getSecondaryCellularPreferredMode(context)))
+            .put("secondaryCellularPreferredMode", RouteConfigProvider.getSecondaryCellularPreferredMode(context))
+            .put("channelHealthAutoProbe", RouteConfigProvider.isChannelHealthAutoProbeEnabled(context))
+        if (channelBackups.isNotEmpty()) {
+            settingsObj.put("channelBackups", JSONObject(channelBackups.toSortedMap()))
+        }
+        root.put("settings", settingsObj)
         root.put("appearance", JSONObject()
             .put("themeMode", RouteConfigProvider.getThemeMode(context))
             .put("dynamicColor", RouteConfigProvider.isDynamicColor(context))
@@ -155,6 +162,18 @@ object ConfigTransfer {
                 s.integer("failoverHoldOffSeconds").also { require(it in 1..15) }
             if (s.has("secondaryCellularPreferredMode")) values[RouteConfigProvider.KEY_SECONDARY_CELLULAR_PREFERRED_MODE] =
                 s.integer("secondaryCellularPreferredMode").also { require(it in 1..2) }
+            if (s.has("channelBackups")) {
+                val rawBackups = s.obj("channelBackups").strings()
+                require(rawBackups.all { (k, v) ->
+                    com.multiroute.util.ChannelFailoverResolver.isValidBackupTarget(k) &&
+                        com.multiroute.util.ChannelFailoverResolver.isValidBackupTarget(v) &&
+                        k != v
+                })
+                val sanitized = com.multiroute.util.ChannelFailoverResolver.sanitizeBackupMap(rawBackups)
+                require(sanitized.size == rawBackups.size)
+                values[RouteConfigProvider.KEY_CHANNEL_BACKUP_MAP] =
+                    RouteConfigProvider.encodeChannelBackupMapJson(sanitized)
+            }
             ruleSettings[Section.ROUTING] = values; sections += Section.ROUTING
             if (version == 1 && s.has("manualScenarioId")) {
                 require(Section.SCENARIOS in sections)

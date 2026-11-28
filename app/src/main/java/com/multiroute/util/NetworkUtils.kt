@@ -578,15 +578,27 @@ object NetworkUtils {
             .takeIf { it.isNotEmpty() }
     }
 
+    data class InternetProbeResult(
+        val reachable: Boolean,
+        val rttMs: Long?
+    )
+
     const val PROBE_URL_MIUI = "http://connect.rom.miui.com/generate_204"
     const val PROBE_URL_CLOUDFLARE = "http://cp.cloudflare.com/generate_204"
     const val PROBE_URL_GSTATIC = "http://connectivitycheck.gstatic.com/generate_204"
 
+    internal fun parseHttpStatusCode(statusLine: String?): Int? {
+        val trimmed = statusLine?.trim()?.takeIf { it.startsWith("HTTP/") } ?: return null
+        val parts = trimmed.split(Regex("\\s+"))
+        return parts.getOrNull(1)?.toIntOrNull()
+    }
+
     /**
-     * Rapidly probes whether [network] has working public Internet access via lightweight HTTP 204.
-     * Low overhead: zero response body, short timeout (2.5s), and detects captive portals (302 redirects).
+     * Rapidly probes whether [network] has working public Internet access via lightweight HTTP 204
+     * and measures the pure TCP handshake 1-RTT in milliseconds (excluding DNS resolution and HTTP
+     * body round-trips) for HTTP endpoints.
      */
-    fun checkNetworkInternet(network: Network, customUrl: String? = null): Boolean {
+    fun probeNetworkRtt(network: Network, customUrl: String? = null): InternetProbeResult {
         val probeUrls = if (!customUrl.isNullOrBlank()) {
             listOf(customUrl, PROBE_URL_MIUI, PROBE_URL_CLOUDFLARE)
         } else {
@@ -594,26 +606,111 @@ object NetworkUtils {
         }
 
         for (probeUrl in probeUrls) {
-            var conn: HttpURLConnection? = null
-            try {
-                val url = URL(probeUrl)
-                conn = network.openConnection(url) as HttpURLConnection
-                conn.instanceFollowRedirects = false
-                conn.connectTimeout = 2500
-                conn.readTimeout = 2500
-                conn.requestMethod = "GET"
-                conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Android; Mobile)")
-                val code = conn.responseCode
-                if (code == 204 || code == 200) {
-                    return true
+            val url = runCatching { URL(probeUrl) }.getOrNull() ?: continue
+            if (url.protocol.equals("http", ignoreCase = true)) {
+                var socket: java.net.Socket? = null
+                try {
+                    val host = url.host
+                    val port = if (url.port > 0) url.port else 80
+                    val addr = network.getByName(host)
+                    socket = network.socketFactory.createSocket()
+                    socket.soTimeout = 2500
+                    val startedNs = System.nanoTime()
+                    socket.connect(java.net.InetSocketAddress(addr, port), 2500)
+                    val rttMs = ((System.nanoTime() - startedNs) / 1_000_000L).coerceAtLeast(1L)
+
+                    val path = buildString {
+                        append(url.path.ifEmpty { "/" })
+                        url.query?.let { append('?').append(it) }
+                    }
+                    val hostHeader = if (url.port > 0 && url.port != 80) "$host:${url.port}" else host
+                    val request = "GET $path HTTP/1.1\r\n" +
+                        "Host: $hostHeader\r\n" +
+                        "User-Agent: Mozilla/5.0 (Android; Mobile)\r\n" +
+                        "Connection: close\r\n\r\n"
+                    val out = socket.getOutputStream()
+                    out.write(request.toByteArray(Charsets.US_ASCII))
+                    out.flush()
+
+                    val statusLine = socket.getInputStream().bufferedReader().readLine()
+                    val code = parseHttpStatusCode(statusLine)
+                    if (code == 204 || code == 200) {
+                        return InternetProbeResult(reachable = true, rttMs = rttMs)
+                    }
+                } catch (_: Exception) {
+                    // Try fallback probe URL
+                } finally {
+                    try { socket?.close() } catch (_: Exception) {}
                 }
-            } catch (_: Exception) {
-                // Try fallback probe URL
-            } finally {
-                try { conn?.disconnect() } catch (_: Exception) {}
+            } else {
+                var conn: HttpURLConnection? = null
+                try {
+                    val startedNs = System.nanoTime()
+                    conn = network.openConnection(url) as HttpURLConnection
+                    conn.instanceFollowRedirects = false
+                    conn.connectTimeout = 2500
+                    conn.readTimeout = 2500
+                    conn.requestMethod = "GET"
+                    conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Android; Mobile)")
+                    val code = conn.responseCode
+                    if (code == 204 || code == 200) {
+                        val elapsedMs = ((System.nanoTime() - startedNs) / 1_000_000L).coerceAtLeast(1L)
+                        return InternetProbeResult(reachable = true, rttMs = elapsedMs)
+                    }
+                } catch (_: Exception) {
+                    // Try fallback probe URL
+                } finally {
+                    try { conn?.disconnect() } catch (_: Exception) {}
+                }
             }
         }
-        return false
+        return InternetProbeResult(reachable = false, rttMs = null)
+    }
+
+    /**
+     * Rapidly probes whether [network] has working public Internet access via lightweight HTTP 204.
+     * Low overhead: zero response body, short timeout (2.5s), and detects captive portals (302 redirects).
+     */
+    fun checkNetworkInternet(network: Network, customUrl: String? = null): Boolean =
+        probeNetworkRtt(network, customUrl).reachable
+
+    @Suppress("DEPRECATION")
+    suspend fun probeSingleChannelHealth(
+        context: Context,
+        channel: NetworkChannel
+    ): InternetProbeResult = withContext(Dispatchers.IO) {
+        if (channel.isHotspot) {
+            return@withContext InternetProbeResult(reachable = false, rttMs = null)
+        }
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return@withContext InternetProbeResult(reachable = false, rttMs = null)
+        val network = cm.allNetworks.firstOrNull { net ->
+            cm.getLinkProperties(net)?.interfaceName == channel.interfaceName
+        } ?: return@withContext InternetProbeResult(reachable = false, rttMs = null)
+        probeNetworkRtt(network)
+    }
+
+    @Suppress("DEPRECATION")
+    suspend fun probeChannelsHealth(
+        context: Context,
+        channels: List<NetworkChannel>
+    ): Map<String, Pair<String, InternetProbeResult>> = withContext(Dispatchers.IO) {
+        val probeable = channels.filterNot { it.isHotspot }
+        if (probeable.isEmpty()) return@withContext emptyMap()
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return@withContext emptyMap()
+        val ifaceToNetworkMap = mutableMapOf<String, Network>()
+        for (network in cm.allNetworks) {
+            val iface = cm.getLinkProperties(network)?.interfaceName
+            if (iface != null) ifaceToNetworkMap[iface] = network
+        }
+        probeable.map { channel ->
+            async {
+                val net = ifaceToNetworkMap[channel.interfaceName]
+                val result = if (net != null) probeNetworkRtt(net) else InternetProbeResult(false, null)
+                channel.id to (channel.interfaceName to result)
+            }
+        }.awaitAll().toMap()
     }
 
     /**

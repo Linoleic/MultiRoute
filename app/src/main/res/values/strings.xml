@@ -1087,4 +1087,27 @@
     <string name="tile_adb_listening">运行中</string>
     <string name="tile_adb_no_wifi">未连接 Wi-Fi</string>
     <string name="tile_action_failed">操作失败</string>
+    <string name="settings_health_auto_probe">通道页自动探测延迟</string>
+    <string name="settings_health_auto_probe_desc">默认关闭；开启后仅在停留于「网络通道」页时每 12 秒发送 0 字节 204 探针检测 RTT，关闭后零自动请求</string>
+    <string name="channel_health_section">链路健康度 (RTT)</string>
+    <string name="channel_health_check_now">快速测延迟</string>
+    <string name="channel_health_rtt_ms">%1$d ms</string>
+    <string name="channel_health_timeout">超时</string>
+    <string name="channel_health_no_internet">无外网</string>
+    <string name="channel_health_quick_204">仅测连通与延迟 (204)</string>
+    <string name="channel_health_not_probed">尚未探测（点击下方按钮或运行出口测试即可测算延迟）</string>
+    <string name="channel_health_tier_good">流畅</string>
+    <string name="channel_health_tier_fair">一般</string>
+    <string name="channel_health_tier_poor">异常</string>
+    <string name="channel_health_stats_line">状态：%1$s · 均值 %2$s · 区间 %3$s · 成功率 %4$d%%（%5$d 次）</string>
+    <string name="channel_backup_label">离线备用通道</string>
+    <string name="channel_backup_default">系统默认网络</string>
+    <string name="channel_backup_configured_short">备用：%1$s</string>
+    <string name="channel_failover_active_note">已容灾回落至：%1$s</string>
+    <string name="channel_failover_banner">已启用备用通道回落：%1$s</string>
+    <string name="channel_backup_picker_title">选择备用通道 · %1$s</string>
+    <string name="channel_backup_picker_desc">当主通道离线或外网不可达时，按此备用通道优先承接分流（自动防环路）；全不可用时再回退系统默认网络。</string>
+    <string name="channel_backup_no_candidates">暂无其他可用候选通道</string>
+    <string name="channel_backup_saved">已更新备用通道并同步规则</string>
+    <string name="channel_backup_cycle_error">无法设置：会形成备用通道环路</string>
 </resources>
