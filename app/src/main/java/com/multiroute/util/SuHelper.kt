@@ -134,6 +134,16 @@ object SuHelper {
     suspend fun syncAllRouteRules(context: Context): Boolean =
         routeSync.syncAllRouteRules(context)
 
+    suspend fun readAppTrafficStats(expectedInterfacesByUid: Map<Int, String>): Map<Int, AppTrafficSnapshot> =
+        withContext(Dispatchers.IO) {
+            val lines = executeShellWithOutput(RouteRuleBuilder.buildStatsReadCommand(), timeoutSeconds = 4)
+            AppTrafficStatsParser.parseAndSummarize(lines, expectedInterfacesByUid)
+        }
+
+    suspend fun resetAppTrafficStats(): Boolean = withContext(Dispatchers.IO) {
+        executeCommand(RouteRuleBuilder.buildStatsResetCommands(), timeoutSeconds = 3)
+    }
+
     @Keep
     @JvmStatic
     fun isModuleActiveInLSPosed(): Boolean = false

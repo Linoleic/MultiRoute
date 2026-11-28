@@ -172,13 +172,13 @@ The toolbar status icon checks framework beacons together with `BuildConfig.VERS
 
 MultiRoute has no telemetry, analytics, crash-reporting, or advertising backend and does not require an account.
 
-- **Local storage & backups**: Rules live in app-private storage, active rules in the kernel, UID mappings in `/data/system/multiroute_rules_cache`, and wireless ADB automation policy, status, and rolling logs in app `noBackupFilesDir`. SIM targets use opaque device-scoped IDs rather than raw ICCIDs or phone numbers. v3 JSON backups cover app routing, scenarios, policy toggles, hotspot upstream preferences, non-secret Dual Wi-Fi settings, appearance, and probe URLs—excluding Wi-Fi passwords, UID caches, logs, and wireless ADB automation settings.
+- **Local storage & backups**: Rules live in app-private storage, active rules in the kernel, UID mappings in `/data/system/multiroute_rules_cache`, and wireless ADB automation policy, status, rolling logs, and 30-day local daily traffic history (`traffic_history.json`, including an optional local-only 30-minute snapshot job) in app `noBackupFilesDir`. SIM targets use opaque device-scoped IDs rather than raw ICCIDs or phone numbers. v3 JSON backups cover app routing, scenarios, policy toggles, hotspot upstream preferences, non-secret Dual Wi-Fi settings, appearance, and probe URLs—excluding Wi-Fi passwords, UID caches, logs, and wireless ADB automation settings.
 - **Outbound requests**:
   - **Public-IP egress probe** on the Channels screen executes only when triggered manually by the user. `usesCleartextTraffic` remains enabled so custom LAN endpoints such as `http://192.168.1.1/ip` work; built-in presets use HTTPS.
   - **Auto-Failover connectivity validation** (toggleable in Settings) sends a single HTTP 204 request (0-byte body, no device IDs, app lists, or rules) only when a channel connects or recovers, to help detect captive portals or offline uplinks. When disabled, no probe requests are sent.
   - **Channel RTT health auto-probing** (off by default in Settings) sends lightweight 0-byte HTTP 204 probes only while the user is actively viewing the Channels tab in the foreground. Manual RTT checks run only when tapped. When off, zero automatic requests are made.
 - **Permissions**:
-  - `su`: Routing rules, `iptables`, boot recovery scripts, Dual Wi-Fi / Hotspot / ADB control, `/proc/net/dev` counters, and diagnostic snapshots.
+  - `su`: Routing rules, `iptables` (including the `MULTIROUTE_STATS` per-UID egress accounting chain), boot recovery scripts, Dual Wi-Fi / Hotspot / ADB control, `/proc/net/dev` counters, and diagnostic snapshots.
   - `QUERY_ALL_PACKAGES`: Lists installed apps (and clone users via root package queries) locally for assignment.
 
 ### Technical Limitations

@@ -11,15 +11,26 @@ import androidx.lifecycle.viewModelScope
 import com.multiroute.data.ConfigTransfer
 import com.multiroute.data.RouteConfigProvider
 import com.multiroute.data.RuleTarget
+import com.multiroute.data.TrafficHistoryStore
+import com.multiroute.data.TrafficHistorySummary
+import com.multiroute.data.TrafficSnapshotCollector
+import com.multiroute.data.TrafficTimeRange
+import com.multiroute.data.AppTrafficMeta
+import com.multiroute.service.TrafficSnapshotScheduler
 import com.multiroute.model.AppItem
+import com.multiroute.model.CHANNEL_DEFAULT
 import com.multiroute.model.NetworkChannel
 import com.multiroute.model.ScenarioTrigger
 import com.multiroute.model.ScenarioVpnCondition
 import com.multiroute.tile.TileRefreshHelper
+import com.multiroute.util.AppTrafficSnapshot
 import com.multiroute.util.ChannelHealthStatus
 import com.multiroute.util.ChannelTrafficStats
+import com.multiroute.util.RouteRuleBuilder
 import com.multiroute.util.SuHelper
 import com.multiroute.wifi.DualWifiManager
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -27,6 +38,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
@@ -61,6 +73,18 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
 
     private val _channelHealth = MutableStateFlow<Map<String, ChannelHealthStatus>>(emptyMap())
     val channelHealth: StateFlow<Map<String, ChannelHealthStatus>> = _channelHealth.asStateFlow()
+
+    private val _appTrafficStats = MutableStateFlow<Map<Int, AppTrafficSnapshot>>(emptyMap())
+    val appTrafficStats: StateFlow<Map<Int, AppTrafficSnapshot>> = _appTrafficStats.asStateFlow()
+
+    private val _trafficTimeRange = MutableStateFlow(TrafficTimeRange.TODAY)
+    val trafficTimeRange: StateFlow<TrafficTimeRange> = _trafficTimeRange.asStateFlow()
+
+    private val _trafficHistorySummary = MutableStateFlow(TrafficHistorySummary())
+    val trafficHistorySummary: StateFlow<TrafficHistorySummary> = _trafficHistorySummary.asStateFlow()
+
+    private val _isRefreshingTrafficHistory = MutableStateFlow(false)
+    val isRefreshingTrafficHistory: StateFlow<Boolean> = _isRefreshingTrafficHistory.asStateFlow()
 
     internal val proxyUpstream = ProxyUpstreamController(application, viewModelScope, { _uiState.value.channels }) {
         refreshTransparentProxyDiagnostics(force = true)
@@ -134,6 +158,9 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         envDelegate.loadTestServerConfig()
         envDelegate.refreshEnvironment()
         envDelegate.registerNetworkCallbacks()
+        val bgSnapshotEnabled = RouteConfigProvider.isTrafficBackgroundSnapshotEnabled(application)
+        _uiState.update { it.copy(env = it.env.copy(isTrafficBackgroundSnapshotEnabled = bgSnapshotEnabled)) }
+        TrafficSnapshotScheduler.syncSchedule(application)
     }
 
     fun refreshInstalledApps() = appRoutingDelegate.loadInstalledApps()
@@ -155,6 +182,158 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     // ------------------------------------------------------------------ Cellular Control
     suspend fun observeChannelTraffic() = envDelegate.observeChannelTraffic()
     suspend fun observeChannelHealth() = envDelegate.observeChannelHealth()
+
+    private fun resolveExpectedInterfaceMap(): Map<Int, String> {
+        val state = _uiState.value
+        if (state.scenario.routingPaused) return emptyMap()
+        val channelsById = state.channels.associateBy { it.id }
+        val effective = resolveEffectiveAppTargets(state.routing.baseApps, state.channels, state.scenario).targetsByRuleKey
+        val expected = LinkedHashMap<Int, String>()
+        for (app in state.routing.baseApps) {
+            if (!RouteRuleBuilder.isValidUid(app.uid)) continue
+            val rawTarget = effective[app.ruleKey] ?: app.targetChannelId
+            if (rawTarget == CHANNEL_DEFAULT) continue
+            val resolvedChannel = channelsById[rawTarget] ?: state.channels.firstOrNull { it.interfaceName == rawTarget }
+            val rawIface = resolvedChannel?.interfaceName ?: rawTarget
+            val activeIface = state.activeFailovers[rawTarget]
+                ?: state.activeFailovers[rawIface]
+                ?: rawIface
+            val finalIface = channelsById[activeIface]?.interfaceName ?: activeIface
+            if (RouteRuleBuilder.isValidInterfaceName(finalIface)) {
+                expected[app.uid] = finalIface
+            }
+        }
+        return expected
+    }
+
+    fun refreshAppTrafficStats() {
+        viewModelScope.launch {
+            val state = _uiState.value
+            val expectedMap = resolveExpectedInterfaceMap()
+            if (!state.isRootGranted || expectedMap.isEmpty()) {
+                _appTrafficStats.value = emptyMap()
+                return@launch
+            }
+            _appTrafficStats.value = SuHelper.readAppTrafficStats(expectedMap)
+        }
+    }
+
+    suspend fun observeAppTrafficStats() {
+        while (currentCoroutineContext().isActive) {
+            val state = _uiState.value
+            val expectedMap = resolveExpectedInterfaceMap()
+            if (!state.isRootGranted || expectedMap.isEmpty()) {
+                _appTrafficStats.value = emptyMap()
+                return
+            }
+            _appTrafficStats.value = SuHelper.readAppTrafficStats(expectedMap)
+            delay(2000L)
+        }
+    }
+
+    fun resetAppTrafficStats() {
+        viewModelScope.launch {
+            SuHelper.resetAppTrafficStats()
+            val expectedMap = resolveExpectedInterfaceMap()
+            _appTrafficStats.value = if (_uiState.value.isRootGranted && expectedMap.isNotEmpty()) {
+                SuHelper.readAppTrafficStats(expectedMap)
+            } else {
+                emptyMap()
+            }
+            _uiState.update {
+                it.copy(snackBarMessage = getApplication<Application>().getString(com.multiroute.R.string.app_traffic_reset_done))
+            }
+        }
+    }
+
+    private fun buildAppMetaMap(): Map<Int, AppTrafficMeta> {
+        val map = LinkedHashMap<Int, AppTrafficMeta>()
+        for (app in _uiState.value.routing.baseApps) {
+            if (RouteRuleBuilder.isValidUid(app.uid)) {
+                map.putIfAbsent(app.uid, AppTrafficMeta(key = app.ruleKey, uid = app.uid, label = app.appName))
+            }
+        }
+        return map
+    }
+
+    fun setTrafficTimeRange(range: TrafficTimeRange) {
+        _trafficTimeRange.value = range
+        viewModelScope.launch {
+            val summary = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                TrafficHistoryStore.querySummary(getApplication(), range)
+            }
+            _trafficHistorySummary.value = summary
+        }
+    }
+
+    fun refreshTrafficHistory(captureNow: Boolean = true) {
+        if (_isRefreshingTrafficHistory.value) return
+        viewModelScope.launch {
+            _isRefreshingTrafficHistory.value = true
+            try {
+                val app = getApplication<Application>()
+                val state = _uiState.value
+                val expectedMap = resolveExpectedInterfaceMap()
+                if (captureNow && state.isRootGranted) {
+                    TrafficSnapshotCollector.captureAndPersist(
+                        context = app,
+                        activeChannels = state.channels,
+                        appMetaByUid = buildAppMetaMap()
+                    )
+                }
+                if (state.isRootGranted && expectedMap.isNotEmpty()) {
+                    _appTrafficStats.value = SuHelper.readAppTrafficStats(expectedMap)
+                } else {
+                    _appTrafficStats.value = emptyMap()
+                }
+                val range = _trafficTimeRange.value
+                _trafficHistorySummary.value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    TrafficHistoryStore.querySummary(app, range)
+                }
+            } finally {
+                _isRefreshingTrafficHistory.value = false
+            }
+        }
+    }
+
+    fun clearTrafficHistory() {
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            TrafficSnapshotCollector.clearAllHistory(app)
+            val expectedMap = resolveExpectedInterfaceMap()
+            _appTrafficStats.value = if (_uiState.value.isRootGranted && expectedMap.isNotEmpty()) {
+                SuHelper.readAppTrafficStats(expectedMap)
+            } else {
+                emptyMap()
+            }
+            _trafficHistorySummary.value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                TrafficHistoryStore.querySummary(app, _trafficTimeRange.value)
+            }
+            _uiState.update {
+                it.copy(snackBarMessage = app.getString(com.multiroute.R.string.traffic_history_cleared))
+            }
+        }
+    }
+
+    fun toggleTrafficBackgroundSnapshot() {
+        val app = getApplication<Application>()
+        val next = !_uiState.value.isTrafficBackgroundSnapshotEnabled
+        RouteConfigProvider.setTrafficBackgroundSnapshotEnabled(app, next)
+        _uiState.update { it.copy(env = it.env.copy(isTrafficBackgroundSnapshotEnabled = next)) }
+        TrafficSnapshotScheduler.syncSchedule(app)
+    }
+
+    fun openTrafficStatsFromChannels() {
+        _uiState.update {
+            it.copy(
+                navigation = it.navigation.copy(
+                    selectedTab = 2,
+                    requestedNetworkTool = null,
+                    networkToolReturnTab = 1
+                )
+            )
+        }
+    }
     fun probeChannelsHealthNow() = envDelegate.probeChannelsHealthNow()
     fun probeSingleChannelHealth(channel: NetworkChannel) = envDelegate.probeSingleChannelHealth(channel)
     fun toggleChannelHealthAutoProbe() = envDelegate.toggleChannelHealthAutoProbe()

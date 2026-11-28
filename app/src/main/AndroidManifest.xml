@@ -75,9 +75,16 @@
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.ACTION_SHUTDOWN" />
                 <action android:name="com.multiroute.ACTION_RESTORE_RULES" />
             </intent-filter>
         </receiver>
+
+        <!-- Low-frequency local traffic snapshot job (30m, zero network activity) -->
+        <service
+            android:name=".service.TrafficSnapshotJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
 
         <!-- Foreground service to keep secondary Wi-Fi STA connection alive -->
         <service

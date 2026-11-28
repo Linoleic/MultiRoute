@@ -334,19 +334,37 @@ fun MainScreen(
                                         val testLabel = stringResource(
                                             if (uiState.isTesting) R.string.ui_testing_channels else R.string.channel_egress_tests
                                         )
-                                        TooltipBox(
-                                            positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Below),
-                                            tooltip = { PlainTooltip { Text(testLabel) } },
-                                            state = rememberTooltipState()
-                                        ) {
-                                            IconButton(onClick = { showChannelTests = true }) {
-                                                if (uiState.isTesting) {
-                                                    CircularWavyProgressIndicator(Modifier.size(20.dp))
-                                                } else {
+                                        val statsLabel = stringResource(R.string.tools_traffic_stats_title)
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            TooltipBox(
+                                                positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Below),
+                                                tooltip = { PlainTooltip { Text(statsLabel) } },
+                                                state = rememberTooltipState()
+                                            ) {
+                                                IconButton(onClick = {
+                                                    selectedToolName = PreferencePage.TRAFFIC_STATS.name
+                                                    viewModel.openTrafficStatsFromChannels()
+                                                }) {
                                                     Icon(
-                                                        painterResource(R.drawable.ic_symbol_travel_explore),
-                                                        contentDescription = testLabel
+                                                        painterResource(R.drawable.ic_symbol_network_check),
+                                                        contentDescription = statsLabel
                                                     )
+                                                }
+                                            }
+                                            TooltipBox(
+                                                positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Below),
+                                                tooltip = { PlainTooltip { Text(testLabel) } },
+                                                state = rememberTooltipState()
+                                            ) {
+                                                IconButton(onClick = { showChannelTests = true }) {
+                                                    if (uiState.isTesting) {
+                                                        CircularWavyProgressIndicator(Modifier.size(20.dp))
+                                                    } else {
+                                                        Icon(
+                                                            painterResource(R.drawable.ic_symbol_travel_explore),
+                                                            contentDescription = testLabel
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
@@ -421,6 +439,20 @@ fun MainScreen(
                     if (uiState.selectedAppForSheet != null) {
                         val app = uiState.selectedAppForSheet!!
                         val proxy by viewModel.proxyUpstream.state.collectAsStateWithLifecycle()
+                        val appTrafficMap by viewModel.appTrafficStats.collectAsState()
+                        val effectiveTargets = remember(uiState.routing.baseApps, uiState.channels, uiState.scenario) {
+                            resolveEffectiveAppTargets(uiState.routing.baseApps, uiState.channels, uiState.scenario).targetsByRuleKey
+                        }
+                        val effectiveTarget = effectiveTargets[app.ruleKey] ?: app.targetChannelId
+                        val canObserveTraffic = effectiveTarget != CHANNEL_DEFAULT &&
+                            !uiState.routingPaused &&
+                            uiState.isRootGranted &&
+                            RouteRuleBuilder.isValidUid(app.uid)
+                        LaunchedEffect(app.uid, effectiveTarget, canObserveTraffic) {
+                            if (canObserveTraffic) {
+                                viewModel.observeAppTrafficStats()
+                            }
+                        }
                         val showGateway = RouteRuleBuilder.isValidUid(app.uid)
                         val canConfigureGateway = showGateway && uiState.channels.none { it.isVpn && it.vpnOwnerUid == app.uid }
                         fun openGatewayPreview() {
@@ -450,6 +482,9 @@ fun MainScreen(
                             ),
                             availableOutbounds = proxy.availableOutbounds,
                             compatibleVpn = uiState.supportedAndroidVpn,
+                            trafficSnapshot = if (canObserveTraffic) appTrafficMap[app.uid] else null,
+                            onRefreshTraffic = if (canObserveTraffic) viewModel::refreshAppTrafficStats else null,
+                            onResetTraffic = if (canObserveTraffic) viewModel::resetAppTrafficStats else null,
                             onSelectGateway = { target, outboundTag, onSaved ->
                                 viewModel.proxyUpstream.saveGatewayAppTarget(app.ruleKey, target, outboundTag) { saved ->
                                     if (saved) viewModel.closeAppSheet()

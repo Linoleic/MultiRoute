@@ -63,6 +63,7 @@ internal enum class PreferencePage(
     CELLULAR(R.string.cellular_control_title, R.string.tools_cellular_summary, R.drawable.ic_symbol_signal_cellular_alt),
     DUAL_WIFI(R.string.settings_dual_wifi_card_title, R.string.settings_dual_wifi_card_desc, R.drawable.ic_symbol_wifi),
     PROXY_UPSTREAM(R.string.proxy_upstream_title, R.string.proxy_upstream_tools_summary, R.drawable.ic_symbol_dns),
+    TRAFFIC_STATS(R.string.tools_traffic_stats_title, R.string.tools_traffic_stats_summary, R.drawable.ic_symbol_network_check),
     WIRELESS(R.string.adb_helper_title, R.string.tools_adb_summary, R.drawable.ic_symbol_terminal),
     LOGS(R.string.settings_logs_title, R.string.tools_logs_summary, R.drawable.ic_symbol_article)
 }
@@ -167,8 +168,14 @@ internal fun SettingsToolsHub(
     var localSelected by rememberSaveable { mutableStateOf<String?>(null) }
     val selected = if (onControlledSelectionChange != null) controlledSelection else localSelected
     val setSelected: (String?) -> Unit = onControlledSelectionChange ?: { localSelected = it }
-    val pages = if (tools) listOf(PreferencePage.CELLULAR, PreferencePage.DUAL_WIFI, PreferencePage.PROXY_UPSTREAM, PreferencePage.WIRELESS, PreferencePage.LOGS)
-        else listOf(PreferencePage.NETWORK, PreferencePage.APPEARANCE, PreferencePage.BACKUP, PreferencePage.ABOUT)
+    val pages = if (tools) listOf(
+        PreferencePage.CELLULAR,
+        PreferencePage.DUAL_WIFI,
+        PreferencePage.PROXY_UPSTREAM,
+        PreferencePage.TRAFFIC_STATS,
+        PreferencePage.WIRELESS,
+        PreferencePage.LOGS
+    ) else listOf(PreferencePage.NETWORK, PreferencePage.APPEARANCE, PreferencePage.BACKUP, PreferencePage.ABOUT)
     if (tools) ObserveNetworkManagement(viewModel)
     val wifiViewModel = if (tools)
         androidx.lifecycle.viewmodel.compose.viewModel<com.multiroute.ui.wifi.DualWifiViewModel>(key = "tools-dual-wifi") else null
@@ -287,6 +294,7 @@ internal fun ToolDetailOverlay(
         PreferencePage.CELLULAR,
         PreferencePage.DUAL_WIFI,
         PreferencePage.PROXY_UPSTREAM,
+        PreferencePage.TRAFFIC_STATS,
         PreferencePage.WIRELESS
     )
     val current = pages.firstOrNull { it.name == selectedToolName }
@@ -397,9 +405,10 @@ private fun PreferenceOverview(
     val groupBounds = remember(pages, tools) {
         if (!tools) pages.associateWith { pages.indexOf(it) to pages.size }
         else mapOf(
-            PreferencePage.CELLULAR to (0 to 3),
-            PreferencePage.DUAL_WIFI to (1 to 3),
-            PreferencePage.PROXY_UPSTREAM to (2 to 3),
+            PreferencePage.CELLULAR to (0 to 4),
+            PreferencePage.DUAL_WIFI to (1 to 4),
+            PreferencePage.PROXY_UPSTREAM to (2 to 4),
+            PreferencePage.TRAFFIC_STATS to (3 to 4),
             PreferencePage.WIRELESS to (0 to 2),
             PreferencePage.LOGS to (1 to 2)
         )
@@ -519,6 +528,7 @@ private fun PreferenceDetail(
                 PreferencePage.ABOUT -> item { AboutSettingsPanel(uiState, viewModel) }
                 PreferencePage.WIRELESS -> item { WirelessAdbCard(showTitle = false) }
                 PreferencePage.CELLULAR -> item { CellularControlCard(uiState, viewModel, observeState = false) }
+                PreferencePage.TRAFFIC_STATS -> item { TrafficStatsPanel(uiState, viewModel) }
                 PreferencePage.PROXY_UPSTREAM -> item {
     ProxyUpstreamToolPanel(
         channels = uiState.channels,

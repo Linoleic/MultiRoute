@@ -95,6 +95,17 @@ class RouteConfigProvider : ContentProvider() {
         // Per-channel failover backup target map (JSON object) and optional foreground RTT auto-probe (off by default).
         const val KEY_CHANNEL_BACKUP_MAP = "channel_backup_map"
         const val KEY_CHANNEL_HEALTH_AUTO_PROBE = "channel_health_auto_probe"
+        const val KEY_TRAFFIC_BG_SNAPSHOT = "traffic_bg_snapshot_enabled"
+
+        fun isTrafficBackgroundSnapshotEnabled(context: Context): Boolean =
+            context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                .getBoolean(KEY_TRAFFIC_BG_SNAPSHOT, true)
+
+        fun setTrafficBackgroundSnapshotEnabled(context: Context, enabled: Boolean) {
+            context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit()
+                .putBoolean(KEY_TRAFFIC_BG_SNAPSHOT, enabled)
+                .apply()
+        }
 
         fun parseChannelBackupMapJson(raw: String?): Map<String, String> {
             if (raw.isNullOrBlank()) return emptyMap()

@@ -54,6 +54,7 @@ internal class RouteSyncCoordinator(
     private val syncMutex = Mutex()
     private val _activeFailoverMap = MutableStateFlow<Map<String, String>>(emptyMap())
     val activeFailoverMap: StateFlow<Map<String, String>> = _activeFailoverMap.asStateFlow()
+    private var lastStatsSignature: Pair<List<Int>, List<String>>? = null
 
     suspend fun <T> withRouteConfigLock(block: suspend () -> T): T = syncMutex.withLock { block() }
 
@@ -496,6 +497,7 @@ internal class RouteSyncCoordinator(
                 RouteRuleBuilder.buildFullSyncScript(emptyMap()),
                 timeoutSeconds = RULE_SCRIPT_TIMEOUT_SECONDS
             )
+            syncStatsAccounting(context, emptyList(), emptyList())
             if (!success || !updateRuleCache(context, emptyMap())) return false
             syncCellularPreferredUids(context, emptySet())
             val removed = shell.executeCommand("rm -f /data/adb/service.d/00-multiroute-restore.sh")
@@ -580,6 +582,10 @@ internal class RouteSyncCoordinator(
 
         // 5. Deploy / update Magisk/KernelSU boot-time service.d restore script
         if (success) {
+            val routedUids = activeChannelMap.values.flatten()
+            val accountingIfaces = runtimeChannels.filterNot { it.isHotspot }.map { it.interfaceName } + activeChannelMap.keys
+            syncStatsAccounting(context, routedUids, accountingIfaces)
+
             val dynamicUids = scenario.effectiveRules.filterValues { CellularTargets.isSim(it) }.keys
             val bootChannels = activeChannelMap.ifEmpty { channelToUidsMap }.mapValues { (_, uids) ->
                 uids.filterNot { it in dynamicUids }
@@ -604,6 +610,44 @@ internal class RouteSyncCoordinator(
         }
 
         return success
+    }
+
+    private fun syncStatsAccounting(
+        context: Context,
+        routedUids: Collection<Int>,
+        accountingInterfaces: Collection<String>
+    ) {
+        val safeUids = routedUids.filter(RouteRuleBuilder::isValidUid).distinct().sorted()
+        val safeIfaces = accountingInterfaces
+            .filter { RouteRuleBuilder.isValidInterfaceName(it) && it != "lo" }
+            .distinct()
+            .sorted()
+            .take(12)
+
+        if (safeUids.isEmpty()) {
+            com.multiroute.data.TrafficSnapshotCollector.captureAppStatsBeforeFlushSync(context)
+            val cmd = RouteRuleBuilder.buildStatsAccountingCommands(emptyList(), emptyList()).joinToString(" ")
+            shell.executeCommand(cmd, timeoutSeconds = 5)
+            lastStatsSignature = null
+            return
+        }
+
+        val signature = safeUids to safeIfaces
+        if (signature == lastStatsSignature) {
+            val v4Present = shell.executeCommand(
+                "${RouteRuleBuilder.IPTABLES_BIN} -t mangle -C POSTROUTING -j ${RouteRuleBuilder.STATS_MANGLE_CHAIN} 2>/dev/null",
+                timeoutSeconds = 2
+            )
+            if (v4Present) return
+        }
+
+        com.multiroute.data.TrafficSnapshotCollector.captureAppStatsBeforeFlushSync(context)
+        val cmd = RouteRuleBuilder.buildStatsAccountingCommands(safeUids, safeIfaces).joinToString(" ")
+        if (shell.executeCommand(cmd, timeoutSeconds = RULE_SCRIPT_TIMEOUT_SECONDS)) {
+            lastStatsSignature = signature
+        } else {
+            Log.w(TAG, "Failed to sync MULTIROUTE_STATS accounting chain")
+        }
     }
 
     private fun syncMobileDataPreferredUids(context: Context, desired: Set<Int>) {

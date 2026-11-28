@@ -2,11 +2,13 @@ package com.multiroute.ui.main
 
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.getValue
@@ -16,11 +18,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.multiroute.R
 import com.multiroute.model.AppItem
@@ -29,8 +35,12 @@ import com.multiroute.model.NetworkChannel
 import com.multiroute.theme.AppMotion
 import com.multiroute.theme.RoutingDimensions
 import com.multiroute.ui.wifi.hotspotBandLabel
+import com.multiroute.util.AppEgressVerificationState
+import com.multiroute.util.AppTrafficSnapshot
+import com.multiroute.util.AppTrafficStatsParser
 import com.multiroute.util.HotspotHookState
 import com.multiroute.util.NetworkUtils
+import com.multiroute.util.TrafficRateFormatter
 import com.multiroute.wifi.DualWifiStatus
 
 internal data class ChannelPickerEntry(
@@ -65,6 +75,9 @@ internal fun ChannelSelectBottomSheet(
     gatewayNotice: ProxyGatewayAvailabilityNotice? = null,
     availableOutbounds: Set<String> = emptySet(),
     compatibleVpn: NetworkChannel? = null,
+    trafficSnapshot: AppTrafficSnapshot? = null,
+    onRefreshTraffic: (() -> Unit)? = null,
+    onResetTraffic: (() -> Unit)? = null,
     onSelectGateway: (String?, String?, (Boolean) -> Unit) -> Unit = { _, _, _ -> },
     onPreviewGateway: () -> Unit,
     onSelectChannel: (String) -> Unit,
@@ -164,6 +177,15 @@ internal fun ChannelSelectBottomSheet(
     ChannelPickerSheet(singleChoice = true, onDismiss = onDismiss) {
         item(key = "header") {
             ChannelPickerHeader(app.appName, app.packageName, app)
+            if (trafficSnapshot != null) {
+                AppTrafficVerificationCard(
+                    snapshot = trafficSnapshot,
+                    channels = channels,
+                    onRefresh = onRefreshTraffic,
+                    onReset = onResetTraffic,
+                    modifier = Modifier.padding(bottom = 8.dp)
+                )
+            }
             if (app.uid > 0 && channels.any { it.isVpn && it.vpnOwnerUid == app.uid }) {
                 Text(
                     text = stringResource(R.string.ui_vpn_client_picker_hint),
@@ -730,4 +752,178 @@ internal fun channelOptionSubtitle(channel: NetworkChannel): String {
     val ip = channel.ipAddress ?: stringResource(R.string.ui_no_ip)
     val default = if (channel.isDefault) stringResource(R.string.channel_current_default) else ""
     return stringResource(R.string.channel_subtitle, channel.interfaceName, ssid, ip) + default
+}
+
+@Composable
+private fun AppTrafficVerificationCard(
+    snapshot: AppTrafficSnapshot,
+    channels: List<NetworkChannel>,
+    onRefresh: (() -> Unit)?,
+    onReset: (() -> Unit)?,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val (badgeTextRes, dotColor, badgeContainer) = when (snapshot.verification) {
+        AppEgressVerificationState.VERIFIED -> Triple(
+            R.string.app_traffic_status_verified,
+            Color(0xFF2E7D32),
+            Color(0xFF2E7D32).copy(alpha = 0.14f)
+        )
+        AppEgressVerificationState.MIXED -> Triple(
+            R.string.app_traffic_status_mixed,
+            Color(0xFFB26A00),
+            Color(0xFFB26A00).copy(alpha = 0.14f)
+        )
+        AppEgressVerificationState.MISMATCH -> Triple(
+            R.string.app_traffic_status_mismatch,
+            MaterialTheme.colorScheme.error,
+            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)
+        )
+        AppEgressVerificationState.NO_TRAFFIC -> Triple(
+            R.string.app_traffic_status_no_traffic,
+            MaterialTheme.colorScheme.outline,
+            MaterialTheme.colorScheme.surfaceContainerHighest
+        )
+    }
+
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.app_traffic_verify_title),
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.weight(1f)
+                )
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = badgeContainer
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .background(dotColor, CircleShape)
+                        )
+                        Text(
+                            text = stringResource(badgeTextRes),
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = dotColor
+                        )
+                    }
+                }
+                if (onRefresh != null) {
+                    IconButton(onClick = onRefresh, modifier = Modifier.size(28.dp)) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_symbol_refresh),
+                            contentDescription = stringResource(R.string.app_traffic_refresh_cd),
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+                if (onReset != null) {
+                    IconButton(onClick = onReset, modifier = Modifier.size(28.dp)) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_symbol_delete),
+                            contentDescription = stringResource(R.string.app_traffic_reset_cd),
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+
+            val expectedLabel = snapshot.expectedInterface?.let { iface ->
+                channels.firstOrNull { it.interfaceName == iface }?.let { NetworkUtils.channelLabel(context, it) } ?: iface
+            }
+            val summaryText = buildString {
+                if (expectedLabel != null) {
+                    append(stringResource(R.string.app_traffic_expected_target, expectedLabel))
+                    append(" · ")
+                }
+                append(
+                    stringResource(
+                        R.string.app_traffic_outbound_summary,
+                        TrafficRateFormatter.formatTotalBytes(snapshot.totalBytes),
+                        snapshot.totalPackets
+                    )
+                )
+            }
+            Text(
+                text = summaryText,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            if (snapshot.breakdown.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    snapshot.breakdown.forEach { item ->
+                        val ifaceLabel = if (item.interfaceName == AppTrafficStatsParser.OTHER_INTERFACE_KEY) {
+                            stringResource(R.string.app_traffic_other_iface)
+                        } else {
+                            channels.firstOrNull { it.interfaceName == item.interfaceName }
+                                ?.let { NetworkUtils.channelLabel(context, it) }
+                                ?: item.interfaceName
+                        }
+                        val isExpected = snapshot.expectedInterface == null || item.interfaceName == snapshot.expectedInterface
+                        val barColor = if (isExpected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.error
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = ifaceLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (isExpected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f).padding(end = 8.dp)
+                                )
+                                Text(
+                                    text = "${TrafficRateFormatter.formatTotalBytes(item.bytes)} (${item.sharePercent}%)",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            LinearProgressIndicator(
+                                progress = { (item.sharePercent / 100f).coerceIn(0f, 1f) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(5.dp)
+                                    .clip(RoundedCornerShape(3.dp)),
+                                color = barColor,
+                                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+                            )
+                        }
+                    }
+                }
+            }
+
+            Text(
+                text = stringResource(R.string.app_traffic_verify_note),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.outline
+            )
+        }
+    }
 }

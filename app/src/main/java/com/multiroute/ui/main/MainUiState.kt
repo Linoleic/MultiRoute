@@ -144,6 +144,7 @@ data class SystemEnvUiState(
     val failoverHoldOffSeconds: Int = 3,
     val isFailoverProbeInternet: Boolean = true,
     val isChannelHealthAutoProbeEnabled: Boolean = false,
+    val isTrafficBackgroundSnapshotEnabled: Boolean = true,
     val diagnosticInfo: DiagnosticInfo? = null,
     val transparentProxyDiagnostics: TransparentProxyDiagnostics? = null,
     val isEnvironmentRefreshing: Boolean = false,
@@ -242,6 +243,7 @@ data class MainUiState(
     val failoverHoldOffSeconds: Int get() = env.failoverHoldOffSeconds
     val isFailoverProbeInternet: Boolean get() = env.isFailoverProbeInternet
     val isChannelHealthAutoProbeEnabled: Boolean get() = env.isChannelHealthAutoProbeEnabled
+    val isTrafficBackgroundSnapshotEnabled: Boolean get() = env.isTrafficBackgroundSnapshotEnabled
     val diagnosticInfo: DiagnosticInfo? get() = env.diagnosticInfo
 
     internal fun mayBypassTransparentProxy(channel: NetworkChannel): Boolean =

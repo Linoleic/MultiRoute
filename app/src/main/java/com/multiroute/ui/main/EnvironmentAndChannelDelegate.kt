@@ -187,6 +187,7 @@ internal class EnvironmentAndChannelDelegate(
     suspend fun observeChannelTraffic() {
         trafficTracker.resetBaseline()
         var firstDeltaPending = true
+        var lastPersistAtMs = 0L
         while (currentCoroutineContext().isActive) {
             val startedAt = SystemClock.elapsedRealtime()
             val snapshot = uiStateFlow.value
@@ -206,6 +207,15 @@ internal class EnvironmentAndChannelDelegate(
             }
             currentCoroutineContext().ensureActive()
             channelTrafficFlow.value = sampled
+            if (sampled.isNotEmpty() && startedAt - lastPersistAtMs >= 30_000L) {
+                lastPersistAtMs = startedAt
+                scope.launch(Dispatchers.IO) {
+                    com.multiroute.data.TrafficSnapshotCollector.captureAndPersist(
+                        context = application,
+                        activeChannels = snapshot.channelProbe.channels
+                    )
+                }
+            }
             val elapsed = SystemClock.elapsedRealtime() - startedAt
             val interval = if (firstDeltaPending && sampled.isNotEmpty()) {
                 firstDeltaPending = false

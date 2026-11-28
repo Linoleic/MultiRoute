@@ -25,6 +25,18 @@ class BootCompletedReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
+        if (action == Intent.ACTION_SHUTDOWN) {
+            val pendingResult = goAsync()
+            val appContext = context.applicationContext
+            CoroutineScope(Dispatchers.IO).launch {
+                try {
+                    com.multiroute.data.TrafficSnapshotCollector.captureAndPersist(appContext)
+                } finally {
+                    pendingResult.finish()
+                }
+            }
+            return
+        }
         if (action != Intent.ACTION_BOOT_COMPLETED &&
             action != Intent.ACTION_MY_PACKAGE_REPLACED &&
             action != ACTION_RESTORE_RULES
@@ -97,6 +109,7 @@ class BootCompletedReceiver : BroadcastReceiver() {
                     com.multiroute.wifi.DualWifiManager.autoReconnectSecondary(appContext)
                 }
                 TileRefreshHelper.requestAllTilesUpdate(appContext)
+                com.multiroute.service.TrafficSnapshotScheduler.syncSchedule(appContext)
             } catch (t: Throwable) {
                 Log.e(TAG, "Failed during boot/trigger restoration: ${t.message}", t)
             } finally {

@@ -46,6 +46,12 @@ object RouteRuleBuilder {
      */
     const val IPTABLES_BIN = "/system/bin/iptables"
 
+    /** Absolute path to the platform `ip6tables` binary. */
+    const val IP6TABLES_BIN = "/system/bin/ip6tables"
+
+    /** Dedicated mangle POSTROUTING chain for per-UID × outgoing-interface accounting. */
+    const val STATS_MANGLE_CHAIN = "MULTIROUTE_STATS"
+
     /** Dedicated NAT chain for the DNS redirect, so it can be flushed without touching anything else. */
     const val DNS_NAT_CHAIN = "MULTIROUTE_DNS"
 
@@ -202,6 +208,55 @@ object RouteRuleBuilder {
     fun isTunnelInterface(iface: String): Boolean =
         iface.startsWith("tun") || iface.startsWith("tap") ||
             iface.startsWith("wg") || iface.startsWith("ppp")
+
+    /**
+     * Builds IPv4 + IPv6 `mangle POSTROUTING` accounting commands in [STATS_MANGLE_CHAIN]
+     * for [routedUids] across [accountingInterfaces], plus a non-loopback catch-all rule per UID.
+     * Drops and deletes the chain cleanly when [routedUids] has no valid entries.
+     */
+    fun buildStatsAccountingCommands(
+        routedUids: Collection<Int>,
+        accountingInterfaces: Collection<String>
+    ): List<String> {
+        val safeUids = routedUids.filter(::isValidUid).distinct().sorted()
+        val safeIfaces = accountingInterfaces
+            .filter { isValidInterfaceName(it) && it != "lo" }
+            .distinct()
+            .sorted()
+            .take(12)
+
+        val commands = mutableListOf<String>()
+        for (bin in listOf(IPTABLES_BIN, IP6TABLES_BIN)) {
+            if (safeUids.isEmpty()) {
+                commands.add("$bin -t mangle -D POSTROUTING -j $STATS_MANGLE_CHAIN 2>/dev/null || true;")
+                commands.add("$bin -t mangle -F $STATS_MANGLE_CHAIN 2>/dev/null || true;")
+                commands.add("$bin -t mangle -X $STATS_MANGLE_CHAIN 2>/dev/null || true;")
+            } else {
+                commands.add("$bin -t mangle -N $STATS_MANGLE_CHAIN 2>/dev/null || true;")
+                commands.add("$bin -t mangle -F $STATS_MANGLE_CHAIN;")
+                commands.add(
+                    "$bin -t mangle -C POSTROUTING -j $STATS_MANGLE_CHAIN 2>/dev/null || " +
+                        "$bin -t mangle -A POSTROUTING -j $STATS_MANGLE_CHAIN;"
+                )
+                for (uid in safeUids) {
+                    for (iface in safeIfaces) {
+                        commands.add("$bin -t mangle -A $STATS_MANGLE_CHAIN -m owner --uid-owner $uid -o $iface -j RETURN;")
+                    }
+                    commands.add("$bin -t mangle -A $STATS_MANGLE_CHAIN -m owner --uid-owner $uid ! -o lo -j RETURN;")
+                }
+            }
+        }
+        return commands
+    }
+
+    fun buildStatsResetCommands(): String =
+        "$IPTABLES_BIN -t mangle -Z $STATS_MANGLE_CHAIN 2>/dev/null || true; " +
+            "$IP6TABLES_BIN -t mangle -Z $STATS_MANGLE_CHAIN 2>/dev/null || true;"
+
+    fun buildStatsReadCommand(): String =
+        "$IPTABLES_BIN -t mangle -L $STATS_MANGLE_CHAIN -nvx 2>/dev/null; " +
+            "echo '${AppTrafficStatsParser.V6_SEPARATOR}'; " +
+            "$IP6TABLES_BIN -t mangle -L $STATS_MANGLE_CHAIN -nvx 2>/dev/null"
 
     internal fun buildRouteReadinessProbe(iface: String, splitVpn: Boolean): String {
         val routeArgs = if (splitVpn) "type unicast dev $iface" else ""
