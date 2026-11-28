@@ -29,6 +29,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -378,31 +380,75 @@ internal class EnvironmentAndChannelDelegate(
 
     fun testSingleChannel(channel: NetworkChannel) {
         scope.launch {
-            uiStateFlow.update {
-                it.copy(channelProbe = it.channelProbe.copy(isTestingSingleChannel = true))
+            uiStateFlow.update { state ->
+                state.copy(
+                    channelProbe = state.channelProbe.copy(
+                        isTestingSingleChannel = true,
+                        testingChannelIds = state.channelProbe.testingChannelIds + channel.id,
+                        probingHealthChannelIds = if (channel.isHotspot) {
+                            state.channelProbe.probingHealthChannelIds
+                        } else {
+                            state.channelProbe.probingHealthChannelIds + channel.id
+                        }
+                    )
+                )
             }
             try {
-                val result = NetworkUtils.testSingleChannelPublicIp(
-                    context = application,
-                    channel = channel,
-                    config = uiStateFlow.value.channelProbe.testServerConfig
-                )
-                if (!result.startsWith(NetworkUtils.INFO_PREFIX)) {
-                    val isFailed = NetworkUtils.isFailure(result)
-                    val latencyMs = NetworkUtils.splitEgressLatency(result).latencyMs
-                    healthTracker.recordSample(
-                        channelId = channel.id,
-                        interfaceName = channel.interfaceName,
-                        rttMs = latencyMs,
-                        succeeded = !isFailed
+                val config = uiStateFlow.value.channelProbe.testServerConfig
+                val result = if (channel.isHotspot) {
+                    NetworkUtils.testSingleChannelPublicIp(
+                        context = application,
+                        channel = channel,
+                        config = config
                     )
-                    channelHealthFlow.value = healthTracker.snapshot()
+                } else {
+                    coroutineScope {
+                        val healthDeferred = async { NetworkUtils.probeSingleChannelHealth(application, channel) }
+                        val egressDeferred = async {
+                            NetworkUtils.testSingleChannelPublicIp(
+                                context = application,
+                                channel = channel,
+                                config = config
+                            )
+                        }
+                        val healthRes = healthDeferred.await()
+                        if (healthRes.reachable) {
+                            healthTracker.recordSample(
+                                channelId = channel.id,
+                                interfaceName = channel.interfaceName,
+                                rttMs = healthRes.rttMs,
+                                succeeded = true
+                            )
+                            channelHealthFlow.value = healthTracker.snapshot()
+                        }
+                        uiStateFlow.update { state ->
+                            state.copy(
+                                channelProbe = state.channelProbe.copy(
+                                    probingHealthChannelIds = state.channelProbe.probingHealthChannelIds - channel.id
+                                )
+                            )
+                        }
+                        val egressResult = egressDeferred.await()
+                        if (!healthRes.reachable && NetworkUtils.isFailure(egressResult)) {
+                            healthTracker.recordSample(
+                                channelId = channel.id,
+                                interfaceName = channel.interfaceName,
+                                rttMs = null,
+                                succeeded = false
+                            )
+                            channelHealthFlow.value = healthTracker.snapshot()
+                        }
+                        egressResult
+                    }
                 }
                 uiStateFlow.update { state ->
                     val updated = state.channelProbe.testResults.toMutableMap()
                     updated[channel.id] = result
                     state.copy(
-                        channelProbe = state.channelProbe.copy(testResults = updated),
+                        channelProbe = state.channelProbe.copy(
+                            testResults = updated,
+                            testingChannelIds = state.channelProbe.testingChannelIds - channel.id
+                        ),
                         snackBarMessage = application.getString(R.string.vm_egress_done, channel.interfaceName)
                     )
                 }
@@ -413,8 +459,14 @@ internal class EnvironmentAndChannelDelegate(
                     )
                 }
             } finally {
-                uiStateFlow.update {
-                    it.copy(channelProbe = it.channelProbe.copy(isTestingSingleChannel = false))
+                uiStateFlow.update { state ->
+                    state.copy(
+                        channelProbe = state.channelProbe.copy(
+                            isTestingSingleChannel = false,
+                            testingChannelIds = state.channelProbe.testingChannelIds - channel.id,
+                            probingHealthChannelIds = state.channelProbe.probingHealthChannelIds - channel.id
+                        )
+                    )
                 }
             }
         }
@@ -422,32 +474,55 @@ internal class EnvironmentAndChannelDelegate(
 
     fun runChannelTests() {
         scope.launch {
+            val currentChannels = uiStateFlow.value.channelProbe.channels.ifEmpty {
+                NetworkUtils.getActiveChannels(application)
+            }
+            val activeIds = currentChannels.filterNot { it.isHotspot }.map { it.id }.toSet()
             uiStateFlow.update {
-                it.copy(channelProbe = it.channelProbe.copy(isTesting = true, testResults = emptyMap()))
+                it.copy(
+                    channelProbe = it.channelProbe.copy(
+                        isTesting = true,
+                        testResults = emptyMap(),
+                        testingChannelIds = activeIds,
+                        probingHealthChannelIds = activeIds
+                    )
+                )
             }
             try {
-                val currentChannels = uiStateFlow.value.channelProbe.channels.ifEmpty {
-                    NetworkUtils.getActiveChannels(application)
-                }
                 val results = NetworkUtils.testChannelsConcurrently(
                     context = application,
                     channels = currentChannels,
-                    config = uiStateFlow.value.channelProbe.testServerConfig
-                )
-                val channelsById = currentChannels.associateBy { it.id }
-                results.forEach { (id, result) ->
-                    val ch = channelsById[id] ?: return@forEach
-                    if (!result.startsWith(NetworkUtils.INFO_PREFIX)) {
-                        val isFailed = NetworkUtils.isFailure(result)
-                        val latencyMs = NetworkUtils.splitEgressLatency(result).latencyMs
+                    config = uiStateFlow.value.channelProbe.testServerConfig,
+                    onChannelHealth = { channelId, iface, res ->
                         healthTracker.recordSample(
-                            channelId = ch.id,
-                            interfaceName = ch.interfaceName,
-                            rttMs = latencyMs,
-                            succeeded = !isFailed
+                            channelId = channelId,
+                            interfaceName = iface,
+                            rttMs = res.rttMs,
+                            succeeded = res.reachable
                         )
+                        channelHealthFlow.value = healthTracker.snapshot()
+                        uiStateFlow.update { state ->
+                            state.copy(
+                                channelProbe = state.channelProbe.copy(
+                                    probingHealthChannelIds = state.channelProbe.probingHealthChannelIds - channelId
+                                )
+                            )
+                        }
+                    },
+                    onChannelResult = { channelId, result ->
+                        uiStateFlow.update { state ->
+                            val updated = state.channelProbe.testResults.toMutableMap()
+                            updated[channelId] = result
+                            state.copy(
+                                channelProbe = state.channelProbe.copy(
+                                    testResults = updated,
+                                    testingChannelIds = state.channelProbe.testingChannelIds - channelId,
+                                    probingHealthChannelIds = state.channelProbe.probingHealthChannelIds - channelId
+                                )
+                            )
+                        }
                     }
-                }
+                )
                 channelHealthFlow.value = healthTracker.snapshot()
                 uiStateFlow.update {
                     it.copy(
@@ -461,7 +536,13 @@ internal class EnvironmentAndChannelDelegate(
                 }
             } finally {
                 uiStateFlow.update {
-                    it.copy(channelProbe = it.channelProbe.copy(isTesting = false))
+                    it.copy(
+                        channelProbe = it.channelProbe.copy(
+                            isTesting = false,
+                            testingChannelIds = emptySet(),
+                            probingHealthChannelIds = emptySet()
+                        )
+                    )
                 }
             }
             refreshEnvironment()
@@ -539,7 +620,14 @@ internal class EnvironmentAndChannelDelegate(
     fun probeSingleChannelHealth(channel: NetworkChannel) {
         if (channel.isHotspot || uiStateFlow.value.channelProbe.isProbingHealth) return
         scope.launch {
-            uiStateFlow.update { it.copy(channelProbe = it.channelProbe.copy(isProbingHealth = true)) }
+            uiStateFlow.update { state ->
+                state.copy(
+                    channelProbe = state.channelProbe.copy(
+                        isProbingHealth = true,
+                        probingHealthChannelIds = state.channelProbe.probingHealthChannelIds + channel.id
+                    )
+                )
+            }
             try {
                 val res = NetworkUtils.probeSingleChannelHealth(application, channel)
                 healthTracker.recordSample(
@@ -550,7 +638,14 @@ internal class EnvironmentAndChannelDelegate(
                 )
                 channelHealthFlow.value = healthTracker.snapshot()
             } finally {
-                uiStateFlow.update { it.copy(channelProbe = it.channelProbe.copy(isProbingHealth = false)) }
+                uiStateFlow.update { state ->
+                    state.copy(
+                        channelProbe = state.channelProbe.copy(
+                            isProbingHealth = false,
+                            probingHealthChannelIds = state.channelProbe.probingHealthChannelIds - channel.id
+                        )
+                    )
+                }
             }
         }
     }
@@ -558,17 +653,31 @@ internal class EnvironmentAndChannelDelegate(
     private suspend fun runChannelsHealthProbe(channels: List<NetworkChannel>) {
         val probeable = channels.filterNot { it.isHotspot }
         if (probeable.isEmpty()) return
-        uiStateFlow.update { it.copy(channelProbe = it.channelProbe.copy(isProbingHealth = true)) }
+        val probeIds = probeable.map { it.id }.toSet()
+        uiStateFlow.update {
+            it.copy(
+                channelProbe = it.channelProbe.copy(
+                    isProbingHealth = true,
+                    probingHealthChannelIds = probeIds
+                )
+            )
+        }
         try {
-            val results = NetworkUtils.probeChannelsHealth(application, probeable)
-            results.forEach { (channelId, pair) ->
-                val (iface, res) = pair
+            NetworkUtils.probeChannelsHealth(application, probeable) { channelId, iface, res ->
                 healthTracker.recordSample(
                     channelId = channelId,
                     interfaceName = iface,
                     rttMs = res.rttMs,
                     succeeded = res.reachable
                 )
+                channelHealthFlow.value = healthTracker.snapshot()
+                uiStateFlow.update { state ->
+                    state.copy(
+                        channelProbe = state.channelProbe.copy(
+                            probingHealthChannelIds = state.channelProbe.probingHealthChannelIds - channelId
+                        )
+                    )
+                }
             }
             healthTracker.retainChannels(channels.map { it.id }.toSet())
             channelHealthFlow.value = healthTracker.snapshot()
@@ -576,7 +685,14 @@ internal class EnvironmentAndChannelDelegate(
             throw e
         } catch (_: Exception) {
         } finally {
-            uiStateFlow.update { it.copy(channelProbe = it.channelProbe.copy(isProbingHealth = false)) }
+            uiStateFlow.update {
+                it.copy(
+                    channelProbe = it.channelProbe.copy(
+                        isProbingHealth = false,
+                        probingHealthChannelIds = emptySet()
+                    )
+                )
+            }
         }
     }
 

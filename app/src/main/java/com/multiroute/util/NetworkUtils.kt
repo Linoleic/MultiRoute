@@ -14,9 +14,17 @@ import com.multiroute.model.TestServerConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import java.net.BindException
 import java.net.HttpURLConnection
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.NoRouteToHostException
+import java.net.Socket
 import java.net.URL
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 object NetworkUtils {
 
@@ -587,6 +595,61 @@ object NetworkUtils {
     const val PROBE_URL_CLOUDFLARE = "http://cp.cloudflare.com/generate_204"
     const val PROBE_URL_GSTATIC = "http://connectivitycheck.gstatic.com/generate_204"
 
+    internal const val PROBE_DNS_TIMEOUT_MS = 1200L
+    internal const val PROBE_CONNECT_TIMEOUT_MS = 1500
+    internal const val PROBE_READ_TIMEOUT_MS = 1500
+    internal const val PROBE_STABILIZE_CONNECT_TIMEOUT_MS = 1000
+    internal const val PROBE_CHANNEL_HARD_TIMEOUT_MS = 3000L
+
+    internal const val EGRESS_DNS_TIMEOUT_MS = 1500L
+    internal const val EGRESS_PRIMARY_CONNECT_TIMEOUT_MS = 2500
+    internal const val EGRESS_PRIMARY_READ_TIMEOUT_MS = 2500
+    internal const val EGRESS_FALLBACK_CONNECT_TIMEOUT_MS = 2000
+    internal const val EGRESS_FALLBACK_READ_TIMEOUT_MS = 2000
+    internal const val EGRESS_CHANNEL_HARD_TIMEOUT_MS = 6000L
+    internal const val EGRESS_CUSTOM_HARD_TIMEOUT_MS = 5000L
+    internal const val MIN_ATTEMPT_BUDGET_MS = 250L
+
+    private val dnsExecutor = Executors.newCachedThreadPool { r ->
+        Thread(r, "multiroute-dns").apply { isDaemon = true }
+    }
+
+    internal fun remainingBudgetMs(deadlineNs: Long, nowNs: Long = System.nanoTime()): Long =
+        ((deadlineNs - nowNs) / 1_000_000L).coerceAtLeast(0L)
+
+    internal fun boundedStepTimeoutMs(
+        deadlineNs: Long,
+        maxStepMs: Int,
+        nowNs: Long = System.nanoTime()
+    ): Int = remainingBudgetMs(deadlineNs, nowNs)
+        .coerceAtMost(maxStepMs.toLong())
+        .toInt()
+        .coerceAtLeast(0)
+
+    internal fun selectRepresentativeRtt(firstRttMs: Long, secondRttMs: Long?): Long {
+        val first = firstRttMs.coerceAtLeast(1L)
+        return if (secondRttMs != null && secondRttMs > 0L) {
+            minOf(first, secondRttMs)
+        } else {
+            first
+        }
+    }
+
+    private fun resolveHostWithTimeout(
+        network: Network,
+        host: String,
+        timeoutMs: Long
+    ): InetAddress? {
+        if (timeoutMs <= 0L) return null
+        val future = dnsExecutor.submit<InetAddress> { network.getByName(host) }
+        return try {
+            future.get(timeoutMs, TimeUnit.MILLISECONDS)
+        } catch (_: Exception) {
+            future.cancel(true)
+            null
+        }
+    }
+
     internal fun parseHttpStatusCode(statusLine: String?): Int? {
         val trimmed = statusLine?.trim()?.takeIf { it.startsWith("HTTP/") } ?: return null
         val parts = trimmed.split(Regex("\\s+"))
@@ -596,28 +659,40 @@ object NetworkUtils {
     /**
      * Rapidly probes whether [network] has working public Internet access via lightweight HTTP 204
      * and measures the pure TCP handshake 1-RTT in milliseconds (excluding DNS resolution and HTTP
-     * body round-trips) for HTTP endpoints.
+     * body round-trips) for HTTP endpoints. When [stabilizeRtt] is true, performs an immediate second
+     * TCP handshake to the resolved IP and picks the minimum to filter radio wake-up spikes.
      */
-    fun probeNetworkRtt(network: Network, customUrl: String? = null): InternetProbeResult {
+    fun probeNetworkRtt(
+        network: Network,
+        customUrl: String? = null,
+        stabilizeRtt: Boolean = true
+    ): InternetProbeResult {
         val probeUrls = if (!customUrl.isNullOrBlank()) {
             listOf(customUrl, PROBE_URL_MIUI, PROBE_URL_CLOUDFLARE)
         } else {
             listOf(PROBE_URL_MIUI, PROBE_URL_CLOUDFLARE, PROBE_URL_GSTATIC)
         }
+        val deadlineNs = System.nanoTime() + PROBE_CHANNEL_HARD_TIMEOUT_MS * 1_000_000L
 
         for (probeUrl in probeUrls) {
+            if (remainingBudgetMs(deadlineNs) < MIN_ATTEMPT_BUDGET_MS) break
             val url = runCatching { URL(probeUrl) }.getOrNull() ?: continue
             if (url.protocol.equals("http", ignoreCase = true)) {
-                var socket: java.net.Socket? = null
+                var socket: Socket? = null
                 try {
                     val host = url.host
                     val port = if (url.port > 0) url.port else 80
-                    val addr = network.getByName(host)
+                    val dnsTimeout = boundedStepTimeoutMs(deadlineNs, PROBE_DNS_TIMEOUT_MS.toInt()).toLong()
+                    val addr = resolveHostWithTimeout(network, host, dnsTimeout) ?: continue
+                    val connectTimeout = boundedStepTimeoutMs(deadlineNs, PROBE_CONNECT_TIMEOUT_MS)
+                    val readTimeout = boundedStepTimeoutMs(deadlineNs, PROBE_READ_TIMEOUT_MS)
+                    if (connectTimeout < MIN_ATTEMPT_BUDGET_MS || readTimeout < MIN_ATTEMPT_BUDGET_MS) break
+
                     socket = network.socketFactory.createSocket()
-                    socket.soTimeout = 2500
+                    socket.soTimeout = readTimeout
                     val startedNs = System.nanoTime()
-                    socket.connect(java.net.InetSocketAddress(addr, port), 2500)
-                    val rttMs = ((System.nanoTime() - startedNs) / 1_000_000L).coerceAtLeast(1L)
+                    socket.connect(InetSocketAddress(addr, port), connectTimeout)
+                    val firstRttMs = ((System.nanoTime() - startedNs) / 1_000_000L).coerceAtLeast(1L)
 
                     val path = buildString {
                         append(url.path.ifEmpty { "/" })
@@ -635,8 +710,30 @@ object NetworkUtils {
                     val statusLine = socket.getInputStream().bufferedReader().readLine()
                     val code = parseHttpStatusCode(statusLine)
                     if (code == 204 || code == 200) {
-                        return InternetProbeResult(reachable = true, rttMs = rttMs)
+                        try { socket.close() } catch (_: Exception) {}
+                        socket = null
+
+                        val secondRttMs = if (stabilizeRtt && remainingBudgetMs(deadlineNs) >= 500L) {
+                            runCatching {
+                                val stepTimeout = boundedStepTimeoutMs(deadlineNs, PROBE_STABILIZE_CONNECT_TIMEOUT_MS)
+                                if (stepTimeout < MIN_ATTEMPT_BUDGET_MS) return@runCatching null
+                                network.socketFactory.createSocket().use { s2 ->
+                                    val t0 = System.nanoTime()
+                                    s2.connect(InetSocketAddress(addr, port), stepTimeout)
+                                    ((System.nanoTime() - t0) / 1_000_000L).coerceAtLeast(1L)
+                                }
+                            }.getOrNull()
+                        } else null
+
+                        return InternetProbeResult(
+                            reachable = true,
+                            rttMs = selectRepresentativeRtt(firstRttMs, secondRttMs)
+                        )
                     }
+                } catch (_: NoRouteToHostException) {
+                    break
+                } catch (_: BindException) {
+                    break
                 } catch (_: Exception) {
                     // Try fallback probe URL
                 } finally {
@@ -645,11 +742,17 @@ object NetworkUtils {
             } else {
                 var conn: HttpURLConnection? = null
                 try {
+                    val dnsTimeout = boundedStepTimeoutMs(deadlineNs, PROBE_DNS_TIMEOUT_MS.toInt()).toLong()
+                    resolveHostWithTimeout(network, url.host, dnsTimeout) ?: continue
+                    val connectTimeout = boundedStepTimeoutMs(deadlineNs, PROBE_CONNECT_TIMEOUT_MS)
+                    val readTimeout = boundedStepTimeoutMs(deadlineNs, PROBE_READ_TIMEOUT_MS)
+                    if (connectTimeout < MIN_ATTEMPT_BUDGET_MS || readTimeout < MIN_ATTEMPT_BUDGET_MS) break
+
                     val startedNs = System.nanoTime()
                     conn = network.openConnection(url) as HttpURLConnection
                     conn.instanceFollowRedirects = false
-                    conn.connectTimeout = 2500
-                    conn.readTimeout = 2500
+                    conn.connectTimeout = connectTimeout
+                    conn.readTimeout = readTimeout
                     conn.requestMethod = "GET"
                     conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Android; Mobile)")
                     val code = conn.responseCode
@@ -657,6 +760,10 @@ object NetworkUtils {
                         val elapsedMs = ((System.nanoTime() - startedNs) / 1_000_000L).coerceAtLeast(1L)
                         return InternetProbeResult(reachable = true, rttMs = elapsedMs)
                     }
+                } catch (_: NoRouteToHostException) {
+                    break
+                } catch (_: BindException) {
+                    break
                 } catch (_: Exception) {
                     // Try fallback probe URL
                 } finally {
@@ -669,10 +776,10 @@ object NetworkUtils {
 
     /**
      * Rapidly probes whether [network] has working public Internet access via lightweight HTTP 204.
-     * Low overhead: zero response body, short timeout (2.5s), and detects captive portals (302 redirects).
+     * Low overhead: zero response body, strict hard timeout (3s), and detects captive portals (302 redirects).
      */
     fun checkNetworkInternet(network: Network, customUrl: String? = null): Boolean =
-        probeNetworkRtt(network, customUrl).reachable
+        probeNetworkRtt(network, customUrl, stabilizeRtt = false).reachable
 
     @Suppress("DEPRECATION")
     suspend fun probeSingleChannelHealth(
@@ -687,13 +794,14 @@ object NetworkUtils {
         val network = cm.allNetworks.firstOrNull { net ->
             cm.getLinkProperties(net)?.interfaceName == channel.interfaceName
         } ?: return@withContext InternetProbeResult(reachable = false, rttMs = null)
-        probeNetworkRtt(network)
+        probeNetworkRtt(network, stabilizeRtt = true)
     }
 
     @Suppress("DEPRECATION")
     suspend fun probeChannelsHealth(
         context: Context,
-        channels: List<NetworkChannel>
+        channels: List<NetworkChannel>,
+        onChannelResult: (channelId: String, interfaceName: String, result: InternetProbeResult) -> Unit = { _, _, _ -> }
     ): Map<String, Pair<String, InternetProbeResult>> = withContext(Dispatchers.IO) {
         val probeable = channels.filterNot { it.isHotspot }
         if (probeable.isEmpty()) return@withContext emptyMap()
@@ -707,7 +815,8 @@ object NetworkUtils {
         probeable.map { channel ->
             async {
                 val net = ifaceToNetworkMap[channel.interfaceName]
-                val result = if (net != null) probeNetworkRtt(net) else InternetProbeResult(false, null)
+                val result = if (net != null) probeNetworkRtt(net, stabilizeRtt = true) else InternetProbeResult(false, null)
+                onChannelResult(channel.id, channel.interfaceName, result)
                 channel.id to (channel.interfaceName to result)
             }
         }.awaitAll().toMap()
@@ -738,13 +847,16 @@ object NetworkUtils {
     }
 
     /**
-     * Concurrently tests public internet connectivity on all dynamically detected channels.
+     * Concurrently tests public internet connectivity on all dynamically detected channels,
+     * streaming per-channel egress results and TCP 1-RTT health samples as each finishes.
      */
     @Suppress("DEPRECATION") // Resolve all selected interfaces from the same network snapshot.
     suspend fun testChannelsConcurrently(
         context: Context,
         channels: List<NetworkChannel>,
-        config: TestServerConfig? = null
+        config: TestServerConfig? = null,
+        onChannelResult: (channelId: String, result: String) -> Unit = { _, _ -> },
+        onChannelHealth: (channelId: String, interfaceName: String, result: InternetProbeResult) -> Unit = { _, _, _ -> }
     ): Map<String, String> = withContext(Dispatchers.IO) {
         val serverConfig = config ?: TestServerManager.getConfig(context)
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
@@ -761,15 +873,32 @@ object NetworkUtils {
         val deferredList = channels.map { channel ->
             async {
                 if (channel.isHotspot) {
+                    onChannelResult(channel.id, INFO_HOTSPOT_DOWNLINK)
                     channel.id to INFO_HOTSPOT_DOWNLINK
                 } else {
                     val net = ifaceToNetworkMap[channel.interfaceName]
-                    val ipOrError = if (net != null) {
-                        fetchPublicIpViaNetwork(net, serverConfig, isVpn = channel.isVpn)
+                    if (net == null) {
+                        onChannelHealth(channel.id, channel.interfaceName, InternetProbeResult(false, null))
+                        onChannelResult(channel.id, ERR_IFACE_OFFLINE)
+                        channel.id to ERR_IFACE_OFFLINE
                     } else {
-                        ERR_IFACE_OFFLINE
+                        coroutineScope {
+                            val healthDeferred = async { probeNetworkRtt(net, stabilizeRtt = true) }
+                            val egressDeferred = async {
+                                fetchPublicIpViaNetwork(net, serverConfig, isVpn = channel.isVpn)
+                            }
+                            val healthResult = healthDeferred.await()
+                            if (healthResult.reachable) {
+                                onChannelHealth(channel.id, channel.interfaceName, healthResult)
+                            }
+                            val egressResult = egressDeferred.await()
+                            onChannelResult(channel.id, egressResult)
+                            if (!healthResult.reachable && isFailure(egressResult)) {
+                                onChannelHealth(channel.id, channel.interfaceName, healthResult)
+                            }
+                            channel.id to egressResult
+                        }
                     }
-                    channel.id to ipOrError
                 }
             }
         }
@@ -785,30 +914,47 @@ object NetworkUtils {
         val effectiveConfig = config.effectiveForChannel(isVpn)
         val targetUrl = effectiveConfig.activeUrl
         val isCustom = effectiveConfig.isCustom
+        val hardTimeoutMs = if (isCustom) EGRESS_CUSTOM_HARD_TIMEOUT_MS else EGRESS_CHANNEL_HARD_TIMEOUT_MS
+        val deadlineNs = System.nanoTime() + hardTimeoutMs * 1_000_000L
 
         // 1. 优先使用用户配置的主测试节点
         var primaryConn: HttpURLConnection? = null
         try {
-            val startedNs = System.nanoTime()
             val url = URL(targetUrl)
-            primaryConn = (network.openConnection(url) as HttpURLConnection).apply {
-                connectTimeout = 4000
-                readTimeout = 4000
-                requestMethod = "GET"
-                setRequestProperty("User-Agent", "curl/7.88.1")
-                setRequestProperty("Accept", "*/*")
-            }
-            val code = primaryConn.responseCode
-            if (code == 200) {
-                val text = primaryConn.inputStream.bufferedReader().use { it.readText() }
-                val parsed = parseServerResponse(targetUrl, text)
-                if (parsed.isNotEmpty()) {
-                    val elapsedMs = ((System.nanoTime() - startedNs) / 1_000_000L).coerceAtLeast(1L)
-                    return formatEgressResult(parsed, elapsedMs)
+            val dnsTimeout = boundedStepTimeoutMs(deadlineNs, EGRESS_DNS_TIMEOUT_MS.toInt()).toLong()
+            val resolved = resolveHostWithTimeout(network, url.host, dnsTimeout)
+            if (resolved == null) {
+                if (isCustom) return ERR_CUSTOM_CONNECT + "DNS timeout"
+            } else {
+                val connectTimeout = boundedStepTimeoutMs(deadlineNs, EGRESS_PRIMARY_CONNECT_TIMEOUT_MS)
+                val readTimeout = boundedStepTimeoutMs(deadlineNs, EGRESS_PRIMARY_READ_TIMEOUT_MS)
+                if (connectTimeout >= MIN_ATTEMPT_BUDGET_MS && readTimeout >= MIN_ATTEMPT_BUDGET_MS) {
+                    val startedNs = System.nanoTime()
+                    primaryConn = (network.openConnection(url) as HttpURLConnection).apply {
+                        this.connectTimeout = connectTimeout
+                        this.readTimeout = readTimeout
+                        requestMethod = "GET"
+                        setRequestProperty("User-Agent", "curl/7.88.1")
+                        setRequestProperty("Accept", "*/*")
+                    }
+                    val code = primaryConn.responseCode
+                    if (code == 200) {
+                        val text = primaryConn.inputStream.bufferedReader().use { it.readText() }
+                        val parsed = parseServerResponse(targetUrl, text)
+                        if (parsed.isNotEmpty()) {
+                            val elapsedMs = ((System.nanoTime() - startedNs) / 1_000_000L).coerceAtLeast(1L)
+                            return formatEgressResult(parsed, elapsedMs)
+                        }
+                    } else if (isCustom) {
+                        return ERR_CUSTOM_HTTP + code
+                    }
                 }
-            } else if (isCustom) {
-                return ERR_CUSTOM_HTTP + code
             }
+        } catch (e: NoRouteToHostException) {
+            if (isCustom) {
+                return ERR_CUSTOM_CONNECT + (e.localizedMessage ?: e.message ?: "")
+            }
+            return ERR_TIMEOUT
         } catch (e: Exception) {
             if (isCustom) {
                 return ERR_CUSTOM_CONNECT + (e.localizedMessage ?: e.message ?: "")
@@ -817,17 +963,26 @@ object NetworkUtils {
             try { primaryConn?.disconnect() } catch (_: Exception) {}
         }
 
+        if (isCustom) return ERR_TIMEOUT
+
         // 2. 预设服务器容错回退机制（仅在非自定义模式或预设节点临时故障时触发）
         val fallbackUrls = fallbackUrlsForChannel(targetUrl, isVpn)
 
         for (fallbackUrl in fallbackUrls) {
+            if (remainingBudgetMs(deadlineNs) < MIN_ATTEMPT_BUDGET_MS) break
             var fallbackConn: HttpURLConnection? = null
             try {
-                val startedNs = System.nanoTime()
                 val url = URL(fallbackUrl)
+                val dnsTimeout = boundedStepTimeoutMs(deadlineNs, EGRESS_DNS_TIMEOUT_MS.toInt()).toLong()
+                resolveHostWithTimeout(network, url.host, dnsTimeout) ?: continue
+                val connectTimeout = boundedStepTimeoutMs(deadlineNs, EGRESS_FALLBACK_CONNECT_TIMEOUT_MS)
+                val readTimeout = boundedStepTimeoutMs(deadlineNs, EGRESS_FALLBACK_READ_TIMEOUT_MS)
+                if (connectTimeout < MIN_ATTEMPT_BUDGET_MS || readTimeout < MIN_ATTEMPT_BUDGET_MS) break
+
+                val startedNs = System.nanoTime()
                 fallbackConn = (network.openConnection(url) as HttpURLConnection).apply {
-                    connectTimeout = 3000
-                    readTimeout = 3000
+                    this.connectTimeout = connectTimeout
+                    this.readTimeout = readTimeout
                     requestMethod = "GET"
                     setRequestProperty("User-Agent", "curl/7.88.1")
                 }
@@ -839,6 +994,8 @@ object NetworkUtils {
                         return formatEgressResult(parsed, elapsedMs)
                     }
                 }
+            } catch (_: NoRouteToHostException) {
+                break
             } catch (_: Exception) {
             } finally {
                 try { fallbackConn?.disconnect() } catch (_: Exception) {}

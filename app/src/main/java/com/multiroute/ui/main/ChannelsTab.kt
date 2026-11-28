@@ -688,10 +688,10 @@ private fun ChannelInspector(
             scenario = uiState.scenario,
             routedApps = routedApps,
             testResult = uiState.testResults[channel.id],
-            isTestingSingle = uiState.isTestingSingleChannel,
+            isTestingSingle = uiState.isTestingSingleChannel || channel.id in uiState.testingChannelIds,
             trafficFlow = viewModel.channelTraffic,
             healthStatus = healthMap[channel.id],
-            isProbingHealth = uiState.isProbingHealth,
+            isProbingHealth = uiState.isProbingHealth || channel.id in uiState.probingHealthChannelIds,
             backupTarget = uiState.channelBackups[channel.id],
             activeFailoverTarget = uiState.activeFailovers[channel.id]
                 ?: uiState.activeFailovers[channel.interfaceName],
@@ -933,6 +933,8 @@ private fun ChannelsTestSheet(
                             val info = rawResult?.startsWith(NetworkUtils.INFO_PREFIX) == true
                             val summary = rawResult?.let { NetworkUtils.splitEgressLatency(it) }
                             val health = healthMap[channel.id]
+                            val isRowTesting = channel.id in uiState.testingChannelIds
+                            val isRowProbingHealth = channel.id in uiState.probingHealthChannelIds
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -961,9 +963,14 @@ private fun ChannelsTestSheet(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                        if (!channel.isHotspot && health != null && !uiState.isTesting && !uiState.isProbingHealth) {
+                                        if (!channel.isHotspot && isRowProbingHealth) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(14.dp),
+                                                strokeWidth = 1.8.dp
+                                            )
+                                        } else if (!channel.isHotspot && health != null) {
                                             ChannelHealthBadge(status = health)
-                                        } else if (summary?.latencyMs != null && !uiState.isTesting) {
+                                        } else if (summary?.latencyMs != null && !isRowTesting) {
                                             Surface(
                                                 shape = RoundedCornerShape(50),
                                                 color = MaterialTheme.colorScheme.secondaryContainer
@@ -980,11 +987,20 @@ private fun ChannelsTestSheet(
                                         }
                                     }
                                     when {
-                                        uiState.isTesting -> Text(
-                                            text = stringResource(R.string.channel_egress_probing),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
+                                        isRowTesting -> Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(12.dp),
+                                                strokeWidth = 1.8.dp
+                                            )
+                                            Text(
+                                                text = stringResource(R.string.channel_egress_probing),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
                                         summary != null -> Row(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -1027,17 +1043,24 @@ private fun ChannelsTestSheet(
                                 if (!channel.isHotspot) {
                                     IconButton(
                                         onClick = { onTestSingle(channel) },
-                                        enabled = !busy,
+                                        enabled = !busy && !isRowTesting && !isRowProbingHealth,
                                         modifier = Modifier.size(32.dp)
                                     ) {
-                                        Icon(
-                                            painter = painterResource(R.drawable.ic_symbol_refresh),
-                                            contentDescription = stringResource(
-                                                R.string.channel_egress_retest_cd,
-                                                channel.interfaceName
-                                            ),
-                                            modifier = Modifier.size(18.dp)
-                                        )
+                                        if (isRowTesting || isRowProbingHealth) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(16.dp),
+                                                strokeWidth = 2.dp
+                                            )
+                                        } else {
+                                            Icon(
+                                                painter = painterResource(R.drawable.ic_symbol_refresh),
+                                                contentDescription = stringResource(
+                                                    R.string.channel_egress_retest_cd,
+                                                    channel.interfaceName
+                                                ),
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }

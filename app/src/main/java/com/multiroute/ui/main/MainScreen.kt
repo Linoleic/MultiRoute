@@ -520,10 +520,10 @@ fun MainScreen(
                             scenario = uiState.scenario,
                             routedApps = routedApps,
                             testResult = uiState.testResults[channel.id],
-                            isTestingSingle = uiState.isTestingSingleChannel,
+                            isTestingSingle = uiState.isTestingSingleChannel || channel.id in uiState.testingChannelIds,
                             trafficFlow = viewModel.channelTraffic,
                             healthStatus = healthMap[channel.id],
-                            isProbingHealth = uiState.isProbingHealth,
+                            isProbingHealth = uiState.isProbingHealth || channel.id in uiState.probingHealthChannelIds,
                             backupTarget = uiState.channelBackups[channel.id],
                             activeFailoverTarget = uiState.activeFailovers[channel.id]
                                 ?: uiState.activeFailovers[channel.interfaceName],

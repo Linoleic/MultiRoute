@@ -170,4 +170,27 @@ class NetworkUtilsEgressTest {
             NetworkUtils.parseServerResponse("https://cp.cloudflare.com/cdn-cgi/trace", traceUnknownLoc)
         )
     }
+
+    @Test
+    fun remainingBudgetAndBoundedStepTimeoutRespectDeadlines() {
+        val now = 10_000_000_000L
+        val deadline = now + 1_200_000_000L
+        assertEquals(1200L, NetworkUtils.remainingBudgetMs(deadline, now))
+        assertEquals(1200, NetworkUtils.boundedStepTimeoutMs(deadline, 2500, now))
+        assertEquals(800, NetworkUtils.boundedStepTimeoutMs(deadline, 800, now))
+
+        assertEquals(0L, NetworkUtils.remainingBudgetMs(now, now))
+        assertEquals(0L, NetworkUtils.remainingBudgetMs(now - 5_000_000L, now))
+        assertEquals(0, NetworkUtils.boundedStepTimeoutMs(now - 5_000_000L, 1500, now))
+    }
+
+    @Test
+    fun selectRepresentativeRttFiltersWakeupSpikesAndClampsLowerBound() {
+        assertEquals(42L, NetworkUtils.selectRepresentativeRtt(120L, 42L))
+        assertEquals(35L, NetworkUtils.selectRepresentativeRtt(35L, 68L))
+        assertEquals(55L, NetworkUtils.selectRepresentativeRtt(55L, null))
+        assertEquals(55L, NetworkUtils.selectRepresentativeRtt(55L, 0L))
+        assertEquals(1L, NetworkUtils.selectRepresentativeRtt(0L, null))
+        assertEquals(1L, NetworkUtils.selectRepresentativeRtt(-10L, null))
+    }
 }
