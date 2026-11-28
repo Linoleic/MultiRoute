@@ -1083,4 +1083,13 @@
     <string name="traffic_window_label">30s</string>
     <string name="traffic_total_since_boot">Since boot</string>
     <string name="traffic_collecting">Sampling…</string>
+    <string name="tile_routing_label">MultiRoute</string>
+    <string name="tile_wireless_adb_label">Wireless ADB</string>
+    <string name="tile_syncing">Syncing…</string>
+    <string name="tile_adb_off">Off</string>
+    <string name="tile_adb_starting">Starting…</string>
+    <string name="tile_adb_stopping">Stopping…</string>
+    <string name="tile_adb_listening">Active</string>
+    <string name="tile_adb_no_wifi">No Wi-Fi</string>
+    <string name="tile_action_failed">Failed</string>
 </resources>

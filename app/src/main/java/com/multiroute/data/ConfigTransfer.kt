@@ -59,7 +59,8 @@ object ConfigTransfer {
         "dnsFollowsChannel" to RouteConfigProvider.KEY_DNS_FOLLOWS_CHANNEL,
         "keepSlaveWifiScreenOff" to RouteConfigProvider.KEY_KEEP_SLAVE_WIFI_SCREEN_OFF,
         "autoFailoverEnabled" to RouteConfigProvider.KEY_AUTO_FAILOVER_ENABLED,
-        "failoverProbeInternet" to RouteConfigProvider.KEY_FAILOVER_PROBE_INTERNET
+        "failoverProbeInternet" to RouteConfigProvider.KEY_FAILOVER_PROBE_INTERNET,
+        "secondaryCellularAutoStart" to RouteConfigProvider.KEY_SECONDARY_CELLULAR_AUTO_START
     )
     private val schemes = setOf("auto", "aosp_overlay", "xiaomi_slave", "root_direct")
 
@@ -89,7 +90,9 @@ object ConfigTransfer {
             .put("keepSlaveWifiScreenOff", RouteConfigProvider.isKeepSlaveWifiScreenOff(context))
             .put("autoFailoverEnabled", RouteConfigProvider.isAutoFailoverEnabled(context))
             .put("failoverHoldOffSeconds", RouteConfigProvider.getFailoverHoldOffSeconds(context))
-            .put("failoverProbeInternet", RouteConfigProvider.isFailoverProbeInternet(context)))
+            .put("failoverProbeInternet", RouteConfigProvider.isFailoverProbeInternet(context))
+            .put("secondaryCellularAutoStart", RouteConfigProvider.isSecondaryCellularAutoStartEnabled(context))
+            .put("secondaryCellularPreferredMode", RouteConfigProvider.getSecondaryCellularPreferredMode(context)))
         root.put("appearance", JSONObject()
             .put("themeMode", RouteConfigProvider.getThemeMode(context))
             .put("dynamicColor", RouteConfigProvider.isDynamicColor(context))
@@ -150,6 +153,8 @@ object ConfigTransfer {
             networkBooleans.forEach { (jsonKey, prefKey) -> if (s.has(jsonKey)) values[prefKey] = s.boolean(jsonKey) }
             if (s.has("failoverHoldOffSeconds")) values[RouteConfigProvider.KEY_FAILOVER_HOLD_OFF_SECONDS] =
                 s.integer("failoverHoldOffSeconds").also { require(it in 1..15) }
+            if (s.has("secondaryCellularPreferredMode")) values[RouteConfigProvider.KEY_SECONDARY_CELLULAR_PREFERRED_MODE] =
+                s.integer("secondaryCellularPreferredMode").also { require(it in 1..2) }
             ruleSettings[Section.ROUTING] = values; sections += Section.ROUTING
             if (version == 1 && s.has("manualScenarioId")) {
                 require(Section.SCENARIOS in sections)

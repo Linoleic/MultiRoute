@@ -7,6 +7,7 @@ import android.os.UserManager
 import android.util.AtomicFile
 import android.util.Log
 import com.multiroute.data.RouteConfigProvider
+import com.multiroute.tile.TileRefreshHelper
 import com.multiroute.util.ModuleStateParser
 import com.multiroute.util.SuHelper
 import com.multiroute.util.WirelessAdbInfo
@@ -372,19 +373,22 @@ object WirelessAdbController {
         context: Context,
         enabled: Boolean,
         mode: AdbMode = policy(context).mode,
-        customPort: Int = policy(context).customPort
+        customPort: Int = policy(context).customPort,
+        disableAutomationOnOff: Boolean = true
     ): AdbActionResult = withContext(Dispatchers.IO) {
         mutex.withLock {
             cleanupLegacyRootArtifactsOnce()
             val currentPolicy = policy(context)
             val validPort = if (customPort in 1024..65535) customPort else 5555
             if (!enabled) {
-                val nextPolicy = currentPolicy.copy(
-                    restoreOnBoot = false,
-                    autoEnableOnWifi = false,
-                    result = AdbActionResult.INACTIVE
-                )
-                if (!save(context, nextPolicy)) return@withLock AdbActionResult.FAILED
+                if (disableAutomationOnOff) {
+                    val nextPolicy = currentPolicy.copy(
+                        restoreOnBoot = false,
+                        autoEnableOnWifi = false,
+                        result = AdbActionResult.INACTIVE
+                    )
+                    if (!save(context, nextPolicy)) return@withLock AdbActionResult.FAILED
+                }
             } else {
                 val wifiLines = wifi()
                 if ("WIFI_QUERY_OK" !in wifiLines) return@withLock AdbActionResult.FAILED
@@ -421,6 +425,7 @@ object WirelessAdbController {
                 context,
                 "manual enabled=$enabled mode=${mode.name} port=${outcome.port ?: validPort} -> ${outcome.result.name} (${outcome.detail})"
             )
+            TileRefreshHelper.requestWirelessAdbTileUpdate(context)
             outcome.result
         }
     }
@@ -625,6 +630,7 @@ object WirelessAdbController {
                     context,
                     "$sourceLabel ssid=${ssid ?: "-"} decision=${decision?.name ?: "-"} -> ${outcome.result.name} (${outcome.detail})"
                 )
+                TileRefreshHelper.requestWirelessAdbTileUpdate(context)
             }
             outcome.result
         }

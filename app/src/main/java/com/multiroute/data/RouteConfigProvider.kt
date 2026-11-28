@@ -86,6 +86,32 @@ class RouteConfigProvider : ContentProvider() {
         const val KEY_ADB_TAKE_OVER_SYSTEM = "adb_take_over_system"
         const val KEY_ADB_TRUSTED_SSIDS = "adb_trusted_ssids"
 
+        // Secondary SIM data channel auto-start preferences (off by default).
+        const val KEY_SECONDARY_CELLULAR_AUTO_START = "secondary_cellular_auto_start"
+        const val KEY_SECONDARY_CELLULAR_PREFERRED_MODE = "secondary_cellular_preferred_mode"
+
+        fun isSecondaryCellularAutoStartEnabled(context: Context): Boolean {
+            val sp = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            return sp.getBoolean(KEY_SECONDARY_CELLULAR_AUTO_START, false)
+        }
+
+        fun setSecondaryCellularAutoStartEnabled(context: Context, enabled: Boolean) {
+            context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                .edit().putBoolean(KEY_SECONDARY_CELLULAR_AUTO_START, enabled).apply()
+        }
+
+        fun getSecondaryCellularPreferredMode(context: Context): Int {
+            val sp = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            val saved = sp.getInt(KEY_SECONDARY_CELLULAR_PREFERRED_MODE, 2)
+            return if (saved in 1..2) saved else 2
+        }
+
+        fun setSecondaryCellularPreferredMode(context: Context, mode: Int) {
+            if (mode !in 1..2) return
+            context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                .edit().putInt(KEY_SECONDARY_CELLULAR_PREFERRED_MODE, mode).apply()
+        }
+
         /** `system` (default), `light` or `dark`. */
         fun getThemeMode(context: Context): String {
             val sp = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)

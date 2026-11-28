@@ -6,11 +6,14 @@ import android.content.Intent
 import android.util.Log
 import com.multiroute.adb.AdbTriggerSource
 import com.multiroute.adb.WirelessAdbController
+import com.multiroute.cellular.DualSimController
+import com.multiroute.tile.TileRefreshHelper
 import com.multiroute.util.SuHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -41,6 +44,7 @@ class BootCompletedReceiver : BroadcastReceiver() {
                     if (!routesOnly) {
                         val adbResult = WirelessAdbController.handleTrigger(appContext, AdbTriggerSource.WIFI)
                         Log.i(TAG, "Wi-Fi wireless ADB trigger completed. Result: $adbResult")
+                        TileRefreshHelper.requestWirelessAdbTileUpdate(appContext)
                     }
                     return@launch
                 }
@@ -73,12 +77,26 @@ class BootCompletedReceiver : BroadcastReceiver() {
                     adbDeferred?.await()
                 }
 
+                if (!routesOnly) {
+                    val simAutoStarted = runCatching {
+                        DualSimController.autoStartIfEnabled(appContext)
+                    }.onFailure {
+                        Log.w(TAG, "Secondary cellular boot auto-start failed: ${it.message}", it)
+                    }.getOrDefault(false)
+                    if (simAutoStarted) {
+                        delay(1500L)
+                        val resynced = SuHelper.syncAllRouteRules(appContext)
+                        Log.i(TAG, "Post secondary-SIM boot route resync completed. Result: $resynced")
+                    }
+                }
+
                 if (!routesOnly &&
                     !com.multiroute.data.RouteConfigProvider.isDualWifiDisabled(appContext) &&
                     com.multiroute.data.RouteConfigProvider.isDualWifiAutoReconnectEnabled(appContext)
                 ) {
                     com.multiroute.wifi.DualWifiManager.autoReconnectSecondary(appContext)
                 }
+                TileRefreshHelper.requestAllTilesUpdate(appContext)
             } catch (t: Throwable) {
                 Log.e(TAG, "Failed during boot/trigger restoration: ${t.message}", t)
             } finally {

@@ -1078,4 +1078,13 @@
     <string name="traffic_window_label">30s</string>
     <string name="traffic_total_since_boot">启动以来累计</string>
     <string name="traffic_collecting">采集基线中…</string>
+    <string name="tile_routing_label">分流总开关</string>
+    <string name="tile_wireless_adb_label">无线调试</string>
+    <string name="tile_syncing">正在同步…</string>
+    <string name="tile_adb_off">已关闭</string>
+    <string name="tile_adb_starting">正在开启…</string>
+    <string name="tile_adb_stopping">正在关闭…</string>
+    <string name="tile_adb_listening">运行中</string>
+    <string name="tile_adb_no_wifi">未连接 Wi-Fi</string>
+    <string name="tile_action_failed">操作失败</string>
 </resources>

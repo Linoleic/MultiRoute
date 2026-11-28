@@ -157,6 +157,29 @@ fun CellularControlCard(uiState: MainUiState, viewModel: MainScreenViewModel, ob
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = stringResource(R.string.cellular_auto_start_title),
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
+                    )
+                    Text(
+                        text = stringResource(R.string.cellular_auto_start_summary),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = controlState.autoStartOnBoot,
+                    onCheckedChange = viewModel::setCellularAutoStartOnBoot,
+                    enabled = !controlState.isBusy
+                )
+            }
+
             TextButton(onClick = { viewModel.setCellularDetailsExpanded(!controlState.detailsExpanded) }) {
                 Text(
                     text = stringResource(

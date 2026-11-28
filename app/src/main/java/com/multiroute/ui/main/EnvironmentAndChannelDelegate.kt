@@ -510,12 +510,15 @@ internal class EnvironmentAndChannelDelegate(
         try {
             val mode = DualSimController.status()
             val subscriptions = CellularSubscriptions.read(application)
+            val autoStart = RouteConfigProvider.isSecondaryCellularAutoStartEnabled(application)
+            val savedPreferred = RouteConfigProvider.getSecondaryCellularPreferredMode(application)
             val current = cellularControlStateFlow.value
             if (current.isBusy) return
             cellularControlStateFlow.value = current.copy(
                 mode = mode,
                 subscriptions = subscriptions,
-                preferredMode = if (mode != 0) mode else current.preferredMode,
+                preferredMode = if (mode != 0) mode else savedPreferred,
+                autoStartOnBoot = autoStart,
                 isLoaded = true,
                 inventoryError = CellularSubscriptions.lastError
             )
@@ -531,15 +534,32 @@ internal class EnvironmentAndChannelDelegate(
         }
     }
 
+    fun reloadCellularPreferences() {
+        val autoStart = RouteConfigProvider.isSecondaryCellularAutoStartEnabled(application)
+        val savedPreferred = RouteConfigProvider.getSecondaryCellularPreferredMode(application)
+        cellularControlStateFlow.update { current ->
+            current.copy(
+                autoStartOnBoot = autoStart,
+                preferredMode = if (current.mode == 0) savedPreferred else current.preferredMode
+            )
+        }
+    }
+
     fun setCellularDetailsExpanded(expanded: Boolean) {
         cellularControlStateFlow.update { it.copy(detailsExpanded = expanded) }
     }
 
+    fun setCellularAutoStartOnBoot(enabled: Boolean) {
+        RouteConfigProvider.setSecondaryCellularAutoStartEnabled(application, enabled)
+        cellularControlStateFlow.update { it.copy(autoStartOnBoot = enabled) }
+    }
+
     fun setCellularPreferredMode(mode: Int) {
         if (mode !in 1..2) return
-        cellularControlStateFlow.update { current ->
-            if (current.mode != 0 || current.isBusy) current else current.copy(preferredMode = mode)
-        }
+        val current = cellularControlStateFlow.value
+        if (current.mode != 0 || current.isBusy) return
+        RouteConfigProvider.setSecondaryCellularPreferredMode(application, mode)
+        cellularControlStateFlow.update { it.copy(preferredMode = mode) }
     }
 
     fun selectCellularMode(mode: Int) {
@@ -553,6 +573,9 @@ internal class EnvironmentAndChannelDelegate(
             try {
                 val succeeded = DualSimController.select(application, mode)
                 val actualMode = DualSimController.status()
+                if (actualMode in 1..2) {
+                    RouteConfigProvider.setSecondaryCellularPreferredMode(application, actualMode)
+                }
                 cellularControlStateFlow.update { latest ->
                     latest.copy(
                         mode = actualMode,

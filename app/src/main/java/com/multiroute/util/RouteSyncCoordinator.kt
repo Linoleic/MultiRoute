@@ -16,6 +16,7 @@ import com.multiroute.model.CHANNEL_DEFAULT
 import com.multiroute.model.ScenarioObservation
 import com.multiroute.model.ScenarioResolution
 import com.multiroute.model.ScenarioTrigger
+import com.multiroute.tile.TileRefreshHelper
 import com.multiroute.wifi.DualWifiManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -592,6 +593,7 @@ internal class RouteSyncCoordinator(
         runCatching {
             context.sendBroadcast(Intent(ModuleStateParser.ACTION_ROUTES_CHANGED).setPackage("android"))
         }.onFailure { Log.w(TAG, "Could not notify system_server of route changes", it) }
+        TileRefreshHelper.requestRoutingTileUpdate(context)
     }
 
     /** Publish only successfully applied, online assignments; an empty file is authoritative. */

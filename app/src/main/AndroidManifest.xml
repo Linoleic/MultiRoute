@@ -85,6 +85,35 @@
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
 
+        <!-- Quick Settings Tiles -->
+        <service
+            android:name=".tile.RoutingToggleTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_symbol_route"
+            android:label="@string/tile_routing_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
+                android:value="true" />
+        </service>
+
+        <service
+            android:name=".tile.WirelessAdbTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_symbol_terminal"
+            android:label="@string/tile_wireless_adb_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
+                android:value="true" />
+        </service>
+
         <!-- FileProvider for sharing diagnostic logs -->
         <provider
             android:name="androidx.core.content.FileProvider"

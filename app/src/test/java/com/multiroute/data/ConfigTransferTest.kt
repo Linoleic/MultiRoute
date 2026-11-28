@@ -245,4 +245,30 @@ class ConfigTransferTest {
         val parsed = ConfigTransfer.parse(root.toString())!!
         assertEquals("sub:3", parsed.hotspot)
     }
+
+    @Test
+    fun secondaryCellularAutoStartSettingsRoundTripAndValidate() {
+        val valid = document().put(
+            "settings",
+            JSONObject()
+                .put("secondaryCellularAutoStart", true)
+                .put("secondaryCellularPreferredMode", 1)
+        )
+        val parsed = ConfigTransfer.parse(valid.toString())!!
+        val settings = parsed.rulesSettings.getValue(ConfigTransfer.Section.ROUTING)
+        assertEquals(true, settings[RouteConfigProvider.KEY_SECONDARY_CELLULAR_AUTO_START])
+        assertEquals(1, settings[RouteConfigProvider.KEY_SECONDARY_CELLULAR_PREFERRED_MODE])
+
+        val badMode = document().put(
+            "settings",
+            JSONObject().put("secondaryCellularPreferredMode", 3)
+        )
+        assertNull(ConfigTransfer.parse(badMode.toString()))
+
+        val badFlag = document().put(
+            "settings",
+            JSONObject().put("secondaryCellularAutoStart", "yes")
+        )
+        assertNull(ConfigTransfer.parse(badFlag.toString()))
+    }
 }

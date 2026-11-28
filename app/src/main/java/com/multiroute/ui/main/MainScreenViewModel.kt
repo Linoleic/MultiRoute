@@ -9,17 +9,20 @@ import android.provider.Settings
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.multiroute.data.ConfigTransfer
+import com.multiroute.data.RouteConfigProvider
 import com.multiroute.data.RuleTarget
 import com.multiroute.model.AppItem
 import com.multiroute.model.NetworkChannel
 import com.multiroute.model.ScenarioTrigger
 import com.multiroute.model.ScenarioVpnCondition
+import com.multiroute.tile.TileRefreshHelper
 import com.multiroute.util.ChannelTrafficStats
 import com.multiroute.wifi.DualWifiManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -43,7 +46,12 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     )
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
 
-    private val _cellularControlState = MutableStateFlow(CellularControlUiState())
+    private val _cellularControlState = MutableStateFlow(
+        CellularControlUiState(
+            preferredMode = RouteConfigProvider.getSecondaryCellularPreferredMode(application),
+            autoStartOnBoot = RouteConfigProvider.isSecondaryCellularAutoStartEnabled(application)
+        )
+    )
     val cellularControlState: StateFlow<CellularControlUiState> = _cellularControlState.asStateFlow()
 
     private val _channelTraffic = MutableStateFlow<Map<String, ChannelTrafficStats>>(emptyMap())
@@ -90,6 +98,7 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
                 appRoutingDelegate.loadInstalledApps()
                 scenarioDelegate.refreshScenarioState()
                 envDelegate.loadTestServerConfig()
+                envDelegate.reloadCellularPreferences()
                 envDelegate.refreshEnvironment()
             }
         )
@@ -103,6 +112,11 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             uiState.map { if (it.routing.filterByEffectiveChannel) it.channels to it.scenario else null }
                 .distinctUntilChanged().collect { if (it != null) appRoutingDelegate.filterApps() }
+        }
+        viewModelScope.launch {
+            TileRefreshHelper.routingStateVersion.drop(1).collect {
+                scenarioDelegate.refreshScenarioState()
+            }
         }
         envDelegate.loadTestServerConfig()
         envDelegate.refreshEnvironment()
@@ -130,6 +144,7 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     suspend fun refreshCellularControlState() = envDelegate.refreshCellularControlState()
     fun setCellularDetailsExpanded(expanded: Boolean) = envDelegate.setCellularDetailsExpanded(expanded)
     fun setCellularPreferredMode(mode: Int) = envDelegate.setCellularPreferredMode(mode)
+    fun setCellularAutoStartOnBoot(enabled: Boolean) = envDelegate.setCellularAutoStartOnBoot(enabled)
     fun selectCellularMode(mode: Int) = envDelegate.selectCellularMode(mode)
 
     // ------------------------------------------------------------------ Navigation & Dialogs

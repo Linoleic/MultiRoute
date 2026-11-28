@@ -8,6 +8,7 @@ import com.multiroute.model.ScenarioObservation
 import com.multiroute.model.ScenarioProfile
 import com.multiroute.model.ScenarioTrigger
 import com.multiroute.model.ScenarioVpnCondition
+import com.multiroute.tile.TileRefreshHelper
 import com.multiroute.util.ScenarioEngine
 import com.multiroute.util.SuHelper
 import kotlinx.coroutines.CoroutineScope
@@ -364,5 +365,6 @@ internal class ScenarioDelegate(
                 )
             )
         }
+        TileRefreshHelper.requestRoutingTileUpdate(application)
     }
 }

@@ -22,7 +22,9 @@
     <string name="cellular_enable">启用</string>
     <string name="cellular_disable">停用</string>
     <string name="cellular_advanced">激活方式</string>
-    <string name="cellular_method_note">请求方式不修改双卡属性。兼容方式会临时修改系统属性，并在正常停用时恢复。不自动开机启动。</string>
+    <string name="cellular_method_note">请求方式不修改双卡属性。兼容方式会临时修改系统属性，并在正常停用时恢复。</string>
     <string name="cellular_request_method">请求方式</string>
     <string name="cellular_property_method">兼容方式</string>
+    <string name="cellular_auto_start_title">开机自动开启</string>
+    <string name="cellular_auto_start_summary">设备重启后自动启用副卡数据通道（默认关闭）</string>
 </resources>
