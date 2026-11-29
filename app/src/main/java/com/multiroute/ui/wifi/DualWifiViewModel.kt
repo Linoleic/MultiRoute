@@ -283,4 +283,17 @@ class DualWifiViewModel(application: Application) : AndroidViewModel(application
     fun clearInfoMessage() {
         _uiState.update { it.copy(infoMessage = null, needsSystemWifiSettings = false) }
     }
+
+    fun clearErrorMessage() {
+        DualWifiManager.clearErrorMessage()
+    }
+
+    fun retryLastSecondaryWifi() {
+        DualWifiManager.retryLastSecondaryWifi(getApplication())
+    }
+
+    fun hasSavedSecondaryWifi(): Boolean =
+        !com.multiroute.data.RouteConfigProvider.getLastSecondaryWifi(getApplication())["ssid"]
+            ?.let { it as? String }
+            .isNullOrBlank()
 }

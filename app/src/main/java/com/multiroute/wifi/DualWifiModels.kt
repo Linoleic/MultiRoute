@@ -126,6 +126,8 @@ data class DualWifiStatus(
     val isConnecting: Boolean = false,
     val connectingSsid: String? = null,
     val connectingBssid: String? = null,
+    val secondaryObtainingIp: Boolean = false,
+    val secondaryObtainingIpSsid: String? = null,
     val secondaryConnected: Boolean = false,
     val secondarySsid: String? = null,
     val secondaryBssid: String? = null,
@@ -149,8 +151,10 @@ data class DualWifiStatus(
     val hotspotHookState: HotspotHookState = HotspotHookState.UNKNOWN,
     val isHotspotSwitching: Boolean = false,
     val hotspotUpdateFailed: Boolean = false,
+    val autoReconnectStoppedByErrors: Boolean = false,
+    val consecutiveAutoReconnectFailures: Int = 0,
     val errorMessage: String? = null
 ) {
     val isHotspotHookLoaded: Boolean get() = hotspotHookState == HotspotHookState.LOADED
-    val isDualWifiActive: Boolean get() = capability.modeActive || secondaryConnected || isConnecting
+    val isDualWifiActive: Boolean get() = capability.modeActive || secondaryConnected || isConnecting || secondaryObtainingIp
 }

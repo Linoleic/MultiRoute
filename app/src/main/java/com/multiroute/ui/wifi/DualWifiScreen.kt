@@ -171,21 +171,44 @@ fun DualWifiScreen(
                         containerColor = MaterialTheme.colorScheme.errorContainer
                     )
                 ) {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_symbol_warning),
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error
-                        )
-                        Text(
-                            text = errorMsg,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onErrorContainer
-                        )
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_symbol_warning),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                            Text(
+                                text = errorMsg,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(onClick = { viewModel.clearErrorMessage() }) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_symbol_close),
+                                    contentDescription = stringResource(R.string.dual_wifi_dismiss_error),
+                                    modifier = Modifier.size(18.dp),
+                                    tint = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                            }
+                        }
+                        if (viewModel.hasSavedSecondaryWifi() && !status.isConnecting && !status.secondaryConnected) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                TextButton(onClick = { viewModel.retryLastSecondaryWifi() }) {
+                                    Text(
+                                        text = stringResource(R.string.dual_wifi_retry_connect),
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -951,19 +974,40 @@ private fun ActiveChannelsCard(
                             style = MaterialTheme.typography.labelSmall,
                             color = if (status.secondaryConnected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        val secTitle = when {
+                            status.secondaryConnected -> status.secondarySsid
+                            status.isConnecting -> status.connectingSsid ?: status.secondaryObtainingIpSsid
+                            status.secondaryObtainingIp -> status.secondaryObtainingIpSsid
+                            else -> null
+                        } ?: stringResource(R.string.dual_wifi_not_connected)
                         Text(
-                            text = (if (status.secondaryConnected) status.secondarySsid else null)
-                                ?: stringResource(R.string.dual_wifi_not_connected),
+                            text = secTitle,
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                             maxLines = 1,
                             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                         )
-                        if (status.secondaryConnected && status.secondaryIp != null) {
-                            Text(
-                                text = "${status.secondaryIface ?: "wlan1"} • ${status.secondaryIp} • ${if (status.secondaryFreq > 0) "${status.secondaryFreq} MHz" else ""}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                        when {
+                            status.secondaryConnected && status.secondaryIp != null -> {
+                                Text(
+                                    text = "${status.secondaryIface ?: "wlan1"} • ${status.secondaryIp} • ${if (status.secondaryFreq > 0) "${status.secondaryFreq} MHz" else ""}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            status.secondaryObtainingIp -> {
+                                Text(
+                                    text = stringResource(R.string.dual_wifi_obtaining_ip),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.secondary
+                                )
+                            }
+                            status.isConnecting && !status.connectingSsid.isNullOrBlank() -> {
+                                Text(
+                                    text = stringResource(R.string.dual_wifi_connecting, status.connectingSsid),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.secondary
+                                )
+                            }
                         }
                     }
 

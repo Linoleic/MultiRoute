@@ -334,37 +334,19 @@ fun MainScreen(
                                         val testLabel = stringResource(
                                             if (uiState.isTesting) R.string.ui_testing_channels else R.string.channel_egress_tests
                                         )
-                                        val statsLabel = stringResource(R.string.tools_traffic_stats_title)
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            TooltipBox(
-                                                positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Below),
-                                                tooltip = { PlainTooltip { Text(statsLabel) } },
-                                                state = rememberTooltipState()
-                                            ) {
-                                                IconButton(onClick = {
-                                                    selectedToolName = PreferencePage.TRAFFIC_STATS.name
-                                                    viewModel.openTrafficStatsFromChannels()
-                                                }) {
+                                        TooltipBox(
+                                            positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Below),
+                                            tooltip = { PlainTooltip { Text(testLabel) } },
+                                            state = rememberTooltipState()
+                                        ) {
+                                            IconButton(onClick = { showChannelTests = true }) {
+                                                if (uiState.isTesting) {
+                                                    CircularWavyProgressIndicator(Modifier.size(20.dp))
+                                                } else {
                                                     Icon(
-                                                        painterResource(R.drawable.ic_symbol_network_check),
-                                                        contentDescription = statsLabel
+                                                        painterResource(R.drawable.ic_symbol_travel_explore),
+                                                        contentDescription = testLabel
                                                     )
-                                                }
-                                            }
-                                            TooltipBox(
-                                                positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Below),
-                                                tooltip = { PlainTooltip { Text(testLabel) } },
-                                                state = rememberTooltipState()
-                                            ) {
-                                                IconButton(onClick = { showChannelTests = true }) {
-                                                    if (uiState.isTesting) {
-                                                        CircularWavyProgressIndicator(Modifier.size(20.dp))
-                                                    } else {
-                                                        Icon(
-                                                            painterResource(R.drawable.ic_symbol_travel_explore),
-                                                            contentDescription = testLabel
-                                                        )
-                                                    }
                                                 }
                                             }
                                         }

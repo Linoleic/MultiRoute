@@ -63,7 +63,7 @@ internal enum class PreferencePage(
     CELLULAR(R.string.cellular_control_title, R.string.tools_cellular_summary, R.drawable.ic_symbol_signal_cellular_alt),
     DUAL_WIFI(R.string.settings_dual_wifi_card_title, R.string.settings_dual_wifi_card_desc, R.drawable.ic_symbol_wifi),
     PROXY_UPSTREAM(R.string.proxy_upstream_title, R.string.proxy_upstream_tools_summary, R.drawable.ic_symbol_dns),
-    TRAFFIC_STATS(R.string.tools_traffic_stats_title, R.string.tools_traffic_stats_summary, R.drawable.ic_symbol_network_check),
+    TRAFFIC_STATS(R.string.tools_traffic_stats_title, R.string.tools_traffic_stats_summary, R.drawable.ic_symbol_bar_chart),
     WIRELESS(R.string.adb_helper_title, R.string.tools_adb_summary, R.drawable.ic_symbol_terminal),
     LOGS(R.string.settings_logs_title, R.string.tools_logs_summary, R.drawable.ic_symbol_article)
 }

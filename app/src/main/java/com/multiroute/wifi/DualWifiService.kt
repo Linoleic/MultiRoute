@@ -28,7 +28,9 @@ class DualWifiService : Service() {
 
     companion object {
         const val CHANNEL_ID = "multiroute_dual_wifi"
+        const val ALERT_CHANNEL_ID = "multiroute_dual_wifi_alert"
         const val NOTIFICATION_ID = 2001
+        const val ALERT_NOTIFICATION_ID = 2002
         const val ACTION_START = "com.multiroute.action.START_DUAL_WIFI"
         const val ACTION_STOP = "com.multiroute.action.STOP_DUAL_WIFI"
         const val EXTRA_SSID = "extra_ssid"
@@ -40,6 +42,9 @@ class DualWifiService : Service() {
             internal set
 
         fun start(context: Context, ssid: String, iface: String, generation: Long) {
+            runCatching {
+                context.getSystemService(NotificationManager::class.java)?.cancel(ALERT_NOTIFICATION_ID)
+            }
             val intent = Intent(context, DualWifiService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_SSID, ssid)
@@ -58,6 +63,39 @@ class DualWifiService : Service() {
                 action = ACTION_STOP
             }
             context.stopService(intent)
+        }
+
+        fun notifyAutoReconnectStopped(context: Context, ssid: String, detailMessage: String) {
+            runCatching {
+                val nm = context.getSystemService(NotificationManager::class.java) ?: return
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    val alertChannel = NotificationChannel(
+                        ALERT_CHANNEL_ID,
+                        context.getString(R.string.dual_wifi_alert_channel),
+                        NotificationManager.IMPORTANCE_DEFAULT
+                    ).apply {
+                        description = context.getString(R.string.dual_wifi_alert_channel_desc)
+                    }
+                    nm.createNotificationChannel(alertChannel)
+                }
+                val openIntent = Intent(context, MainActivity::class.java)
+                val openPendingIntent = PendingIntent.getActivity(
+                    context,
+                    2,
+                    openIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                val notification = NotificationCompat.Builder(context, ALERT_CHANNEL_ID)
+                    .setSmallIcon(R.drawable.ic_launcher_foreground)
+                    .setContentTitle(context.getString(R.string.dual_wifi_alert_stopped_title, ssid))
+                    .setContentText(detailMessage)
+                    .setStyle(NotificationCompat.BigTextStyle().bigText(detailMessage))
+                    .setContentIntent(openPendingIntent)
+                    .setAutoCancel(true)
+                    .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                    .build()
+                nm.notify(ALERT_NOTIFICATION_ID, notification)
+            }
         }
     }
 
@@ -147,11 +185,18 @@ class DualWifiService : Service() {
                 try {
                     DualWifiManager.refreshConnectionState(this@DualWifiService)
                     val status = DualWifiManager.status.value
-                    if (!status.secondaryConnected &&
-                        !com.multiroute.data.RouteConfigProvider.isDualWifiDisabled(this@DualWifiService) &&
+                    if (status.secondaryConnected) {
+                        DualWifiManager.markSecondaryHealthyObserved()
+                    } else if (!com.multiroute.data.RouteConfigProvider.isDualWifiDisabled(this@DualWifiService) &&
                         com.multiroute.data.RouteConfigProvider.isDualWifiAutoReconnectEnabled(this@DualWifiService)) {
                         android.util.Log.d("DualWifiService", "Secondary Wi-Fi dropped, attempting auto-reconnect...")
                         DualWifiManager.autoReconnectSecondary(this@DualWifiService)
+                        if (!DualWifiManager.isSecondaryServiceCurrent(generation) ||
+                            DualWifiManager.status.value.autoReconnectStoppedByErrors) {
+                            stopForeground(STOP_FOREGROUND_REMOVE)
+                            stopSelf()
+                            break
+                        }
                     }
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e

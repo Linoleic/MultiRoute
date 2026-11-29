@@ -49,6 +49,8 @@ import com.multiroute.util.NetworkUtils
 import com.multiroute.wifi.DualWifiManager
 import kotlinx.coroutines.flow.StateFlow
 
+private enum class ChannelViewMode { LIST, TOPOLOGY, STATS }
+
 /**
  * Tab 1: 在线通道、出口测试与未就绪通道的管理入口
  */
@@ -97,7 +99,7 @@ fun ChannelsTab(
     val candidates = activationCandidates(cellularState, dualWifiStatus, listChannels)
     val listState = rememberLazyListState()
     var inspectedChannelId by rememberSaveable { mutableStateOf<String?>(null) }
-    var showTopology by rememberSaveable { mutableStateOf(false) }
+    var viewMode by rememberSaveable { mutableStateOf(ChannelViewMode.LIST) }
     var showTopologyDetail by rememberSaveable { mutableStateOf(false) }
     var selectedTopologyNodeId by rememberSaveable { mutableStateOf<String?>(null) }
     var vpnForPicker by remember { mutableStateOf<NetworkChannel?>(null) }
@@ -271,16 +273,16 @@ fun ChannelsTab(
             ) {
                 ButtonGroup(
                     overflowIndicator = { ButtonGroupDefaults.OverflowIndicator(it) },
-                    modifier = Modifier.widthIn(max = 360.dp).fillMaxWidth(),
+                    modifier = Modifier.widthIn(max = 420.dp).fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)
                 ) {
                     customItem(
                         buttonGroupContent = {
                             ToggleButton(
-                                checked = !showTopology,
+                                checked = viewMode == ChannelViewMode.LIST,
                                 onCheckedChange = { checked ->
                                     if (checked) {
-                                        showTopology = false
+                                        viewMode = ChannelViewMode.LIST
                                         showTopologyDetail = false
                                         selectedTopologyNodeId = null
                                     }
@@ -288,7 +290,7 @@ fun ChannelsTab(
                                 modifier = Modifier.weight(1f).height(36.dp),
                                 shapes = ButtonGroupDefaults.connectedLeadingButtonShapes(),
                                 colors = toggleColors,
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp)
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
                             ) {
                                 Icon(
                                     painterResource(R.drawable.ic_symbol_view_agenda),
@@ -307,7 +309,7 @@ fun ChannelsTab(
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.topology_list_view)) },
                                 onClick = {
-                                    showTopology = false
+                                    viewMode = ChannelViewMode.LIST
                                     showTopologyDetail = false
                                     selectedTopologyNodeId = null
                                 }
@@ -317,17 +319,17 @@ fun ChannelsTab(
                     customItem(
                         buttonGroupContent = {
                             ToggleButton(
-                                checked = showTopology,
+                                checked = viewMode == ChannelViewMode.TOPOLOGY,
                                 onCheckedChange = { checked ->
                                     if (checked) {
-                                        showTopology = true
+                                        viewMode = ChannelViewMode.TOPOLOGY
                                         viewModel.refreshTransparentProxyDiagnostics()
                                     }
                                 },
                                 modifier = Modifier.weight(1f).height(36.dp),
-                                shapes = ButtonGroupDefaults.connectedTrailingButtonShapes(),
+                                shapes = ButtonGroupDefaults.connectedMiddleButtonShapes(),
                                 colors = toggleColors,
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp)
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
                             ) {
                                 Icon(
                                     painterResource(R.drawable.ic_symbol_account_tree),
@@ -346,8 +348,48 @@ fun ChannelsTab(
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.topology_graph_view)) },
                                 onClick = {
-                                    showTopology = true
+                                    viewMode = ChannelViewMode.TOPOLOGY
                                     viewModel.refreshTransparentProxyDiagnostics()
+                                }
+                            )
+                        }
+                    )
+                    customItem(
+                        buttonGroupContent = {
+                            ToggleButton(
+                                checked = viewMode == ChannelViewMode.STATS,
+                                onCheckedChange = { checked ->
+                                    if (checked) {
+                                        viewMode = ChannelViewMode.STATS
+                                        showTopologyDetail = false
+                                        selectedTopologyNodeId = null
+                                    }
+                                },
+                                modifier = Modifier.weight(1f).height(36.dp),
+                                shapes = ButtonGroupDefaults.connectedTrailingButtonShapes(),
+                                colors = toggleColors,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                            ) {
+                                Icon(
+                                    painterResource(R.drawable.ic_symbol_bar_chart),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    stringResource(R.string.channels_stats_view),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    maxLines = 1
+                                )
+                            }
+                        },
+                        menuContent = {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.channels_stats_view)) },
+                                onClick = {
+                                    viewMode = ChannelViewMode.STATS
+                                    showTopologyDetail = false
+                                    selectedTopologyNodeId = null
                                 }
                             )
                         }
@@ -355,12 +397,13 @@ fun ChannelsTab(
                 }
             }
             AnimatedContent(
-                targetState = showTopology,
+                targetState = viewMode,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 transitionSpec = { AppMotion.content() },
                 label = "channelViewMode"
-            ) { topologyMode ->
-                if (topologyMode) {
+            ) { mode ->
+                when (mode) {
+                    ChannelViewMode.TOPOLOGY -> {
                     Column(Modifier.fillMaxSize()) {
                         val vpnUpstreams = buildMap {
                             uiState.channels.filter { it.isVpn }.forEach { vpn ->
@@ -469,14 +512,32 @@ fun ChannelsTab(
                             TopologyActionBar(selectedNode, shortcuts, wide = dualPane, onDismiss = { selectedTopologyNodeId = null })
                         }
                     }
-                } else {
-                    ChannelListLayout(
-                        Modifier.fillMaxSize(), dualPane, leftPaneWidth, activeDetail, uiState, viewModel,
-                        onSelectVpn = { vpnForPicker = it },
-                        onSelectHotspot = { showHotspotPicker = true },
-                        onChangeBackup = { backupSourceChannel = it },
-                        list = listPane
-                    )
+                    }
+                    ChannelViewMode.STATS -> {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.TopCenter
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .widthIn(max = 760.dp)
+                                    .fillMaxSize()
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(horizontal = RoutingDimensions.contentPadding, vertical = 8.dp)
+                            ) {
+                                TrafficStatsPanel(uiState = uiState, viewModel = viewModel)
+                            }
+                        }
+                    }
+                    ChannelViewMode.LIST -> {
+                        ChannelListLayout(
+                            Modifier.fillMaxSize(), dualPane, leftPaneWidth, activeDetail, uiState, viewModel,
+                            onSelectVpn = { vpnForPicker = it },
+                            onSelectHotspot = { showHotspotPicker = true },
+                            onChangeBackup = { backupSourceChannel = it },
+                            list = listPane
+                        )
+                    }
                 }
             }
         }
@@ -516,7 +577,7 @@ fun ChannelsTab(
             } else {
                 LaunchedEffect(selected) {
                     vpnForPicker = null
-                    if (showTopology) viewModel.selectChannelForDetail(vpn)
+                    if (viewMode == ChannelViewMode.TOPOLOGY) viewModel.selectChannelForDetail(vpn)
                 }
             }
         } else {

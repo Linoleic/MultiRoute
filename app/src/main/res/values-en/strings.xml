@@ -341,6 +341,7 @@
     <string name="proxy_gateway_status_summary">Mapped channels %1$d · Saved app rules %2$d</string>
     <string name="topology_list_view">List</string>
     <string name="topology_graph_view">Topology</string>
+    <string name="channels_stats_view">Stats</string>
     <string name="topology_reset_view">Fit topology to view</string>
     <string name="topology_actual_size">Actual size</string>
     <string name="topology_sources">Traffic sources</string>
@@ -730,6 +731,15 @@
     <string name="dual_wifi_primary_label">Primary Wi-Fi (Default)</string>
     <string name="dual_wifi_secondary_label">Secondary Wi-Fi (Concurrency)</string>
     <string name="dual_wifi_not_connected">Not connected</string>
+    <string name="dual_wifi_obtaining_ip">Obtaining IP address (DHCP)…</string>
+    <string name="dual_wifi_retry_connect">Retry</string>
+    <string name="dual_wifi_dismiss_error">Dismiss</string>
+    <string name="dual_wifi_auto_reconnect_retrying">%1$s (auto-retry %2$d/%3$d)</string>
+    <string name="dual_wifi_auto_reconnect_stopped_errors">Auto-reconnect stopped after %1$d consecutive failures. Reason: %2$s</string>
+    <string name="dual_wifi_auto_reconnect_stopped_non_retryable">Auto-reconnect stopped due to a configuration or credential error. Reason: %1$s</string>
+    <string name="dual_wifi_alert_channel">Dual Wi-Fi alerts</string>
+    <string name="dual_wifi_alert_channel_desc">Notifies when secondary Wi-Fi auto-reconnect stops after repeated failures</string>
+    <string name="dual_wifi_alert_stopped_title">Secondary Wi-Fi (%1$s) auto-reconnect stopped</string>
     <string name="dual_wifi_saved_network_required">This scheme supports saved networks only. Save this network in system Wi-Fi settings, then return to connect.</string>
     <string name="dual_wifi_saved_network_check_failed">Could not check saved networks. Check root access and try again.</string>
     <string name="dual_wifi_slave_request_failed">Xiaomi secondary Wi-Fi bridge request failed. Check root access.</string>
@@ -829,8 +839,12 @@
     <string name="wifi_i18n_release_previous_error">Could not release the previous secondary Wi-Fi request.</string>
     <string name="wifi_i18n_other_request_error">Another Wi-Fi connection request is active. End it and try again.</string>
     <string name="wifi_i18n_wrong_password">Incorrect Wi-Fi password. Check it and try again.</string>
-    <string name="wifi_i18n_ap_rejected">The AP rejected the connection. Check that its band does not conflict with primary Wi-Fi; the same physical channel cannot be used concurrently.</string>
-    <string name="wifi_i18n_connect_timeout">Timed out connecting to secondary Wi-Fi. Check the password and use a band complementary to primary Wi-Fi (for example, 2.4 GHz + 5 GHz).</string>
+    <string name="wifi_i18n_ap_full">Access point is full or busy (status=17) and rejected the connection.</string>
+    <string name="wifi_i18n_ap_rejected">The AP rejected the connection. Check band compatibility with primary Wi-Fi and router MAC allowlist rules.</string>
+    <string name="wifi_i18n_dhcp_timeout">DHCP IP timeout: associated with AP but no IP address was assigned. Check router/PC hotspot DHCP service or firewall.</string>
+    <string name="wifi_i18n_network_not_found">Target hotspot not found (out of range, powered off, or channel changed). Rescan and try again.</string>
+    <string name="wifi_i18n_host_disconnected">Disconnected by the peer hotspot. Check hotspot status or connected client limit.</string>
+    <string name="wifi_i18n_connect_timeout">Timed out connecting to secondary Wi-Fi. Check hotspot status, password, and band compatibility (for example, 2.4 GHz + 5 GHz).</string>
     <string name="wifi_i18n_connect_failed">Could not start the connection: %1$s</string>
     <string name="wifi_i18n_same_band_warning">Note: This hotspot uses the same hardware band as primary Wi-Fi (%1$s). Phone DBS radios usually require primary and secondary Wi-Fi to use separate bands (2.4 GHz and 5 GHz, or separate lower and upper 5 GHz bands); connecting on the same band may fail.</string>
     <string name="wifi_i18n_band_24">both on 2.4 GHz</string>
@@ -1128,7 +1142,7 @@
     <string name="app_traffic_reset_cd">Reset split counters</string>
     <string name="app_traffic_reset_done">App split traffic counters reset</string>
     <string name="tools_traffic_stats_title">Traffic stats &amp; split verification</string>
-    <string name="tools_traffic_stats_summary">Persistent daily channel usage, per-app split traffic, and live egress verification</string>
+    <string name="tools_traffic_stats_summary">Daily channel stats &amp; split verification</string>
     <string name="traffic_range_today">Today</string>
     <string name="traffic_range_7d">7 days</string>
     <string name="traffic_range_30d">30 days</string>

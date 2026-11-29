@@ -52,6 +52,45 @@ object DualWifiManager {
     @Volatile
     private var isHotspotReceiverRegistered = false
 
+    @Volatile
+    private var lastConnectFailure: SecondaryConnectionFailure? = null
+
+    private val reconnectPolicyLock = Any()
+    private var consecutiveAutoReconnectFailures = 0
+
+    internal fun resetAutoReconnectFailures() {
+        synchronized(reconnectPolicyLock) {
+            consecutiveAutoReconnectFailures = 0
+        }
+        _status.update {
+            it.copy(
+                autoReconnectStoppedByErrors = false,
+                consecutiveAutoReconnectFailures = 0
+            )
+        }
+    }
+
+    fun markSecondaryHealthyObserved() {
+        val hadFailures = synchronized(reconnectPolicyLock) {
+            val prev = consecutiveAutoReconnectFailures
+            consecutiveAutoReconnectFailures = 0
+            prev > 0
+        }
+        if (hadFailures || _status.value.consecutiveAutoReconnectFailures > 0 || _status.value.autoReconnectStoppedByErrors) {
+            _status.update {
+                it.copy(
+                    autoReconnectStoppedByErrors = false,
+                    consecutiveAutoReconnectFailures = 0,
+                    errorMessage = if (it.secondaryConnected) null else it.errorMessage
+                )
+            }
+        }
+    }
+
+    fun clearErrorMessage() {
+        _status.update { it.copy(errorMessage = null) }
+    }
+
     internal fun secondaryServiceGeneration(): Long? = secondaryConnections.monitoringTicket()?.generation
 
     internal fun isSecondaryServiceCurrent(generation: Long): Boolean =
@@ -355,7 +394,7 @@ object DualWifiManager {
             ?.takeIf { it != primaryTargetIface && !NetworkUtils.isHotspotInterface(it, hotspotInfo) }
             ?: "wlan1"
 
-        data class IfaceLink(val iface: String, val ip: String?, val isDefault: Boolean)
+        data class IfaceLink(val iface: String, val ip: String?, val isDefault: Boolean, val hasGlobalAddress: Boolean)
         val cmIfaces = mutableMapOf<String, IfaceLink>()
         if (cm != null) {
             for (network in cm.allNetworks) {
@@ -366,7 +405,11 @@ object DualWifiManager {
                 if (caps != null && NetworkUtils.isHotspotNetwork(iface, caps, hotspotInfo)) continue
                 if (!iface.startsWith("wlan")) continue
                 val ip = link.linkAddresses.firstOrNull { it.address is java.net.Inet4Address }?.address?.hostAddress
-                cmIfaces[iface] = IfaceLink(iface, ip, network == activeDefault)
+                val hasGlobalAddr = ip != null || link.linkAddresses.any {
+                    val addr = it.address
+                    !addr.isLinkLocalAddress && !addr.isLoopbackAddress && !addr.isAnyLocalAddress
+                }
+                cmIfaces[iface] = IfaceLink(iface, ip, network == activeDefault, hasGlobalAddr)
             }
         }
 
@@ -399,17 +442,11 @@ object DualWifiManager {
         val secRssi = secDetail?.rssi ?: 0
         var secIp = secCm?.ip ?: secDetail?.ip
 
-        // Secondary is connected ONLY IF it has a distinct interface, a non-empty SSID, and does not collide with primary
-        val secConnected = secDetail != null &&
+        // L2 association check separated from L3 IP readiness: a secondary link without IP is still obtaining IP.
+        val hasSecondaryL2Link = secDetail != null &&
             !candidateSecSsid.isNullOrEmpty() &&
             secIface != primIface &&
             (candidateSecSsid != primSsid || candidateSecBssid != primBssid || secIface != primIface)
-
-        val secSsid = if (secConnected) candidateSecSsid else null
-        val secBssid = if (secConnected) candidateSecBssid else null
-        val secIpFinal = if (secConnected) secIp else null
-        val secFreqFinal = if (secConnected) secFreq else 0
-        val secRssiFinal = if (secConnected) secRssi else 0
 
         // Fallback for IP from kernel if not exposed by ConnectivityManager/WifiInfo
         if (primIp == null && !primSsid.isNullOrEmpty()) {
@@ -418,14 +455,24 @@ object DualWifiManager {
                     Regex("""\b(\d{1,3}(?:\.\d{1,3}){3})\b""").find(line)?.value
                 }
         }
-        val finalSecIpResolved = if (secIpFinal == null && secConnected) {
+        val resolvedSecIp = if (secIp == null && hasSecondaryL2Link) {
             SuHelper.executeShellWithOutput("ip -4 -br addr show dev $secIface 2>/dev/null", timeoutSeconds = 2)
                 .firstOrNull()?.let { line ->
                     Regex("""\b(\d{1,3}(?:\.\d{1,3}){3})\b""").find(line)?.value
                 }
         } else {
-            secIpFinal
+            secIp
         }
+        val hasSecondaryL3Ip = resolvedSecIp != null || (secCm?.hasGlobalAddress == true)
+        val secConnected = hasSecondaryL2Link && hasSecondaryL3Ip
+        val secObtainingIp = hasSecondaryL2Link && !hasSecondaryL3Ip
+        val secObtainingIpSsid = if (secObtainingIp) candidateSecSsid else null
+
+        val secSsid = if (secConnected) candidateSecSsid else null
+        val secBssid = if (secConnected) candidateSecBssid else null
+        val finalSecIpResolved = if (secConnected) resolvedSecIp else null
+        val secFreqFinal = if (secConnected) secFreq else 0
+        val secRssiFinal = if (secConnected) secRssi else 0
 
         hotspotMutex.withLock {
             val hotspotTarget = SuHelper.getHotspotUpstream()
@@ -456,6 +503,8 @@ object DualWifiManager {
                     secondaryIp = finalSecIpResolved,
                     secondaryFreq = secFreqFinal,
                     secondaryRssi = secRssiFinal,
+                    secondaryObtainingIp = secObtainingIp,
+                    secondaryObtainingIpSsid = secObtainingIpSsid,
                     secondaryConnected = secConnected,
                     isHotspotEnabled = hotspotInfo.isEnabled,
                     hotspotIface = hotspotInfo.iface,
@@ -508,12 +557,25 @@ object DualWifiManager {
         bssid: String? = null,
         capabilities: String? = null
     ) {
+        resetAutoReconnectFailures()
         val ticket = secondaryConnections.connect()
         scope.launch {
             secondaryConnections.withConnection(ticket) {
                 connectSecondaryWifi(context, ssid, passphrase, frequencyMhz, bssid, capabilities, ticket)
             }
         }
+    }
+
+    /** Retries the last saved secondary Wi-Fi after an error or auto-reconnect stop. */
+    fun retryLastSecondaryWifi(context: Context): Boolean {
+        val lastWifi = RouteConfigProvider.getLastSecondaryWifi(context)
+        val ssid = lastWifi["ssid"] as? String ?: return false
+        val pass = (lastWifi["pass"] as? String)?.takeIf { it.isNotEmpty() }
+        val freq = lastWifi["freq"] as? Int ?: 0
+        val bssid = lastWifi["bssid"] as? String
+        val caps = lastWifi["caps"] as? String
+        connectSecondaryWifiAsync(context, ssid, pass, freq, bssid, caps)
+        return true
     }
 
     private fun connectionScheme(context: Context): DualWifiScheme {
@@ -538,6 +600,7 @@ object DualWifiManager {
         bssid: String? = null,
         capabilities: String? = null
     ): Boolean {
+        resetAutoReconnectFailures()
         val ticket = secondaryConnections.connect()
         return secondaryConnections.withConnection(ticket) {
             connectSecondaryWifi(context, ssid, passphrase, frequencyMhz, bssid, capabilities, ticket)
@@ -555,10 +618,12 @@ object DualWifiManager {
     ): Boolean = withContext(Dispatchers.IO) {
       secondaryConnections.serialized {
         if (!secondaryConnections.isCurrent(ticket)) return@serialized false
+        lastConnectFailure = null
         // Prevent collision: Never allow connecting primary AP as secondary Wi-Fi
         val primSsid = _status.value.primarySsid
         val primBssid = _status.value.primaryBssid
         if (isPrimaryCollision(ssid, bssid, primSsid, primBssid)) {
+            lastConnectFailure = SecondaryConnectionFailure.PRIMARY_COLLISION
             secondaryConnections.publish(ticket) { _status.update {
                 it.copy(
                     isConnecting = false,
@@ -572,6 +637,7 @@ object DualWifiManager {
 
         // Prevent radio collision: Never allow connecting secondary Wi-Fi while personal hotspot is active
         if (_status.value.isHotspotEnabled || checkHotspotState(context).isEnabled) {
+            lastConnectFailure = SecondaryConnectionFailure.HOTSPOT_BLOCKED
             val err = context.getString(R.string.dual_wifi_hotspot_error_blocked)
             secondaryConnections.publish(ticket) { _status.update {
                 it.copy(
@@ -585,7 +651,14 @@ object DualWifiManager {
         }
 
         secondaryConnections.publish(ticket) {
-            _status.update { it.copy(isConnecting = true, connectingSsid = ssid, connectingBssid = bssid, errorMessage = null) }
+            _status.update {
+                it.copy(
+                    isConnecting = true,
+                    connectingSsid = ssid,
+                    connectingBssid = bssid,
+                    errorMessage = null
+                )
+            }
         }
         var connectionAccepted = false
         var driverExecuting = false
@@ -594,8 +667,9 @@ object DualWifiManager {
         try {
             checkCurrentSecondaryIntent(ticket)
             val isXiaomiSlave = scheme == DualWifiScheme.XIAOMI_SLAVE
-            check(SecondaryNetworkPolicy.canConnect(isXiaomiSlave) { getNetworkIdForSsid(ssid) }) {
-                context.getString(R.string.dual_wifi_saved_network_required)
+            if (!SecondaryNetworkPolicy.canConnect(isXiaomiSlave) { getNetworkIdForSsid(ssid) }) {
+                lastConnectFailure = SecondaryConnectionFailure.SAVED_NETWORK_REQUIRED
+                error(context.getString(R.string.dual_wifi_saved_network_required))
             }
 
             driver.prepareConnect(context)
@@ -608,43 +682,53 @@ object DualWifiManager {
                 checkCurrentSecondaryIntent(ticket)
             }
 
-            // 4. Poll for secondary connection (AOSP multi-internet needs nl80211 wlan1 cold-start + DHCP)
+            // Poll for secondary connection (L2 association + DHCP/SLAAC L3 IP provisioning)
             var connected = false
-            var failureReason: String? = null
+            var sawSecondaryL2WithoutIp = false
+            var failureKind: SecondaryConnectionFailure? = null
             val maxAttempts = driver.maxPollAttempts
             for (i in 0 until maxAttempts) {
                 delay(1000)
                 checkCurrentSecondaryIntent(ticket)
                 refreshConnectionState(context)
                 checkCurrentSecondaryIntent(ticket)
-                if (_status.value.secondaryConnected && _status.value.secondarySsid == ssid &&
-                    (bssid.isNullOrEmpty() || _status.value.secondaryBssid.equals(bssid, ignoreCase = true))) {
+                val snap = _status.value
+                if (snap.secondaryObtainingIp &&
+                    (snap.secondaryObtainingIpSsid == null || snap.secondaryObtainingIpSsid == ssid)
+                ) {
+                    sawSecondaryL2WithoutIp = true
+                }
+                if (snap.secondaryConnected && snap.secondarySsid == ssid &&
+                    (bssid.isNullOrEmpty() || snap.secondaryBssid.equals(bssid, ignoreCase = true))) {
                     connected = true
                     break
                 }
 
-                // Check logcat since connectStartedAt for handshake/association failures on the secondary interface.
+                // If L2 dropped after obtaining IP started, wait briefly so IpClient/DhcpClient logs flush.
+                val l2DroppedWhileWaitingIp = sawSecondaryL2WithoutIp && !snap.secondaryObtainingIp && !snap.secondaryConnected
+                if (l2DroppedWhileWaitingIp) {
+                    delay(300)
+                    checkCurrentSecondaryIntent(ticket)
+                }
+
+                // Check logcat since connectStartedAt for handshake, association, DHCP, or scan failures.
                 if (i in 1 until maxAttempts) {
-                    val logs = SuHelper.executeShellWithOutput(
-                        "logcat -d -T '$connectStartedAt' | grep -E 'WRONG_KEY|AUTH_FAILURE_WRONG_PSWD|pre-shared key may be incorrect|CTRL-EVENT-ASSOC-REJECT|Association rejection'",
-                        timeoutSeconds = 2
+                    failureKind = inspectConnectionFailureLogs(
+                        sinceTimestamp = connectStartedAt,
+                        targetBssid = bssid,
+                        primaryIface = snap.primaryIface,
+                        sawSecondaryL2WithoutIp = sawSecondaryL2WithoutIp
                     )
-                    failureReason = when (
-                        parseSecondaryHandshakeFailure(
-                            logs,
-                            targetBssid = bssid,
-                            primaryIface = _status.value.primaryIface
-                        )
-                    ) {
-                        SecondaryHandshakeFailure.WRONG_PASSWORD -> context.getString(R.string.wifi_i18n_wrong_password)
-                        SecondaryHandshakeFailure.AP_REJECTED -> context.getString(R.string.wifi_i18n_ap_rejected)
-                        null -> null
+                    if (failureKind != null) break
+                    if (l2DroppedWhileWaitingIp) {
+                        failureKind = SecondaryConnectionFailure.DHCP_TIMEOUT
+                        break
                     }
-                    if (failureReason != null) break
                 }
             }
 
             if (connected) {
+                lastConnectFailure = null
                 val secState = _status.value
                 connectionAccepted = secondaryConnections.publish(ticket) {
                     RouteConfigProvider.setDualWifiDisabled(context, false)
@@ -662,16 +746,40 @@ object DualWifiManager {
                     scope.launch {
                         SuHelper.syncAllRouteRules(context)
                     }
-                    _status.update { it.copy(isConnecting = false, connectingSsid = null, connectingBssid = null) }
+                    _status.update {
+                        it.copy(
+                            isConnecting = false,
+                            connectingSsid = null,
+                            connectingBssid = null,
+                            secondaryObtainingIp = false,
+                            secondaryObtainingIpSsid = null,
+                            errorMessage = null
+                        )
+                    }
                 }
                 connectionAccepted
             } else {
-                val err = failureReason ?: context.getString(R.string.wifi_i18n_connect_timeout)
+                if (failureKind == null) {
+                    failureKind = inspectConnectionFailureLogs(
+                        sinceTimestamp = connectStartedAt,
+                        targetBssid = bssid,
+                        primaryIface = _status.value.primaryIface,
+                        sawSecondaryL2WithoutIp = sawSecondaryL2WithoutIp
+                    ) ?: if (sawSecondaryL2WithoutIp) {
+                        SecondaryConnectionFailure.DHCP_TIMEOUT
+                    } else {
+                        SecondaryConnectionFailure.TIMEOUT
+                    }
+                }
+                lastConnectFailure = failureKind
+                val err = failureKind.formatMessage(context)
                 secondaryConnections.publish(ticket) { _status.update {
                     it.copy(
                         isConnecting = false,
                         connectingSsid = null,
                         connectingBssid = null,
+                        secondaryObtainingIp = false,
+                        secondaryObtainingIpSsid = null,
                         errorMessage = err
                     )
                 } }
@@ -681,14 +789,38 @@ object DualWifiManager {
             if (t is kotlinx.coroutines.CancellationException) {
                 Log.d(TAG, "connectSecondaryWifi coroutine cancelled")
                 secondaryConnections.publish(ticket) {
-                    _status.update { it.copy(isConnecting = false, connectingSsid = null, connectingBssid = null) }
+                    _status.update {
+                        it.copy(
+                            isConnecting = false,
+                            connectingSsid = null,
+                            connectingBssid = null,
+                            secondaryObtainingIp = false,
+                            secondaryObtainingIpSsid = null
+                        )
+                    }
                 }
                 throw t
             }
             Log.e(TAG, "Failed to connect secondary wifi", t)
+            if (lastConnectFailure == null) {
+                val msg = t.message.orEmpty()
+                lastConnectFailure = when {
+                    msg == context.getString(R.string.dual_wifi_rescan_required) -> SecondaryConnectionFailure.NETWORK_NOT_FOUND
+                    msg == context.getString(R.string.dual_wifi_saved_network_required) -> SecondaryConnectionFailure.SAVED_NETWORK_REQUIRED
+                    else -> SecondaryConnectionFailure.TIMEOUT
+                }
+            }
             secondaryConnections.publish(ticket) {
-                _status.update { it.copy(isConnecting = false, connectingSsid = null,
-                            connectingBssid = null, errorMessage = context.getString(R.string.wifi_i18n_connect_failed, t.message ?: "") ) }
+                _status.update {
+                    it.copy(
+                        isConnecting = false,
+                        connectingSsid = null,
+                        connectingBssid = null,
+                        secondaryObtainingIp = false,
+                        secondaryObtainingIpSsid = null,
+                        errorMessage = context.getString(R.string.wifi_i18n_connect_failed, t.message ?: "")
+                    )
+                }
             }
             false
         } finally {
@@ -697,6 +829,32 @@ object DualWifiManager {
             }
         }
       }
+    }
+
+    private fun inspectConnectionFailureLogs(
+        sinceTimestamp: String,
+        targetBssid: String?,
+        primaryIface: String?,
+        sawSecondaryL2WithoutIp: Boolean
+    ): SecondaryConnectionFailure? {
+        val pattern = "WRONG_KEY|AUTH_FAILURE_WRONG_PSWD|pre-shared key may be incorrect|" +
+            "CTRL-EVENT-ASSOC-REJECT|Association rejection|ASSOC_REJECT|" +
+            "CMD_IP_CONFIGURATION_LOST|DISCONNECT_IP_CONFIGURATION_LOST|ProvisioningFailure|DHCP FAILURE|" +
+            "DhcpClient.*(doQuit|onQuitting)|NETWORK_NOT_FOUND|CONNECT_NETWORK_FAILED|" +
+            "NETWORK_DISCONNECTION_EVENT|CTRL-EVENT-DISCONNECTED"
+        // Use bounded tail (-t 800) instead of -T across three ring buffers so logcat returns in ~100ms,
+        // then filter lines by MM-dd HH:mm:ss.SSS in Kotlin.
+        val logs = SuHelper.executeShellWithOutput(
+            "logcat -d -b main,system,events -t 800 | grep -E '$pattern'",
+            timeoutSeconds = 3
+        )
+        return parseSecondaryConnectionFailure(
+            lines = logs,
+            targetBssid = targetBssid,
+            primaryIface = primaryIface,
+            sawSecondaryL2WithoutIp = sawSecondaryL2WithoutIp,
+            sinceTimestamp = sinceTimestamp
+        )
     }
 
     private fun checkCurrentSecondaryIntent(ticket: SecondaryConnectionCoordinator.Ticket) {
@@ -716,9 +874,12 @@ object DualWifiManager {
         }
         refreshConnectionState(context)
         if (!secondaryConnections.isCurrent(ticket)) return@withContext false
-        if (_status.value.secondaryConnected) return@withContext true
+        if (_status.value.secondaryConnected) {
+            markSecondaryHealthyObserved()
+            return@withContext true
+        }
 
-        // Yield radio resource to personal hotspot if enabled
+        // Yield radio resource to personal hotspot if enabled (do not count as a failure).
         if (_status.value.isHotspotEnabled || checkHotspotState(context).isEnabled) {
             Log.i(TAG, "Secondary auto-reconnect skipped: Hotspot (SoftAP) is active, yielding radio chain")
             return@withContext false
@@ -734,16 +895,81 @@ object DualWifiManager {
         val currentPrimarySsid = _status.value.primarySsid
         val currentPrimaryBssid = _status.value.primaryBssid
         if (isPrimaryCollision(ssid, bssid, currentPrimarySsid, currentPrimaryBssid)) {
+            val collisionErr = context.getString(R.string.wifi_i18n_primary_connection_error, currentPrimarySsid)
             Log.w(TAG, "Prevented secondary auto-reconnect: configured secondary '$ssid' matches active primary '$currentPrimarySsid'")
             secondaryConnections.publish(ticket) {
                 RouteConfigProvider.clearLastSecondaryWifi(context)
+                _status.update {
+                    it.copy(
+                        autoReconnectStoppedByErrors = true,
+                        errorMessage = context.getString(R.string.dual_wifi_auto_reconnect_stopped_non_retryable, collisionErr)
+                    )
+                }
             }
+            secondaryConnections.disconnect(suppressReconnect = true)
+            DualWifiService.stop(context)
+            DualWifiService.notifyAutoReconnectStopped(context, ssid, collisionErr)
             return@withContext false
         }
 
         Log.i(TAG, "Auto reconnecting secondary Wi-Fi: $ssid")
         if (!secondaryConnections.isCurrent(ticket)) return@withContext false
-        connectSecondaryWifi(context, ssid, pass, freq, bssid, caps, ticket)
+        val ok = connectSecondaryWifi(context, ssid, pass, freq, bssid, caps, ticket)
+        if (!secondaryConnections.isCurrent(ticket)) return@withContext ok
+        if (ok) {
+            resetAutoReconnectFailures()
+            return@withContext true
+        }
+
+        val failure = lastConnectFailure ?: SecondaryConnectionFailure.TIMEOUT
+        if (failure == SecondaryConnectionFailure.HOTSPOT_BLOCKED) {
+            // Re-check: if hotspot appeared mid-flight, yield cleanly without counting failure.
+            return@withContext false
+        }
+
+        val decision = synchronized(reconnectPolicyLock) {
+            val res = SecondaryAutoReconnectPolicy.recordFailure(consecutiveAutoReconnectFailures, failure)
+            consecutiveAutoReconnectFailures = res.newCount
+            res
+        }
+        val reasonText = _status.value.errorMessage?.takeIf { it.isNotBlank() } ?: failure.formatMessage(context)
+        if (decision.shouldStop) {
+            val stoppedMessage = if (!failure.retryable) {
+                context.getString(R.string.dual_wifi_auto_reconnect_stopped_non_retryable, reasonText)
+            } else {
+                context.getString(R.string.dual_wifi_auto_reconnect_stopped_errors, decision.newCount, reasonText)
+            }
+            Log.w(TAG, "Stopping secondary auto-reconnect after ${decision.newCount} failure(s): $stoppedMessage")
+            secondaryConnections.disconnect(suppressReconnect = true)
+            DualWifiService.stop(context)
+            _status.update {
+                it.copy(
+                    autoReconnectStoppedByErrors = true,
+                    consecutiveAutoReconnectFailures = decision.newCount,
+                    errorMessage = stoppedMessage
+                )
+            }
+            DualWifiService.notifyAutoReconnectStopped(context, ssid, stoppedMessage)
+        } else {
+            val retryingMessage = if (DualWifiService.isRunning) {
+                context.getString(
+                    R.string.dual_wifi_auto_reconnect_retrying,
+                    reasonText,
+                    decision.newCount,
+                    SecondaryAutoReconnectPolicy.MAX_CONSECUTIVE_FAILURES
+                )
+            } else {
+                reasonText
+            }
+            _status.update {
+                it.copy(
+                    autoReconnectStoppedByErrors = false,
+                    consecutiveAutoReconnectFailures = decision.newCount,
+                    errorMessage = retryingMessage
+                )
+            }
+        }
+        false
       } }
     }
 
@@ -784,37 +1010,112 @@ object DualWifiManager {
     }
 }
 
-internal enum class SecondaryHandshakeFailure {
-    WRONG_PASSWORD,
-    AP_REJECTED
+internal enum class SecondaryConnectionFailure(val retryable: Boolean) {
+    WRONG_PASSWORD(retryable = false),
+    DHCP_TIMEOUT(retryable = true),
+    AP_FULL(retryable = true),
+    AP_REJECTED(retryable = true),
+    NETWORK_NOT_FOUND(retryable = true),
+    HOST_DISCONNECTED(retryable = true),
+    PRIMARY_COLLISION(retryable = false),
+    HOTSPOT_BLOCKED(retryable = false),
+    SAVED_NETWORK_REQUIRED(retryable = false),
+    TIMEOUT(retryable = true);
+
+    fun formatMessage(context: Context): String = when (this) {
+        WRONG_PASSWORD -> context.getString(R.string.wifi_i18n_wrong_password)
+        DHCP_TIMEOUT -> context.getString(R.string.wifi_i18n_dhcp_timeout)
+        AP_FULL -> context.getString(R.string.wifi_i18n_ap_full)
+        AP_REJECTED -> context.getString(R.string.wifi_i18n_ap_rejected)
+        NETWORK_NOT_FOUND -> context.getString(R.string.wifi_i18n_network_not_found)
+        HOST_DISCONNECTED -> context.getString(R.string.wifi_i18n_host_disconnected)
+        PRIMARY_COLLISION -> context.getString(R.string.wifi_i18n_primary_connection_error, "")
+        HOTSPOT_BLOCKED -> context.getString(R.string.dual_wifi_hotspot_error_blocked)
+        SAVED_NETWORK_REQUIRED -> context.getString(R.string.dual_wifi_saved_network_required)
+        TIMEOUT -> context.getString(R.string.wifi_i18n_connect_timeout)
+    }
+}
+
+internal object SecondaryAutoReconnectPolicy {
+    const val MAX_CONSECUTIVE_FAILURES = 3
+
+    data class Decision(
+        val newCount: Int,
+        val shouldStop: Boolean
+    )
+
+    fun recordFailure(previousCount: Int, failure: SecondaryConnectionFailure): Decision {
+        val nextCount = previousCount.coerceAtLeast(0) + 1
+        val shouldStop = !failure.retryable || nextCount >= MAX_CONSECUTIVE_FAILURES
+        return Decision(newCount = nextCount, shouldStop = shouldStop)
+    }
 }
 
 private val secondaryIfacePattern = Regex("""\bwlan([1-9]\d*)\b""")
 private val bssidValuePattern = Regex("""bssid[=:]\s*([0-9a-fA-F:]{17})""", RegexOption.IGNORE_CASE)
+private val assocStatusFullPattern = Regex("""status_?[cC]ode[=:]\s*17\b""")
+private val logTimestampPattern = Regex("""^(\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d{3})\b""")
 
-internal fun parseSecondaryHandshakeFailure(
+internal fun parseSecondaryConnectionFailure(
     lines: List<String>,
     targetBssid: String? = null,
-    primaryIface: String? = null
-): SecondaryHandshakeFailure? {
+    primaryIface: String? = null,
+    sawSecondaryL2WithoutIp: Boolean = false,
+    sinceTimestamp: String? = null
+): SecondaryConnectionFailure? {
+    var detected: SecondaryConnectionFailure? = null
     for (line in lines) {
-        val hasSecondaryIface = secondaryIfacePattern.containsMatchIn(line)
-        if (!hasSecondaryIface) continue
+        if (!sinceTimestamp.isNullOrBlank()) {
+            val lineTs = logTimestampPattern.find(line)?.groupValues?.get(1)
+            if (lineTs != null && lineTs < sinceTimestamp) continue
+        }
         if (!primaryIface.isNullOrBlank() && Regex("""\b${Regex.escape(primaryIface)}\b""").containsMatchIn(line)) continue
+        val hasSecondaryIface = secondaryIfacePattern.containsMatchIn(line)
+        val isDhcpQuitAfterSecondaryL2 = sawSecondaryL2WithoutIp &&
+            line.contains("DhcpClient") &&
+            (line.contains("doQuit") || line.contains("onQuitting") || line.contains("DHCP FAILURE", ignoreCase = true))
+        if (!hasSecondaryIface && !isDhcpQuitAfterSecondaryL2) continue
+
         if (!targetBssid.isNullOrBlank()) {
             val lineBssid = bssidValuePattern.find(line)?.groupValues?.get(1)
             if (lineBssid != null && !lineBssid.equals(targetBssid, ignoreCase = true)) continue
         }
-        when {
+
+        val current = when {
             line.contains("WRONG_KEY") ||
                 line.contains("AUTH_FAILURE_WRONG_PSWD") ||
                 line.contains("pre-shared key may be incorrect", ignoreCase = true) -> {
-                return SecondaryHandshakeFailure.WRONG_PASSWORD
+                SecondaryConnectionFailure.WRONG_PASSWORD
             }
-            line.contains("CTRL-EVENT-ASSOC-REJECT") || line.contains("Association rejection") -> {
-                return SecondaryHandshakeFailure.AP_REJECTED
+            line.contains("CMD_IP_CONFIGURATION_LOST") ||
+                line.contains("DISCONNECT_IP_CONFIGURATION_LOST") ||
+                line.contains("ProvisioningFailure") ||
+                line.contains("DHCP FAILURE", ignoreCase = true) ||
+                isDhcpQuitAfterSecondaryL2 -> {
+                SecondaryConnectionFailure.DHCP_TIMEOUT
             }
+            line.contains("CTRL-EVENT-ASSOC-REJECT") ||
+                line.contains("Association rejection") ||
+                line.contains("ASSOC_REJECT") -> {
+                if (assocStatusFullPattern.containsMatchIn(line)) SecondaryConnectionFailure.AP_FULL
+                else SecondaryConnectionFailure.AP_REJECTED
+            }
+            line.contains("NETWORK_NOT_FOUND") || line.contains("CONNECT_NETWORK_FAILED") -> {
+                SecondaryConnectionFailure.NETWORK_NOT_FOUND
+            }
+            (line.contains("NETWORK_DISCONNECTION_EVENT") && line.contains("local_gen=false")) ||
+                (line.contains("CTRL-EVENT-DISCONNECTED") && line.contains("locally_generated=0")) -> {
+                SecondaryConnectionFailure.HOST_DISCONNECTED
+            }
+            else -> null
+        }
+
+        if (current == SecondaryConnectionFailure.WRONG_PASSWORD) return current
+        if (current == SecondaryConnectionFailure.DHCP_TIMEOUT) {
+            detected = current
+        } else if (current != null && detected == null) {
+            detected = current
         }
     }
-    return null
+    return detected
 }

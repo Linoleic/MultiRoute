@@ -129,7 +129,8 @@ object XiaomiSlaveDriver : DualWifiDriver {
     private const val TAG = "XiaomiSlaveDriver"
 
     override val scheme: DualWifiScheme = DualWifiScheme.XIAOMI_SLAVE
-    override val maxPollAttempts: Int = 12
+    // Exceed Android IpClient mProvisioningTimeoutMs (18s) so DHCP timeouts are diagnosed accurately.
+    override val maxPollAttempts: Int = 22
 
     override suspend fun activate(context: Context): Boolean {
         RouteConfigProvider.recordKeepSlaveWifiScreenOffBeforeDualWifi(context)
