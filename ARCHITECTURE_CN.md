@@ -98,6 +98,8 @@ su -c 'while ip -6 rule del pref 14500 2>/dev/null; do :; done; while ip -6 rule
 su -c 'iptables -t nat -D OUTPUT -j MULTIROUTE_DNS 2>/dev/null; iptables -t nat -F MULTIROUTE_DNS 2>/dev/null; iptables -t nat -X MULTIROUTE_DNS 2>/dev/null'
 su -c 'iptables -t mangle -D OUTPUT -j MULTIROUTE_DNS_MARK 2>/dev/null; iptables -t mangle -F MULTIROUTE_DNS_MARK 2>/dev/null; iptables -t mangle -X MULTIROUTE_DNS_MARK 2>/dev/null'
 su -c 'iptables -t nat -D POSTROUTING -j MULTIROUTE_DNS_SNAT 2>/dev/null; iptables -t nat -F MULTIROUTE_DNS_SNAT 2>/dev/null; iptables -t nat -X MULTIROUTE_DNS_SNAT 2>/dev/null'
+su -c 'iptables -t mangle -D POSTROUTING -j MULTIROUTE_STATS 2>/dev/null; iptables -t mangle -F MULTIROUTE_STATS 2>/dev/null; iptables -t mangle -X MULTIROUTE_STATS 2>/dev/null'
+su -c 'ip6tables -t mangle -D POSTROUTING -j MULTIROUTE_STATS 2>/dev/null; ip6tables -t mangle -F MULTIROUTE_STATS 2>/dev/null; ip6tables -t mangle -X MULTIROUTE_STATS 2>/dev/null'
 ```
 
 ---
@@ -176,7 +178,7 @@ MultiRoute 没有统计、埋点、崩溃上报或广告后端，也不需要账
 - **对外请求**：
   - **公网出口探测**仅在用户手动点击测试时向目标地址发起请求。因支持自定义局域网 URL（如 `http://192.168.1.1/ip`），`usesCleartextTraffic` 保持开启；内置预设节点均为 HTTPS。
   - **自动容灾回退的连通性校验**（可在设置中关闭）仅在通道连接或恢复时发送单次 HTTP 204 请求（0 字节请求体，不含设备标识、应用列表或规则）以识别需认证 Wi-Fi 或离线网络。关闭后不发起这些请求。
-  - **通道页自动 RTT 健康探测**（设置中默认关闭）开启后仅在用户停留在「网络通道」前台页面时发送轻量 0 字节 HTTP 204 探针；手动「快速测延迟」仅在点击时触发；关闭状态下零自动请求。
+  - **通道页自动 RTT 健康探测**（设置中默认关闭）开启后仅在用户停留在「网络通道」前台页面时发送 0 字节 HTTP 204 请求；手动「快速测延迟」仅在点击时触发；关闭状态下不发起自动请求。
 - **权限用途**：
   - `su`：路由与 `iptables` 规则（含 `MULTIROUTE_STATS` 按 UID 出站流量统计链）、开机脚本、双 Wi-Fi / 热点 / 无线调试控制、`/proc/net/dev` 速率读取与诊断快照。
   - `QUERY_ALL_PACKAGES`：仅用于在本地列出已安装应用及多用户分身以便选择。

@@ -5,6 +5,66 @@ Release notes are generated from the matching `## vX.Y.Z` section, verbatim. Kee
 bilingual, Chinese first: the release page is what most users read.
 -->
 
+## v1.12.0 - 2026-11-29
+
+**中文**
+
+### 新增
+
+- 新增按应用分流核验与本地流量统计：
+  - 在内核 `iptables` / `ip6tables` `mangle POSTROUTING` 新增 `MULTIROUTE_STATS` 链，按「分流 UID × 出站物理接口」记录 IPv4/IPv6 出站字节与包数；应用分流抽屉会显示当前核验状态（已核验 / 混合出口 / 路由异常 / 暂无流量）并支持清零计数器。
+  - 在「网络通道」顶部切换到「统计」（或从「工具 → 流量统计与分流核验」进入），可按今日 / 近 7 天 / 近 30 天 / 全部查看各物理通道流量统计、近 7 天按日下载/上传柱状图，以及已分流应用的核验状态与统计记录。
+  - 统计数据仅保存在应用私有目录 `noBackupFilesDir/traffic_history.json`（保留近 30 天），支持通过可选的 30 分钟本地 `JobScheduler` 后台快照任务与界面采样在接口重置或重启后累计数据，也可随时清空记录。
+- 新增通道备用故障转移链与通道 RTT 延迟检测：
+  - 在非热点通道的详情页中可按顺序指定备用通道（含环路校验，并纳入配置备份导出/导入）；当原通道不可用时按备用顺序切换并在「网络通道」顶部提示当前故障转移状态。
+  - 新增基于 TCP 建连的双次采样最小 RTT 延迟检测（支持手动触发，并在设置中提供默认关闭的「通道页自动探测延迟」开关，开启后仅在停留在「网络通道」前台页面时运行）。
+- 新增 2 个系统快捷设置磁贴（Quick Settings Tiles）：
+  - 开关全局分流暂停状态并显示当前分流摘要。
+  - 开关无线调试（按当前模式切换原生 TLS 或自定义 TCP）。
+- 新增「开机自动启用副卡数据通道」开关（默认关闭，位于副卡管理面板并纳入配置备份），用于部分双卡设备开机后自动拉起副卡并发数据链路。
+- 新增副 Wi-Fi 常见连接失败原因识别与连续失败保护：
+  - 通过有界 `logcat` 日志分析区分 DHCP 获取 IP 超时、密码错误、热点连接数已满（`status=17`）、AP 拒绝连接（同频段限制或 MAC 限制）、未找到网络及对端断开等情况，在「正在获取 IP 地址 (DHCP)」阶段提供状态提示，并在错误卡片上提供「重试连接」与关闭按钮。
+  - 当自动重连遇到不可重试错误或连续 3 次临时失败后，停止后台自动重连并发送状态通知。
+
+### 变更
+
+- 将「网络通道」顶部视图切换扩展为「列表 | 拓扑 | 统计」，并在「工具」页新增「流量统计与分流核验」入口。
+- 改进公网出口检测执行方式：为单通道请求设置超时上限与受限超时的异步 DNS 解析，并按通道完成顺序逐条返回结果，避免离线或无网络通道阻塞其余通道的测试显示。
+- 将构建工具链升级至 Android Gradle Plugin `9.4.1` 与 Gradle `9.6.0`。
+
+### 修复
+
+- 修复副 Wi-Fi 仅完成 L2 关联、尚未分配到 IP 地址时即被判定为已连接的问题，避免路由器或电脑热点 DHCP 异常时反复进入连接与重连循环。
+
+**English**
+
+### Added
+
+- **Per-app split traffic verification and local traffic stats**:
+  - Added an IPv4/IPv6 `mangle POSTROUTING` accounting chain (`MULTIROUTE_STATS`) keyed by `(routed UID, output interface)`. The per-app channel sheet now shows live verification status (`Verified` / `Mixed` / `Mismatch` / `No traffic`) and counter reset.
+  - Added a **Stats** view under **Channels** (`List | Topology | Stats`) and **Tools → Traffic stats & split verification**, showing Today / 7d / 30d / All channel usage, a 7-day stacked download/upload bar chart, and per-app verification/history rows.
+  - Usage history is stored locally in `noBackupFilesDir/traffic_history.json` (30-day retention) across interface resets and reboots via UI sampling and an optional 30-minute local `JobScheduler` snapshot job (no network requests), with manual history clear support.
+- **Per-channel backup failover chains and TCP RTT checks**:
+  - Added ordered backup channel assignment (with cycle checks and backup/restore support) for non-hotspot channels in Channel Details; active failovers are shown in the Channels tab.
+  - Added TCP connection-based min-RTT checks (two-handshake sampling, manual trigger, and a default-OFF setting to auto-probe only while the Channels tab is visible in the foreground).
+- **Two Quick Settings Tiles**:
+  - Toggle global routing pause and view summary state.
+  - Toggle Wireless ADB (Native TLS or Legacy TCP according to the selected mode).
+- **Optional secondary SIM boot auto-start** (default OFF in the secondary SIM panel, included in backup/restore) for dual-SIM devices that do not bring up secondary mobile data automatically after boot.
+- **Dual Wi-Fi failure classification and consecutive-failure stop**:
+  - Added bounded `logcat` analysis to report DHCP IP timeout, wrong password, AP full (`status=17`), AP rejection (same-band conflict or MAC filtering), network not found, and peer disconnect, along with an `Obtaining IP address (DHCP)...` progress state and Retry/Dismiss actions on the error card.
+  - Background auto-reconnect now stops after 3 consecutive transient failures (or immediately on non-retryable errors) and posts a notification.
+
+### Changed
+
+- Extended the Channels view switcher to **List | Topology | Stats** and added a **Traffic stats & split verification** entry under **Tools**.
+- Improved multi-channel egress check execution with per-channel timeouts, bounded asynchronous DNS lookups, and per-channel incremental result updates so unreachable links do not block other channels.
+- Upgraded build tooling to Android Gradle Plugin `9.4.1` and Gradle `9.6.0`.
+
+### Fixed
+
+- Fixed secondary Wi-Fi being marked connected as soon as L2 association completed before an IP address was assigned, which caused repeated reconnect loops when router or hotspot DHCP failed.
+
 ## v1.11.0 - 2026-11-27
 
 **中文**

@@ -98,6 +98,8 @@ su -c 'while ip -6 rule del pref 14500 2>/dev/null; do :; done; while ip -6 rule
 su -c 'iptables -t nat -D OUTPUT -j MULTIROUTE_DNS 2>/dev/null; iptables -t nat -F MULTIROUTE_DNS 2>/dev/null; iptables -t nat -X MULTIROUTE_DNS 2>/dev/null'
 su -c 'iptables -t mangle -D OUTPUT -j MULTIROUTE_DNS_MARK 2>/dev/null; iptables -t mangle -F MULTIROUTE_DNS_MARK 2>/dev/null; iptables -t mangle -X MULTIROUTE_DNS_MARK 2>/dev/null'
 su -c 'iptables -t nat -D POSTROUTING -j MULTIROUTE_DNS_SNAT 2>/dev/null; iptables -t nat -F MULTIROUTE_DNS_SNAT 2>/dev/null; iptables -t nat -X MULTIROUTE_DNS_SNAT 2>/dev/null'
+su -c 'iptables -t mangle -D POSTROUTING -j MULTIROUTE_STATS 2>/dev/null; iptables -t mangle -F MULTIROUTE_STATS 2>/dev/null; iptables -t mangle -X MULTIROUTE_STATS 2>/dev/null'
+su -c 'ip6tables -t mangle -D POSTROUTING -j MULTIROUTE_STATS 2>/dev/null; ip6tables -t mangle -F MULTIROUTE_STATS 2>/dev/null; ip6tables -t mangle -X MULTIROUTE_STATS 2>/dev/null'
 ```
 
 ---
@@ -176,7 +178,7 @@ MultiRoute has no telemetry, analytics, crash-reporting, or advertising backend 
 - **Outbound requests**:
   - **Public-IP egress probe** on the Channels screen executes only when triggered manually by the user. `usesCleartextTraffic` remains enabled so custom LAN endpoints such as `http://192.168.1.1/ip` work; built-in presets use HTTPS.
   - **Auto-Failover connectivity validation** (toggleable in Settings) sends a single HTTP 204 request (0-byte body, no device IDs, app lists, or rules) only when a channel connects or recovers, to help detect captive portals or offline uplinks. When disabled, no probe requests are sent.
-  - **Channel RTT health auto-probing** (off by default in Settings) sends lightweight 0-byte HTTP 204 probes only while the user is actively viewing the Channels tab in the foreground. Manual RTT checks run only when tapped. When off, zero automatic requests are made.
+  - **Channel RTT health auto-probing** (off by default in Settings) sends 0-byte HTTP 204 requests only while the user is viewing the Channels tab in the foreground. Manual RTT checks run only when tapped. When off, no automatic requests are made.
 - **Permissions**:
   - `su`: Routing rules, `iptables` (including the `MULTIROUTE_STATS` per-UID egress accounting chain), boot recovery scripts, Dual Wi-Fi / Hotspot / ADB control, `/proc/net/dev` counters, and diagnostic snapshots.
   - `QUERY_ALL_PACKAGES`: Lists installed apps (and clone users via root package queries) locally for assignment.
