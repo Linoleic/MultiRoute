@@ -580,8 +580,41 @@ object NetworkUtils {
             return match.value
         }
 
+        // 5b. 正则提取 IPv6 地址（避开时间戳、MAC 等短冒号串与孤立 "::"）
+        val ipv6CandidateRegex = Regex("""(?<![0-9a-fA-F:])([0-9a-fA-F:]{2,39})(?![0-9a-fA-F:])""")
+        val ipv6Match = ipv6CandidateRegex.findAll(trimmed)
+            .map { it.groupValues[1] }
+            .firstOrNull { isValidIpv6Literal(it) }
+        if (ipv6Match != null) {
+            return ipv6Match
+        }
+
         // 6. 截取前 80 字符作为结果
         return trimmed.take(80)
+    }
+
+    internal fun isValidIpv6Literal(candidate: String): Boolean {
+        if (candidate.count { it == ':' } < 2) return false
+        if (candidate.contains(":::")) return false
+        if (candidate.startsWith(':') && !candidate.startsWith("::")) return false
+        if (candidate.endsWith(':') && !candidate.endsWith("::")) return false
+
+        val hextetRegex = Regex("""^[0-9a-fA-F]{1,4}$""")
+        val doubleColonCount = Regex("::").findAll(candidate).count()
+        if (doubleColonCount > 1) return false
+
+        return if (doubleColonCount == 0) {
+            val parts = candidate.split(':')
+            parts.size == 8 && parts.all { hextetRegex.matches(it) }
+        } else {
+            val halves = candidate.split("::")
+            val left = if (halves[0].isEmpty()) emptyList() else halves[0].split(':')
+            val right = if (halves[1].isEmpty()) emptyList() else halves[1].split(':')
+            val total = left.size + right.size
+            total in 1..7 &&
+                left.all { hextetRegex.matches(it) } &&
+                right.all { hextetRegex.matches(it) }
+        }
     }
 
     private fun extractJsonString(json: String, vararg keys: String): String? {

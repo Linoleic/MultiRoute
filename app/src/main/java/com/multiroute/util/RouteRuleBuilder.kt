@@ -89,6 +89,15 @@ object RouteRuleBuilder {
     }
 
     /**
+     * Returns true if [prefix] is an IPv6 link-local CIDR prefix (`fe80::/10`).
+     */
+    internal fun isLinkLocalIpv6Prefix(prefix: String): Boolean {
+        if (!prefix.contains(':')) return false
+        val firstHextet = prefix.substringBefore(':').toIntOrNull(16) ?: return false
+        return firstHextet in 0xfe80..0xfebf
+    }
+
+    /**
      * Validates whether an Android UID is in valid user app range.
      */
     fun isValidUid(uid: Int): Boolean {
@@ -130,7 +139,7 @@ object RouteRuleBuilder {
             if (!isValidInterfaceName(iface)) continue
             val prefixes = connectedPrefixes[iface]?.distinct()?.sorted() ?: continue
             for (prefix in prefixes) {
-                if (isValidPrefix(prefix)) {
+                if (isValidPrefix(prefix) && !isLinkLocalIpv6Prefix(prefix)) {
                     if (prefix.contains(":")) {
                         commands.add("$IP_BIN -6 rule add $selector to $prefix lookup $iface pref $lanBypassPref;")
                     } else {
@@ -158,19 +167,22 @@ object RouteRuleBuilder {
      */
     fun buildUidRoutingCommands(
         channelToUidsMap: Map<String, List<Int>>,
-        pref: Int = DEFAULT_RULE_PREF
+        pref: Int = DEFAULT_RULE_PREF,
+        vpnInterfaces: Set<String> = emptySet()
     ): List<String> {
         val commands = mutableListOf<String>()
         val sortedChannels = channelToUidsMap.keys.sorted()
         for (iface in sortedChannels) {
             if (!isValidInterfaceName(iface)) continue
+            val isPhysical = iface !in vpnInterfaces && !isTunnelInterface(iface)
             val uids = channelToUidsMap[iface]?.filter { isValidUid(it) }?.distinct()?.sorted() ?: continue
             for (uid in uids) {
                 commands.add("$IP_BIN rule add uidrange $uid-$uid lookup $iface pref $pref;")
                 commands.add("$IP_BIN -6 rule add uidrange $uid-$uid lookup $iface pref $pref;")
-                if (iface.startsWith("rmnet") || iface.startsWith("ccmni") || iface == "cellular") {
-                    // Keep the guard even while IPv6 works: a later route withdrawal must not let
-                    // this UID fall through to another SIM. A successful lookup above wins first.
+                if (isPhysical) {
+                    // Keep the guard even while IPv6 works: an IPv4-only physical channel or a later
+                    // route withdrawal must not let this UID fall through to another link. A successful
+                    // lookup above wins first.
                     commands.add("$IP_BIN -6 rule add unreachable uidrange $uid-$uid pref $pref;")
                 }
             }
@@ -194,7 +206,7 @@ object RouteRuleBuilder {
         val commands = mutableListOf<String>()
         commands.addAll(buildCleanupCommands(listOf(pref, lanBypassPref, dnsMarkPref, LEGACY_DNS_MARK_PREF).distinct()))
 
-        val uidCmds = buildUidRoutingCommands(channelToUidsMap, pref)
+        val uidCmds = buildUidRoutingCommands(channelToUidsMap, pref, vpnInterfaces)
         if (uidCmds.isNotEmpty()) {
             val physicalPrefixes = connectedPrefixes.filterKeys {
                 it !in vpnInterfaces && !isTunnelInterface(it)

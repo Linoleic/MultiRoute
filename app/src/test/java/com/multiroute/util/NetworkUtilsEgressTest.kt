@@ -172,6 +172,47 @@ class NetworkUtilsEgressTest {
     }
 
     @Test
+    fun parseServerResponseExtractsIpv6FromMultilineTextWithoutFalseMatches() {
+        val compressed = """
+            server time: 12:34:56
+            mac: aa:bb:cc:dd:ee:ff
+            your address is 240e:3b4:9244::1a2b
+        """.trimIndent()
+        assertEquals(
+            "240e:3b4:9244::1a2b",
+            NetworkUtils.parseServerResponse("https://example.com", compressed)
+        )
+
+        val bracketed = """
+            line 1
+            client=[2001:db8::1]
+        """.trimIndent()
+        assertEquals(
+            "2001:db8::1",
+            NetworkUtils.parseServerResponse("https://example.com", bracketed)
+        )
+
+        val full8Group = """
+            time=12:34:56
+            addr=2001:0db8:85a3:0000:0000:8a2e:0370:7334
+        """.trimIndent()
+        assertEquals(
+            "2001:0db8:85a3:0000:0000:8a2e:0370:7334",
+            NetworkUtils.parseServerResponse("https://example.com", full8Group)
+        )
+
+        val noIpWithColons = """
+            timestamp=12:34:56
+            mac=aa:bb:cc:dd:ee:ff
+            marker=::
+        """.trimIndent()
+        assertEquals(
+            noIpWithColons.take(80),
+            NetworkUtils.parseServerResponse("https://example.com", noIpWithColons)
+        )
+    }
+
+    @Test
     fun remainingBudgetAndBoundedStepTimeoutRespectDeadlines() {
         val now = 10_000_000_000L
         val deadline = now + 1_200_000_000L

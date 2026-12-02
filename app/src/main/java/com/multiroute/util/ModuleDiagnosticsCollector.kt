@@ -194,7 +194,7 @@ internal class ModuleDiagnosticsCollector(
                 val line = lines[i].trim()
                 if (line.isNotEmpty() && line.contains("14500")) {
                     kernelRules.add(line)
-                    val table = line.substringAfter("lookup ").substringBefore(";").trim()
+                    val table = line.substringAfter("lookup ", "").substringBefore(";").trim()
                     if (table.isNotEmpty() && !activeTables.contains(table)) {
                         activeTables.add(table)
                     }

@@ -7,18 +7,44 @@ import org.junit.Test
 
 class RouteRuleBuilderTest {
 
-    @Test fun cellularIpv6FallbackIsScopedToAssignedUidAndRemovedByNormalCleanup() {
-        val commands = RouteRuleBuilder.buildUidRoutingCommands(mapOf("rmnet_data2" to listOf(10596)))
-        assertEquals(3, commands.size)
-        // Unconditional: a default may exist during sync and disappear before the next sync.
-        assertFalse(commands.last().contains("route show"))
-        assertTrue(commands[1].contains("lookup rmnet_data2"))
-        assertTrue(commands.last().contains("rule add unreachable uidrange 10596-10596 pref 14500"))
-        assertFalse(RouteRuleBuilder.buildUidRoutingCommands(mapOf("wlan0" to listOf(10698)))
-            .any { it.contains("unreachable") })
+    @Test fun physicalIpv6FallbackIsScopedToAssignedUidAndSkipsVpnTunnels() {
+        for (physicalIface in listOf("rmnet_data2", "wlan0", "eth0")) {
+            val commands = RouteRuleBuilder.buildUidRoutingCommands(mapOf(physicalIface to listOf(10596)))
+            assertEquals("Expected 3 commands for $physicalIface", 3, commands.size)
+            // Unconditional: a default may exist during sync and disappear before the next sync.
+            assertFalse(commands.last().contains("route show"))
+            assertTrue(commands[1].contains("lookup $physicalIface"))
+            assertTrue(commands.last().contains("-6 rule add unreachable uidrange 10596-10596 pref 14500"))
+        }
+
+        for (tunnelIface in listOf("tun0", "wg0")) {
+            val commands = RouteRuleBuilder.buildUidRoutingCommands(mapOf(tunnelIface to listOf(10698)))
+            assertEquals("Expected 2 commands for $tunnelIface", 2, commands.size)
+            assertFalse(commands.any { it.contains("unreachable") })
+        }
+
+        val customVpnCommands = RouteRuleBuilder.buildUidRoutingCommands(
+            mapOf("vpn0" to listOf(10699)),
+            vpnInterfaces = setOf("vpn0")
+        )
+        assertEquals(2, customVpnCommands.size)
+        assertFalse(customVpnCommands.any { it.contains("unreachable") })
+
         assertTrue(RouteRuleBuilder.buildCleanupCommands().any {
             it.contains("-6 rule del pref 14500")
         })
+    }
+
+    @Test
+    fun testIsLinkLocalIpv6Prefix() {
+        assertTrue(RouteRuleBuilder.isLinkLocalIpv6Prefix("fe80::/64"))
+        assertTrue(RouteRuleBuilder.isLinkLocalIpv6Prefix("FE80::/64"))
+        assertTrue(RouteRuleBuilder.isLinkLocalIpv6Prefix("febf::/16"))
+
+        assertFalse(RouteRuleBuilder.isLinkLocalIpv6Prefix("fec0::/10"))
+        assertFalse(RouteRuleBuilder.isLinkLocalIpv6Prefix("240e::/64"))
+        assertFalse(RouteRuleBuilder.isLinkLocalIpv6Prefix("fc00::/7"))
+        assertFalse(RouteRuleBuilder.isLinkLocalIpv6Prefix("192.168.1.0/24"))
     }
 
     @Test
@@ -96,16 +122,17 @@ class RouteRuleBuilderTest {
         val rules = mapOf("wlan1" to listOf(10150))
         val commands = RouteRuleBuilder.buildUidRoutingCommands(rules, pref = 14500)
 
-        assertEquals(2, commands.size)
+        assertEquals(3, commands.size)
         assertEquals("/system/bin/ip rule add uidrange 10150-10150 lookup wlan1 pref 14500;", commands[0])
         assertEquals("/system/bin/ip -6 rule add uidrange 10150-10150 lookup wlan1 pref 14500;", commands[1])
+        assertEquals("/system/bin/ip -6 rule add unreachable uidrange 10150-10150 pref 14500;", commands[2])
     }
 
     @Test
     fun testLanBypassWithConnectedPrefixes() {
         val rules = mapOf("wlan1" to listOf(10150), "tun0" to listOf(1010358), "vpn0" to listOf(10151))
         val prefixes = mapOf(
-            "wlan0" to listOf("192.168.124.0/24", "240e:3b4:9244:af51::/64"),
+            "wlan0" to listOf("192.168.124.0/24", "240e:3b4:9244:af51::/64", "fe80::/64", "FE80::/64"),
             "wlan1" to listOf("192.168.137.0/24"),
             "tun0" to listOf("1.0.0.0/8"),
             "vpn0" to listOf("2.0.0.0/8")
@@ -114,18 +141,24 @@ class RouteRuleBuilderTest {
             rules, connectedPrefixes = prefixes, vpnInterfaces = setOf("vpn0")
         )
 
-        // Verify direct subnet bypass rules exist at pref 14400
+        // Verify direct subnet bypass rules exist at pref 14400 (and fe80::/64 is filtered)
         assertTrue(script.contains("/system/bin/ip rule add uidrange 10150-10150 to 192.168.124.0/24 lookup wlan0 pref 14400;"))
         assertTrue(script.contains("/system/bin/ip -6 rule add uidrange 10150-10150 to 240e:3b4:9244:af51::/64 lookup wlan0 pref 14400;"))
+        assertFalse(script.contains("to fe80::/64 lookup wlan0"))
+        assertFalse(script.contains("to FE80::/64 lookup wlan0"))
         assertTrue(script.contains("/system/bin/ip rule add uidrange 10150-10150 to 192.168.137.0/24 lookup wlan1 pref 14400;"))
 
         // Verify standard fallback rules exist at pref 14400
         assertTrue(script.contains("/system/bin/ip rule add uidrange 10150-10150 to 192.168.0.0/16 lookup main pref 14400;"))
         assertTrue(script.contains("/system/bin/ip -6 rule add uidrange 10150-10150 to fe80::/10 lookup local pref 14400;"))
 
-        // Verify UID rules exist at pref 14500
+        // Verify UID rules exist at pref 14500: physical wlan1 gets unreachable guard, VPN/tunnels do not
         assertTrue(script.contains("/system/bin/ip rule add uidrange 10150-10150 lookup wlan1 pref 14500;"))
         assertTrue(script.contains("/system/bin/ip -6 rule add uidrange 10150-10150 lookup wlan1 pref 14500;"))
+        assertTrue(script.contains("/system/bin/ip -6 rule add unreachable uidrange 10150-10150 pref 14500;"))
+        assertFalse(script.contains("unreachable uidrange 1010358-1010358"))
+        assertFalse(script.contains("unreachable uidrange 10151-10151"))
+
         val bypassRules = script.split(';').filter { it.contains("rule add") && it.contains("pref 14400") }
         assertTrue(bypassRules.all { it.contains("uidrange 10150-10150") })
         assertTrue(bypassRules.none { it.contains("lookup tun0") || it.contains("lookup vpn0") })
@@ -146,14 +179,17 @@ class RouteRuleBuilderTest {
         val rules = mapOf("wlan0" to listOf(10500, 10200, 10500, 10100))
         val commands = RouteRuleBuilder.buildUidRoutingCommands(rules)
 
-        // 3 unique UIDs * 2 (IPv4 + IPv6) = 6 commands, sorted by UID
-        assertEquals(6, commands.size)
+        // 3 unique UIDs * 3 (IPv4 + IPv6 + IPv6 unreachable) = 9 commands, sorted by UID
+        assertEquals(9, commands.size)
         assertEquals("/system/bin/ip rule add uidrange 10100-10100 lookup wlan0 pref 14500;", commands[0])
         assertEquals("/system/bin/ip -6 rule add uidrange 10100-10100 lookup wlan0 pref 14500;", commands[1])
-        assertEquals("/system/bin/ip rule add uidrange 10200-10200 lookup wlan0 pref 14500;", commands[2])
-        assertEquals("/system/bin/ip -6 rule add uidrange 10200-10200 lookup wlan0 pref 14500;", commands[3])
-        assertEquals("/system/bin/ip rule add uidrange 10500-10500 lookup wlan0 pref 14500;", commands[4])
-        assertEquals("/system/bin/ip -6 rule add uidrange 10500-10500 lookup wlan0 pref 14500;", commands[5])
+        assertEquals("/system/bin/ip -6 rule add unreachable uidrange 10100-10100 pref 14500;", commands[2])
+        assertEquals("/system/bin/ip rule add uidrange 10200-10200 lookup wlan0 pref 14500;", commands[3])
+        assertEquals("/system/bin/ip -6 rule add uidrange 10200-10200 lookup wlan0 pref 14500;", commands[4])
+        assertEquals("/system/bin/ip -6 rule add unreachable uidrange 10200-10200 pref 14500;", commands[5])
+        assertEquals("/system/bin/ip rule add uidrange 10500-10500 lookup wlan0 pref 14500;", commands[6])
+        assertEquals("/system/bin/ip -6 rule add uidrange 10500-10500 lookup wlan0 pref 14500;", commands[7])
+        assertEquals("/system/bin/ip -6 rule add unreachable uidrange 10500-10500 pref 14500;", commands[8])
     }
 
     @Test

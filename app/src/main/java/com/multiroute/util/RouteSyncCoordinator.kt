@@ -148,7 +148,7 @@ internal class RouteSyncCoordinator(
                         for (route in lp.routes) {
                             if (!route.isDefaultRoute && !route.hasGateway()) {
                                 val dest = route.destination.toString()
-                                if (RouteRuleBuilder.isValidPrefix(dest)) {
+                                if (RouteRuleBuilder.isValidPrefix(dest) && !RouteRuleBuilder.isLinkLocalIpv6Prefix(dest)) {
                                     result.getOrPut(iface) { mutableListOf() }.add(dest)
                                 }
                             }
@@ -167,7 +167,10 @@ internal class RouteSyncCoordinator(
                 )
                 for (line in lines) {
                     val prefix = line.substringBefore(" ").trim()
-                    if (RouteRuleBuilder.isValidPrefix(prefix) && !prefix.startsWith("default")) {
+                    if (RouteRuleBuilder.isValidPrefix(prefix) &&
+                        !RouteRuleBuilder.isLinkLocalIpv6Prefix(prefix) &&
+                        !prefix.startsWith("default")
+                    ) {
                         result.getOrPut(iface) { mutableListOf() }.add(prefix)
                     }
                 }
