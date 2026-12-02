@@ -1229,4 +1229,20 @@
     <string name="hotspot_err_permission">System rejected tethering permission; check root access</string>
     <string name="hotspot_err_entitlement">Carrier or system tethering entitlement check failed</string>
     <string name="hotspot_err_timeout">Timed out starting tethering; please retry</string>
+    <string name="hotspot_vpn_share_title">Share VPN Over Hotspot</string>
+    <string name="hotspot_vpn_share_off">Off (uses hotspot default upstream)</string>
+    <string name="hotspot_vpn_share_active_desc">Sharing %1$s with DNS forwarding &amp; IPv6 leak guard; individual clients can still bypass to a physical channel</string>
+    <string name="hotspot_vpn_share_no_vpn">No active VPN channel detected</string>
+    <string name="hotspot_vpn_share_picker_title">Select VPN to Share</string>
+    <string name="hotspot_vpn_share_disable">Disable VPN Sharing</string>
+    <string name="hotspot_traffic_total_summary">Tethered total: ↓ %1$s (%2$s) · ↑ %3$s (%4$s)</string>
+    <string name="hotspot_client_stats_chip">Client Stats</string>
+    <string name="hotspot_client_stats_reset_cd">Reset client counters</string>
+    <string name="hotspot_advanced_title">Advanced Options</string>
+    <string name="hotspot_stats_toggle_title">Per-Client Traffic Accounting</string>
+    <string name="hotspot_stats_toggle_desc">Track per-client download/upload bytes &amp; speeds (bypasses eBPF offload while active)</string>
+    <string name="hotspot_ttl_toggle_title">Fix Forwarded TTL (64)</string>
+    <string name="hotspot_ttl_toggle_desc">Rewrite forwarded IPv4 packet TTL to 64</string>
+    <string name="hotspot_ttl_unsupported_desc">Not supported by this kernel (iptables TTL target unavailable)</string>
+    <string name="hotspot_client_vpn_badge">VPN</string>
 </resources>

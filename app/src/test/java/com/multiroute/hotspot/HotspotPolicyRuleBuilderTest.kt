@@ -70,7 +70,7 @@ class HotspotPolicyRuleBuilderTest {
         assertTrue(script.contains("/system/bin/tc filter del dev ap_br_wlan2 ingress"))
         assertTrue(
             script.contains(
-                "/system/bin/ip rule add iif ap_br_wlan2 to 192.168.183.0/24 lookup local_network pref 14250;"
+                "/system/bin/ip rule add iif ap_br_wlan2 to 192.168.183.0/24 lookup ap_br_wlan2 pref 14250;"
             )
         )
         assertTrue(
@@ -137,5 +137,79 @@ class HotspotPolicyRuleBuilderTest {
         assertFalse(script.contains("reboot"))
         assertFalse(script.contains("&& id"))
         assertFalse(script.contains("rule add"))
+    }
+
+    @Test
+    fun wholeHotspotVpnShareAddsPref14350DnsDnatAndClientBypassReturn() {
+        val script = HotspotPolicyRuleBuilder.buildClientPolicyScript(
+            tetheredInterfaces = tethered,
+            blocks = emptyList(),
+            routes = listOf(
+                HotspotPolicyRuleBuilder.ClientRouteSpec(
+                    mac = "aa:bb:cc:dd:ee:02",
+                    ipv4 = "192.168.183.20",
+                    downstreamIface = "ap_br_wlan2",
+                    targetIface = "wlan0",
+                    blockIpv6Leak = false,
+                    isVpnTarget = false
+                )
+            ),
+            vpnShare = HotspotPolicyRuleBuilder.VpnShareSpec(
+                vpnIface = "tun0",
+                vpnDnsIpv4 = "198.18.0.2"
+            )
+        )
+        assertTrue(script.contains("/system/bin/ip rule add iif ap_br_wlan2 lookup tun0 pref 14350;"))
+        assertTrue(script.contains("/system/bin/iptables -t filter -A MULTIROUTE_TETHER_FWD -i ap_br_wlan2 -o tun0 -j ACCEPT;"))
+        assertTrue(script.contains("/system/bin/iptables -t nat -A MULTIROUTE_TETHER_NAT -s 192.168.183.0/24 -o tun0 -j MASQUERADE;"))
+        assertTrue(script.contains("/system/bin/iptables -t nat -A MULTIROUTE_TETHER_DNS -i ap_br_wlan2 -s 192.168.183.20/32 -j RETURN;"))
+        assertTrue(script.contains("/system/bin/iptables -t nat -A MULTIROUTE_TETHER_DNS -i ap_br_wlan2 -p udp --dport 53 -j DNAT --to-destination 198.18.0.2:53;"))
+        assertTrue(script.contains("/system/bin/iptables -t nat -I PREROUTING 1 -j MULTIROUTE_TETHER_DNS;"))
+        assertTrue(script.contains("/system/bin/ip6tables -t filter -A MULTIROUTE_TETHER_FWD -i ap_br_wlan2 -m mac --mac-source aa:bb:cc:dd:ee:02 -j RETURN;"))
+        assertTrue(script.contains("/system/bin/ip6tables -t filter -A MULTIROUTE_TETHER_FWD -i ap_br_wlan2 -j REJECT --reject-with icmp6-adm-prohibited;"))
+    }
+
+    @Test
+    fun perClientVpnRoutingAndFixedTtlEmitExpectedChains() {
+        val script = HotspotPolicyRuleBuilder.buildClientPolicyScript(
+            tetheredInterfaces = tethered,
+            blocks = emptyList(),
+            routes = listOf(
+                HotspotPolicyRuleBuilder.ClientRouteSpec(
+                    mac = "aa:bb:cc:dd:ee:03",
+                    ipv4 = "192.168.183.30",
+                    downstreamIface = "ap_br_wlan2",
+                    targetIface = "tun0",
+                    blockIpv6Leak = true,
+                    isVpnTarget = true,
+                    vpnDnsIpv4 = "198.18.0.2"
+                )
+            ),
+            fixedTtlValue = 64
+        )
+        assertTrue(script.contains("/system/bin/ip rule add iif ap_br_wlan2 from 192.168.183.30/32 lookup tun0 pref 14300;"))
+        assertTrue(script.contains("/system/bin/iptables -t nat -A MULTIROUTE_TETHER_DNS -i ap_br_wlan2 -s 192.168.183.30/32 -p udp --dport 53 -j DNAT --to-destination 198.18.0.2:53;"))
+        assertTrue(script.contains("/system/bin/iptables -t mangle -A MULTIROUTE_TETHER_TTL -i ap_br_wlan2 -j TTL --ttl-set 64;"))
+        assertTrue(script.contains("/system/bin/iptables -t mangle -I FORWARD 1 -j MULTIROUTE_TETHER_TTL;"))
+    }
+
+    @Test
+    fun statsAccountingCommandsEnableAndCleanupCleanly() {
+        val clients = listOf(
+            HotspotClient(
+                mac = "aa:bb:cc:dd:ee:01",
+                ipv4 = "192.168.183.10",
+                ipv6Addresses = listOf("240e::10"),
+                iface = "ap_br_wlan2"
+            )
+        )
+        val enableCmds = HotspotPolicyRuleBuilder.buildStatsAccountingCommands(clients, enabled = true).joinToString(" ")
+        assertTrue(enableCmds.contains("/system/bin/iptables -t mangle -A MULTIROUTE_TETHER_STATS -i ap_br_wlan2 -m mac --mac-source aa:bb:cc:dd:ee:01 -j RETURN;"))
+        assertTrue(enableCmds.contains("/system/bin/iptables -t mangle -A MULTIROUTE_TETHER_STATS -o ap_br_wlan2 -d 192.168.183.10/32 -j RETURN;"))
+        assertTrue(enableCmds.contains("/system/bin/ip6tables -t mangle -A MULTIROUTE_TETHER_STATS -o ap_br_wlan2 -d 240e::10/128 -j RETURN;"))
+
+        val disableCmds = HotspotPolicyRuleBuilder.buildStatsAccountingCommands(clients, enabled = false).joinToString(" ")
+        assertTrue(disableCmds.contains("-D FORWARD -j MULTIROUTE_TETHER_STATS"))
+        assertFalse(disableCmds.contains("-A MULTIROUTE_TETHER_STATS"))
     }
 }

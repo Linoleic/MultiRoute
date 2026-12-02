@@ -86,6 +86,27 @@ data class HotspotClientPolicy(
 }
 
 /**
+ * Per-client traffic counters and instantaneous speeds (client perspective: rx = download, tx = upload).
+ */
+data class HotspotClientTraffic(
+    val mac: String,
+    val rxBytes: Long = 0L,
+    val txBytes: Long = 0L,
+    val rxSpeedBps: Long = 0L,
+    val txSpeedBps: Long = 0L
+)
+
+/**
+ * Persisted Phase 2 hotspot settings (whole-hotspot VPN sharing, per-client stats, fixed TTL).
+ */
+data class HotspotSettings(
+    val vpnShareTarget: String = "",
+    val clientStatsEnabled: Boolean = false,
+    val fixedTtlEnabled: Boolean = false,
+    val fixedTtlValue: Int = 64
+)
+
+/**
  * Aggregate UI state for the Hotspot Management panel.
  */
 data class HotspotManagementState(
@@ -97,6 +118,14 @@ data class HotspotManagementState(
     val softApCapabilities: SoftApCapabilities = SoftApCapabilities(),
     val clients: List<HotspotClient> = emptyList(),
     val savedPolicies: Map<String, HotspotClientPolicy> = emptyMap(),
+    val settings: HotspotSettings = HotspotSettings(),
+    val ttlTargetSupported: Boolean = false,
+    val clientTraffic: Map<String, HotspotClientTraffic> = emptyMap(),
+    val totalRxBytes: Long = 0L,
+    val totalTxBytes: Long = 0L,
+    val totalRxSpeedBps: Long = 0L,
+    val totalTxSpeedBps: Long = 0L,
+    val vpnShareActiveIface: String? = null,
     val isRefreshing: Boolean = false,
     val isTogglingWifi: Boolean = false,
     val isTogglingUsb: Boolean = false,

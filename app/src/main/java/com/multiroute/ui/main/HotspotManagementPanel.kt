@@ -31,6 +31,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.multiroute.R
 import com.multiroute.hotspot.HotspotClient
 import com.multiroute.hotspot.HotspotClientPolicy
+import com.multiroute.hotspot.HotspotClientTraffic
 import com.multiroute.hotspot.HotspotManagementState
 import com.multiroute.hotspot.SoftApConfig
 import com.multiroute.hotspot.TetherType
@@ -38,6 +39,8 @@ import com.multiroute.model.NetworkChannel
 import com.multiroute.util.HotspotHookState
 import com.multiroute.util.HotspotUpstreamPolicy
 import com.multiroute.util.NetworkUtils
+import com.multiroute.util.RouteRuleBuilder
+import com.multiroute.util.TrafficRateFormatter
 import com.multiroute.wifi.DualWifiManager
 import com.multiroute.wifi.DualWifiStatus
 import kotlinx.coroutines.delay
@@ -58,6 +61,7 @@ internal fun HotspotManagementPanel(
 
     var showConfigDialog by rememberSaveable { mutableStateOf(false) }
     var showUpstreamDialog by rememberSaveable { mutableStateOf(false) }
+    var showVpnShareDialog by rememberSaveable { mutableStateOf(false) }
     var selectedClientMac by rememberSaveable { mutableStateOf<String?>(null) }
 
     LaunchedEffect(lifecycle, controller) {
@@ -157,13 +161,17 @@ internal fun HotspotManagementPanel(
         HotspotUpstreamCard(
             status = wifiStatus,
             channels = uiState.channels,
-            onOpenPicker = { showUpstreamDialog = true }
+            state = state,
+            onOpenPicker = { showUpstreamDialog = true },
+            onOpenVpnSharePicker = { showVpnShareDialog = true }
         )
 
         ConnectedClientsCard(
             state = state,
             channels = uiState.channels,
             onRefresh = { controller.refresh(includeConfig = true) },
+            onToggleStats = { controller.setClientStatsEnabled(!state.settings.clientStatsEnabled) },
+            onResetStats = { controller.resetClientStats() },
             onClientClick = { client -> selectedClientMac = client.mac }
         )
 
@@ -179,6 +187,12 @@ internal fun HotspotManagementPanel(
                 onClearAll = { controller.clearAllPolicies() }
             )
         }
+
+        HotspotAdvancedCard(
+            state = state,
+            onToggleStats = { controller.setClientStatsEnabled(it) },
+            onToggleFixedTtl = { controller.setFixedTtl(it) }
+        )
     }
 
     if (showConfigDialog && state.softApConfig != null) {
@@ -204,6 +218,18 @@ internal fun HotspotManagementPanel(
                 coroutineScope.launch { DualWifiManager.setHotspotUpstream(target) }
             },
             onDismiss = { showUpstreamDialog = false }
+        )
+    }
+
+    if (showVpnShareDialog) {
+        HotspotVpnSharePickerDialog(
+            channels = uiState.channels,
+            currentTarget = state.settings.vpnShareTarget,
+            onSelect = { vpnIface ->
+                showVpnShareDialog = false
+                controller.setVpnShareTarget(vpnIface)
+            },
+            onDismiss = { showVpnShareDialog = false }
         )
     }
 
@@ -322,6 +348,17 @@ private fun TetheringControlCard(
                         AssistChip(onClick = {}, label = { Text(label, style = MaterialTheme.typography.labelSmall) })
                     }
                 }
+                Text(
+                    text = stringResource(
+                        R.string.hotspot_traffic_total_summary,
+                        TrafficRateFormatter.formatTotalBytes(state.totalRxBytes),
+                        TrafficRateFormatter.formatSpeed(state.totalRxSpeedBps),
+                        TrafficRateFormatter.formatTotalBytes(state.totalTxBytes),
+                        TrafficRateFormatter.formatSpeed(state.totalTxSpeedBps)
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
 
             if (state.bpfOffloadEnabled && state.activePolicyCount > 0) {
@@ -414,12 +451,18 @@ private fun TetheringControlCard(
 private fun HotspotUpstreamCard(
     status: DualWifiStatus,
     channels: List<NetworkChannel>,
-    onOpenPicker: () -> Unit
+    state: HotspotManagementState,
+    onOpenPicker: () -> Unit,
+    onOpenVpnSharePicker: () -> Unit
 ) {
     val waitingMismatch = status.isHotspotEnabled &&
         status.hotspotHookState == HotspotHookState.LOADED &&
         isHotspotUpstreamWaiting(status.hotspotUpstreamTarget, status.hotspotUpstreamActive, channels)
     val hookError = status.hotspotHookState != HotspotHookState.LOADED
+    val activeVpnChannels = remember(channels) {
+        channels.filter { it.isVpn || RouteRuleBuilder.isTunnelInterface(it.interfaceName) }
+    }
+    val selectedVpn = state.settings.vpnShareTarget
 
     ElevatedCard(
         modifier = Modifier.fillMaxWidth(),
@@ -457,6 +500,48 @@ private fun HotspotUpstreamCard(
                 }
             }
 
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = stringResource(R.string.hotspot_vpn_share_title),
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = when {
+                            state.vpnShareActiveIface != null -> stringResource(
+                                R.string.hotspot_vpn_share_active_desc,
+                                state.vpnShareActiveIface
+                            )
+                            selectedVpn.isNotBlank() && activeVpnChannels.isEmpty() ->
+                                stringResource(R.string.hotspot_vpn_share_no_vpn) + " ($selectedVpn)"
+                            else -> stringResource(R.string.hotspot_vpn_share_off)
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (state.vpnShareActiveIface != null) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+                }
+                FilledTonalButton(
+                    onClick = onOpenVpnSharePicker,
+                    enabled = activeVpnChannels.isNotEmpty() || selectedVpn.isNotBlank()
+                ) {
+                    Text(
+                        text = if (selectedVpn.isNotBlank()) selectedVpn
+                        else stringResource(R.string.topology_action_hotspot_upstream)
+                    )
+                }
+            }
+
             if (hookError || waitingMismatch) {
                 val warnText = when {
                     hookError -> stringResource(
@@ -490,6 +575,8 @@ private fun ConnectedClientsCard(
     state: HotspotManagementState,
     channels: List<NetworkChannel>,
     onRefresh: () -> Unit,
+    onToggleStats: () -> Unit,
+    onResetStats: () -> Unit,
     onClientClick: (HotspotClient) -> Unit
 ) {
     ElevatedCard(
@@ -506,8 +593,23 @@ private fun ConnectedClientsCard(
                 Text(
                     text = stringResource(R.string.hotspot_clients_title, state.clients.size),
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f)
                 )
+                FilterChip(
+                    selected = state.settings.clientStatsEnabled,
+                    onClick = onToggleStats,
+                    label = { Text(stringResource(R.string.hotspot_client_stats_chip), style = MaterialTheme.typography.labelSmall) }
+                )
+                if (state.settings.clientStatsEnabled && state.clients.isNotEmpty()) {
+                    IconButton(onClick = onResetStats) {
+                        Icon(
+                            painterResource(R.drawable.ic_symbol_cleaning_services),
+                            contentDescription = stringResource(R.string.hotspot_client_stats_reset_cd),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
                 IconButton(onClick = onRefresh, enabled = !state.isRefreshing) {
                     if (state.isRefreshing) {
                         LoadingIndicator(modifier = Modifier.size(20.dp))
@@ -537,6 +639,7 @@ private fun ConnectedClientsCard(
                     HotspotClientRow(
                         client = client,
                         policy = state.savedPolicies[client.mac],
+                        traffic = if (state.settings.clientStatsEnabled) state.clientTraffic[client.mac] else null,
                         channels = channels,
                         onClick = { onClientClick(client) }
                     )
@@ -550,6 +653,7 @@ private fun ConnectedClientsCard(
 private fun HotspotClientRow(
     client: HotspotClient,
     policy: HotspotClientPolicy?,
+    traffic: HotspotClientTraffic?,
     channels: List<NetworkChannel>,
     onClick: () -> Unit
 ) {
@@ -575,6 +679,10 @@ private fun HotspotClientRow(
         if (!client.isOnline) {
             append(" · ").append(stringResource(R.string.hotspot_client_offline_tag))
         }
+    }
+    val trafficText = traffic?.let {
+        "↓ ${TrafficRateFormatter.formatTotalBytes(it.rxBytes)} (${TrafficRateFormatter.formatSpeed(it.rxSpeedBps)})" +
+            " · ↑ ${TrafficRateFormatter.formatTotalBytes(it.txBytes)} (${TrafficRateFormatter.formatSpeed(it.txSpeedBps)})"
     }
 
     val badgeLabel: String
@@ -630,6 +738,13 @@ private fun HotspotClientRow(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            trafficText?.let {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
         }
         Surface(shape = RoundedCornerShape(10.dp), color = badgeContainer) {
             Text(
@@ -883,6 +998,10 @@ private fun HotspotClientActionSheet(
     val physicalChannels = remember(channels) {
         channels.filter { it.isHotspotUpstream() }.distinctBy { it.interfaceName }
     }
+    val vpnChannels = remember(channels) {
+        channels.filter { !it.isHotspot && (it.isVpn || RouteRuleBuilder.isTunnelInterface(it.interfaceName)) }
+            .distinctBy { it.interfaceName }
+    }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -960,8 +1079,9 @@ private fun HotspotClientActionSheet(
                 )
             }
 
-            physicalChannels.forEach { channel ->
-                val targetValue = if (channel.subscriptionId > 0) {
+            (physicalChannels + vpnChannels).forEach { channel ->
+                val isVpn = channel.isVpn || RouteRuleBuilder.isTunnelInterface(channel.interfaceName)
+                val targetValue = if (!isVpn && channel.subscriptionId > 0) {
                     HotspotUpstreamPolicy.subscriptionTarget(channel.subscriptionId)
                 } else {
                     channel.interfaceName
@@ -978,9 +1098,22 @@ private fun HotspotClientActionSheet(
                     RadioButton(selected = selected, onClick = null)
                     Text(
                         text = NetworkUtils.channelLabel(context, channel),
-                        modifier = Modifier.padding(start = 10.dp),
+                        modifier = Modifier.weight(1f).padding(start = 10.dp),
                         style = MaterialTheme.typography.bodyMedium
                     )
+                    if (isVpn) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.tertiaryContainer
+                        ) {
+                            Text(
+                                text = stringResource(R.string.hotspot_client_vpn_badge),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
                 }
             }
 
@@ -1048,6 +1181,125 @@ private fun HotspotUpstreamPickerDialog(
             TextButton(onClick = onDismiss) { Text(stringResource(android.R.string.cancel)) }
         }
     )
+}
+
+@Composable
+private fun HotspotVpnSharePickerDialog(
+    channels: List<NetworkChannel>,
+    currentTarget: String,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val vpnChannels = remember(channels) {
+        channels.filter { !it.isHotspot && (it.isVpn || RouteRuleBuilder.isTunnelInterface(it.interfaceName)) }
+            .distinctBy { it.interfaceName }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.hotspot_vpn_share_picker_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                val offSelected = currentTarget.isBlank()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .selectable(offSelected, role = Role.RadioButton) { onSelect("") }
+                        .padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RadioButton(selected = offSelected, onClick = null)
+                    Text(
+                        stringResource(R.string.hotspot_vpn_share_disable),
+                        modifier = Modifier.padding(start = 10.dp),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+                vpnChannels.forEach { channel ->
+                    val selected = currentTarget.equals(channel.interfaceName, ignoreCase = true)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .selectable(selected, role = Role.RadioButton) { onSelect(channel.interfaceName) }
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(selected = selected, onClick = null)
+                        Text(
+                            NetworkUtils.channelLabel(context, channel),
+                            modifier = Modifier.padding(start = 10.dp),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(android.R.string.cancel)) }
+        }
+    )
+}
+
+@Composable
+private fun HotspotAdvancedCard(
+    state: HotspotManagementState,
+    onToggleStats: (Boolean) -> Unit,
+    onToggleFixedTtl: (Boolean) -> Unit
+) {
+    ElevatedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(
+                text = stringResource(R.string.hotspot_advanced_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(stringResource(R.string.hotspot_stats_toggle_title), style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        stringResource(R.string.hotspot_stats_toggle_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(checked = state.settings.clientStatsEnabled, onCheckedChange = onToggleStats)
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(stringResource(R.string.hotspot_ttl_toggle_title), style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        text = stringResource(
+                            if (state.ttlTargetSupported) R.string.hotspot_ttl_toggle_desc
+                            else R.string.hotspot_ttl_unsupported_desc
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = state.settings.fixedTtlEnabled && state.ttlTargetSupported,
+                    enabled = state.ttlTargetSupported,
+                    onCheckedChange = onToggleFixedTtl
+                )
+            }
+        }
+    }
 }
 
 @Composable

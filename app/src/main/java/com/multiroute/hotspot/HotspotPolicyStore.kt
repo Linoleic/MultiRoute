@@ -10,6 +10,37 @@ internal object HotspotPolicyStore {
 
     private const val PREF_NAME = "multiroute_hotspot_policies"
     private const val KEY_POLICIES_JSON = "policies_json"
+    private const val KEY_SETTINGS_JSON = "hotspot_settings_json"
+
+    fun parseSettingsJson(raw: String?): HotspotSettings {
+        if (raw.isNullOrBlank()) return HotspotSettings()
+        return runCatching {
+            val obj = JSONObject(raw)
+            HotspotSettings(
+                vpnShareTarget = obj.optString("vpnShareTarget", "").trim(),
+                clientStatsEnabled = obj.optBoolean("clientStatsEnabled", false),
+                fixedTtlEnabled = obj.optBoolean("fixedTtlEnabled", false),
+                fixedTtlValue = obj.optInt("fixedTtlValue", 64).coerceIn(1, 255)
+            )
+        }.getOrDefault(HotspotSettings())
+    }
+
+    fun encodeSettingsJson(settings: HotspotSettings): String = JSONObject().apply {
+        put("vpnShareTarget", settings.vpnShareTarget.trim())
+        put("clientStatsEnabled", settings.clientStatsEnabled)
+        put("fixedTtlEnabled", settings.fixedTtlEnabled)
+        put("fixedTtlValue", settings.fixedTtlValue.coerceIn(1, 255))
+    }.toString()
+
+    fun loadSettings(context: Context): HotspotSettings {
+        val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        return parseSettingsJson(prefs.getString(KEY_SETTINGS_JSON, null))
+    }
+
+    fun saveSettings(context: Context, settings: HotspotSettings) {
+        val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putString(KEY_SETTINGS_JSON, encodeSettingsJson(settings)).apply()
+    }
 
     fun parseJson(raw: String?): Map<String, HotspotClientPolicy> {
         if (raw.isNullOrBlank()) return emptyMap()

@@ -1,6 +1,7 @@
 package com.multiroute.hotspot
 
 import android.app.Application
+import android.os.SystemClock
 import android.util.Base64
 import android.util.Log
 import com.multiroute.R
@@ -23,7 +24,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * Coordinates SoftAP configuration, tethering toggles, connected client discovery,
- * and per-client blocking/routing enforcement.
+ * per-client blocking/routing, whole-hotspot VPN sharing, traffic accounting, and optional TTL.
  */
 internal class HotspotController(
     private val application: Application,
@@ -37,18 +38,35 @@ internal class HotspotController(
         private const val MARKER_CAPS_START = "__MR_CAPS_START__"
         private const val MARKER_ADDR_START = "__MR_ADDR_START__"
         private const val MARKER_LEASES_START = "__MR_LEASES_START__"
+        private const val MARKER_NETDEV_START = "__MR_NETDEV_START__"
+        private const val MARKER_TTL_START = "__MR_TTL_START__"
         private const val MARKER_NEIGH_PREFIX = "__MR_NEIGH__:"
         private const val MARKER_IW_PREFIX = "__MR_IW__:"
+        private const val MARKER_STATS_START = "__MR_STATS_START__"
     }
 
     private val _state = MutableStateFlow(
-        HotspotManagementState(savedPolicies = HotspotPolicyStore.loadPolicies(application))
+        HotspotManagementState(
+            savedPolicies = HotspotPolicyStore.loadPolicies(application),
+            settings = HotspotPolicyStore.loadSettings(application)
+        )
     )
     val state: StateFlow<HotspotManagementState> = _state.asStateFlow()
 
     private val refreshMutex = Mutex()
     private val policyMutex = Mutex()
+    private val statsMutex = Mutex()
+
     private var lastAppliedSignature: String? = null
+    private var lastStatsSignature: String? = null
+    private var ttlProbed = false
+    private var ttlSupportedCache = false
+
+    private var lastTotalSampleAtMs = 0L
+    private var lastTotalRxBytes = 0L
+    private var lastTotalTxBytes = 0L
+    private var lastClientSampleAtMs = 0L
+    private val lastClientBytes = mutableMapOf<String, Pair<Long, Long>>()
 
     fun refresh(includeConfig: Boolean = false) {
         scope.launch {
@@ -59,12 +77,19 @@ internal class HotspotController(
     suspend fun refreshInternal(includeConfig: Boolean = false) = refreshMutex.withLock {
         _state.update { it.copy(isRefreshing = true, errorMessage = null) }
         val savedPolicies = HotspotPolicyStore.loadPolicies(application)
+        val settings = HotspotPolicyStore.loadSettings(application)
+        val nowMs = SystemClock.elapsedRealtime()
+
         val snapshot = withContext(Dispatchers.IO) {
             val baseCmd = buildString {
                 append("echo $MARKER_TETHER_START; /system/bin/dumpsys tethering 2>/dev/null; ")
                 append("echo $MARKER_CAPS_START; /system/bin/cmd wifi get-softap-supported-features 2>/dev/null; ")
                 append("echo $MARKER_ADDR_START; /system/bin/ip -o -4 addr show 2>/dev/null; ")
-                append("echo $MARKER_LEASES_START; cat /data/misc/dhcp/dnsmasq.leases 2>/dev/null || true")
+                append("echo $MARKER_LEASES_START; cat /data/misc/dhcp/dnsmasq.leases 2>/dev/null || true; ")
+                append("echo $MARKER_NETDEV_START; cat /proc/net/dev 2>/dev/null || true")
+                if (!ttlProbed) {
+                    append("; echo $MARKER_TTL_START; cat /proc/net/ip_tables_targets 2>/dev/null || true")
+                }
             }
             val baseLines = runCatching {
                 SuHelper.executeShellWithOutput(baseCmd, timeoutSeconds = 6)
@@ -73,28 +98,54 @@ internal class HotspotController(
             val tetherLines = sectionLines(baseLines, MARKER_TETHER_START, MARKER_CAPS_START)
             val capsLines = sectionLines(baseLines, MARKER_CAPS_START, MARKER_ADDR_START)
             val addrLines = sectionLines(baseLines, MARKER_ADDR_START, MARKER_LEASES_START)
-            val leaseFileLines = sectionLines(baseLines, MARKER_LEASES_START, null)
+            val leaseFileLines = sectionLines(baseLines, MARKER_LEASES_START, MARKER_NETDEV_START)
+            val netDevLines = sectionLines(
+                baseLines,
+                MARKER_NETDEV_START,
+                if (!ttlProbed) MARKER_TTL_START else null
+            )
+            if (!ttlProbed) {
+                val ttlLines = sectionLines(baseLines, MARKER_TTL_START, null)
+                ttlSupportedCache = HotspotTrafficParser.parseTtlTargetSupported(ttlLines)
+                ttlProbed = true
+            }
 
             val tetheredInterfaces = HotspotClientParser.parseTetheredInterfaces(tetherLines, addrLines)
             val bpfOffloadEnabled = HotspotClientParser.parseBpfOffloadEnabled(tetherLines)
             val capabilities = HotspotClientParser.parseSoftApCapabilities(capsLines)
             val leases = HotspotClientParser.parseDhcpLeases(tetherLines + leaseFileLines)
+            val ifaceTraffic = HotspotTrafficParser.parseInterfaceTraffic(
+                netDevLines,
+                tetheredInterfaces.mapTo(mutableSetOf()) { it.iface }
+            )
 
+            var rawStatsLines: List<String> = emptyList()
             val clients = if (tetheredInterfaces.isNotEmpty()) {
-                val clientCmd = tetheredInterfaces.joinToString(" ") { entry ->
-                    val safeIface = entry.iface
-                    "echo ${MARKER_NEIGH_PREFIX}$safeIface; " +
-                        "/system/bin/ip -4 neigh show dev $safeIface 2>/dev/null; " +
-                        "/system/bin/ip -6 neigh show dev $safeIface 2>/dev/null; " +
+                val clientCmd = buildString {
+                    tetheredInterfaces.forEach { entry ->
+                        val safeIface = entry.iface
+                        append("echo ${MARKER_NEIGH_PREFIX}$safeIface; ")
+                        append("/system/bin/ip -4 neigh show dev $safeIface 2>/dev/null; ")
+                        append("/system/bin/ip -6 neigh show dev $safeIface 2>/dev/null; ")
                         if (entry.type == TetherType.WIFI) {
-                            "echo ${MARKER_IW_PREFIX}$safeIface; " +
-                                "if [ -x /system/bin/iw ]; then /system/bin/iw dev $safeIface station dump 2>/dev/null; fi; "
-                        } else ""
+                            append("echo ${MARKER_IW_PREFIX}$safeIface; ")
+                            append("if [ -x /system/bin/iw ]; then /system/bin/iw dev $safeIface station dump 2>/dev/null; fi; ")
+                        }
+                    }
+                    if (settings.clientStatsEnabled) {
+                        append("echo $MARKER_STATS_START; ")
+                        append(HotspotPolicyRuleBuilder.buildStatsReadCommand())
+                    }
                 }
                 val clientLines = runCatching {
                     SuHelper.executeShellWithOutput(clientCmd, timeoutSeconds = 5)
                 }.getOrDefault(emptyList())
-                buildMergedClients(tetheredInterfaces, clientLines, leases)
+                val statsMarkerIdx = clientLines.indexOfFirst { it.trim() == MARKER_STATS_START }
+                val discoveryLines = if (statsMarkerIdx >= 0) clientLines.subList(0, statsMarkerIdx) else clientLines
+                if (statsMarkerIdx >= 0 && statsMarkerIdx + 1 < clientLines.size) {
+                    rawStatsLines = clientLines.subList(statsMarkerIdx + 1, clientLines.size)
+                }
+                buildMergedClients(tetheredInterfaces, discoveryLines, leases)
             } else {
                 emptyList()
             }
@@ -110,12 +161,30 @@ internal class HotspotController(
                 bpfOffloadEnabled = bpfOffloadEnabled,
                 capabilities = capabilities,
                 clients = clients,
-                softApConfig = softApConfig
+                softApConfig = softApConfig,
+                totalRxBytes = ifaceTraffic.first,
+                totalTxBytes = ifaceTraffic.second,
+                rawStatsLines = rawStatsLines
             )
         }
 
         val wifiActive = snapshot.tetheredInterfaces.any { it.type == TetherType.WIFI }
         val usbActive = snapshot.tetheredInterfaces.any { it.type == TetherType.USB }
+
+        val (totalRxSpeed, totalTxSpeed) = computeTotalSpeeds(
+            rxBytes = snapshot.totalRxBytes,
+            txBytes = snapshot.totalTxBytes,
+            hasTethered = snapshot.tetheredInterfaces.isNotEmpty(),
+            nowMs = nowMs
+        )
+
+        val clientTrafficMap = if (settings.clientStatsEnabled && snapshot.clients.isNotEmpty()) {
+            computeClientTraffic(snapshot.clients, snapshot.rawStatsLines, nowMs)
+        } else {
+            lastClientSampleAtMs = 0L
+            lastClientBytes.clear()
+            emptyMap()
+        }
 
         _state.update {
             it.copy(
@@ -127,6 +196,13 @@ internal class HotspotController(
                 softApCapabilities = snapshot.capabilities,
                 clients = snapshot.clients,
                 savedPolicies = savedPolicies,
+                settings = settings,
+                ttlTargetSupported = ttlSupportedCache,
+                clientTraffic = clientTrafficMap,
+                totalRxBytes = snapshot.totalRxBytes,
+                totalTxBytes = snapshot.totalTxBytes,
+                totalRxSpeedBps = totalRxSpeed,
+                totalTxSpeedBps = totalTxSpeed,
                 isRefreshing = false
             )
         }
@@ -135,6 +211,12 @@ internal class HotspotController(
             tetheredInterfaces = snapshot.tetheredInterfaces,
             clients = snapshot.clients,
             policies = savedPolicies,
+            settings = settings,
+            force = false
+        )
+        reconcileStatsChain(
+            clients = if (snapshot.tetheredInterfaces.isNotEmpty()) snapshot.clients else emptyList(),
+            enabled = settings.clientStatsEnabled,
             force = false
         )
     }
@@ -215,6 +297,59 @@ internal class HotspotController(
         }
     }
 
+    fun setVpnShareTarget(vpnIface: String) {
+        updateSettingsAndApply { it.copy(vpnShareTarget = vpnIface.trim()) }
+    }
+
+    fun setClientStatsEnabled(enabled: Boolean) {
+        scope.launch {
+            val updated = _state.value.settings.copy(clientStatsEnabled = enabled)
+            HotspotPolicyStore.saveSettings(application, updated)
+            _state.update { it.copy(settings = updated) }
+            val current = _state.value
+            reconcileClientPolicies(
+                tetheredInterfaces = current.tetheredInterfaces,
+                clients = current.clients,
+                policies = current.savedPolicies,
+                settings = updated,
+                force = true
+            )
+            reconcileStatsChain(
+                clients = if (current.tetheredInterfaces.isNotEmpty()) current.clients else emptyList(),
+                enabled = enabled,
+                force = true
+            )
+            if (enabled) {
+                refreshInternal(includeConfig = false)
+            } else {
+                lastClientSampleAtMs = 0L
+                lastClientBytes.clear()
+                _state.update { it.copy(clientTraffic = emptyMap()) }
+            }
+        }
+    }
+
+    fun resetClientStats() {
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                SuHelper.executeCommand(HotspotPolicyRuleBuilder.buildStatsResetCommand())
+            }
+            lastClientSampleAtMs = 0L
+            lastClientBytes.clear()
+            _state.update { it.copy(clientTraffic = emptyMap()) }
+            refreshInternal(includeConfig = false)
+        }
+    }
+
+    fun setFixedTtl(enabled: Boolean, value: Int = 64) {
+        updateSettingsAndApply {
+            it.copy(
+                fixedTtlEnabled = enabled && ttlSupportedCache,
+                fixedTtlValue = value.coerceIn(1, 255)
+            )
+        }
+    }
+
     fun setClientBlocked(mac: String, blocked: Boolean) {
         updatePolicyAndApply(mac) { it.copy(blocked = blocked) }
     }
@@ -233,7 +368,7 @@ internal class HotspotController(
             val updated = HotspotPolicyStore.removePolicy(application, mac)
             _state.update { it.copy(savedPolicies = updated) }
             val current = _state.value
-            reconcileClientPolicies(current.tetheredInterfaces, current.clients, updated, force = true)
+            reconcileClientPolicies(current.tetheredInterfaces, current.clients, updated, current.settings, force = true)
         }
     }
 
@@ -242,7 +377,7 @@ internal class HotspotController(
             val updated = HotspotPolicyStore.clearAll(application)
             _state.update { it.copy(savedPolicies = updated) }
             val current = _state.value
-            reconcileClientPolicies(current.tetheredInterfaces, current.clients, updated, force = true)
+            reconcileClientPolicies(current.tetheredInterfaces, current.clients, updated, current.settings, force = true)
         }
     }
 
@@ -271,6 +406,22 @@ internal class HotspotController(
         else -> raw
     }
 
+    private fun updateSettingsAndApply(transform: (HotspotSettings) -> HotspotSettings) {
+        scope.launch {
+            val updated = transform(_state.value.settings)
+            HotspotPolicyStore.saveSettings(application, updated)
+            _state.update { it.copy(settings = updated, errorMessage = null) }
+            val current = _state.value
+            reconcileClientPolicies(
+                tetheredInterfaces = current.tetheredInterfaces,
+                clients = current.clients,
+                policies = current.savedPolicies,
+                settings = updated,
+                force = true
+            )
+        }
+    }
+
     private fun updatePolicyAndApply(
         mac: String,
         transform: (HotspotClientPolicy) -> HotspotClientPolicy
@@ -279,7 +430,7 @@ internal class HotspotController(
             val updated = HotspotPolicyStore.updatePolicy(application, mac, transform)
             _state.update { it.copy(savedPolicies = updated, errorMessage = null) }
             val current = _state.value
-            reconcileClientPolicies(current.tetheredInterfaces, current.clients, updated, force = true)
+            reconcileClientPolicies(current.tetheredInterfaces, current.clients, updated, current.settings, force = true)
         }
     }
 
@@ -287,12 +438,28 @@ internal class HotspotController(
         tetheredInterfaces: List<TetheredInterface>,
         clients: List<HotspotClient>,
         policies: Map<String, HotspotClientPolicy>,
+        settings: HotspotSettings,
         force: Boolean
     ) {
         policyMutex.withLock {
             val channels = channelsProvider()
             val blocks = mutableListOf<HotspotPolicyRuleBuilder.ClientBlockSpec>()
             val routes = mutableListOf<HotspotPolicyRuleBuilder.ClientRouteSpec>()
+
+            val vpnShareChannel = settings.vpnShareTarget.takeIf { it.isNotBlank() }?.let { target ->
+                channels.firstOrNull { ch ->
+                    (ch.isVpn || RouteRuleBuilder.isTunnelInterface(ch.interfaceName)) &&
+                        (ch.interfaceName.equals(target, ignoreCase = true) || ch.id.equals(target, ignoreCase = true))
+                }
+            }
+            val vpnShareSpec = if (tetheredInterfaces.isNotEmpty() && vpnShareChannel != null) {
+                HotspotPolicyRuleBuilder.VpnShareSpec(
+                    vpnIface = vpnShareChannel.interfaceName,
+                    vpnDnsIpv4 = vpnShareChannel.dnsServers.firstOrNull { RouteRuleBuilder.isValidPrefix("$it/32") }
+                )
+            } else {
+                null
+            }
 
             if (tetheredInterfaces.isNotEmpty()) {
                 val clientsByMac = clients.associateBy { it.mac }
@@ -305,30 +472,50 @@ internal class HotspotController(
                         )
                         continue
                     }
-                    val resolvedTarget = resolveTargetInterface(policy.routeTarget, channels)
+                    val resolved = resolveTargetInterface(policy.routeTarget, channels)
                     val ipv4 = client.ipv4
-                    if (resolvedTarget != null && !ipv4.isNullOrBlank()) {
+                    if (resolved != null && !ipv4.isNullOrBlank()) {
                         routes += HotspotPolicyRuleBuilder.ClientRouteSpec(
                             mac = mac,
                             ipv4 = ipv4,
                             downstreamIface = client.iface,
-                            targetIface = resolvedTarget,
-                            blockIpv6Leak = true
+                            targetIface = resolved.iface,
+                            blockIpv6Leak = resolved.isVpn || vpnShareSpec != null,
+                            isVpnTarget = resolved.isVpn,
+                            vpnDnsIpv4 = resolved.ipv4Dns
                         )
                     }
                 }
             }
 
+            val effectiveTtl = if (settings.fixedTtlEnabled && ttlSupportedCache && tetheredInterfaces.isNotEmpty()) {
+                settings.fixedTtlValue.coerceIn(1, 255)
+            } else {
+                null
+            }
+
             val signature = buildString {
                 append(tetheredInterfaces.joinToString(",") { "${it.iface}:${it.ipv4Subnet.orEmpty()}" })
+                append("|V:")
+                append(vpnShareSpec?.let { "${it.vpnIface}:${it.vpnDnsIpv4.orEmpty()}" }.orEmpty())
+                append("|S:").append(settings.clientStatsEnabled)
+                append("|T:").append(effectiveTtl ?: 0)
                 append("|B:")
                 append(blocks.joinToString(",") { "${it.mac}@${it.downstreamIface}" })
                 append("|R:")
-                append(routes.joinToString(",") { "${it.mac}@${it.downstreamIface}=${it.ipv4}->${it.targetIface}" })
+                append(routes.joinToString(",") { "${it.mac}@${it.downstreamIface}=${it.ipv4}->${it.targetIface}:${it.isVpnTarget}" })
             }
-            val activeCount = blocks.size + routes.size
+            val activeCount = blocks.size + routes.size +
+                (if (vpnShareSpec != null) 1 else 0) +
+                (if (effectiveTtl != null) 1 else 0)
+
             if (!force && signature == lastAppliedSignature) {
-                _state.update { it.copy(activePolicyCount = activeCount) }
+                _state.update {
+                    it.copy(
+                        activePolicyCount = activeCount,
+                        vpnShareActiveIface = vpnShareSpec?.vpnIface
+                    )
+                }
                 return@withLock
             }
 
@@ -336,7 +523,10 @@ internal class HotspotController(
             val script = HotspotPolicyRuleBuilder.buildClientPolicyScript(
                 tetheredInterfaces = tetheredInterfaces,
                 blocks = blocks,
-                routes = routes
+                routes = routes,
+                vpnShare = vpnShareSpec,
+                fixedTtlValue = effectiveTtl,
+                keepBpfOffloadDisabled = settings.clientStatsEnabled
             )
             val ok = withContext(Dispatchers.IO) {
                 SuHelper.executeCommand(script)
@@ -349,27 +539,131 @@ internal class HotspotController(
             _state.update {
                 it.copy(
                     isApplyingPolicies = false,
-                    activePolicyCount = if (ok) activeCount else it.activePolicyCount
+                    activePolicyCount = if (ok) activeCount else it.activePolicyCount,
+                    vpnShareActiveIface = if (ok) vpnShareSpec?.vpnIface else it.vpnShareActiveIface
                 )
             }
         }
     }
 
-    private fun resolveTargetInterface(target: String, channels: List<NetworkChannel>): String? {
+    private suspend fun reconcileStatsChain(
+        clients: List<HotspotClient>,
+        enabled: Boolean,
+        force: Boolean
+    ) {
+        statsMutex.withLock {
+            val effectiveEnabled = enabled && clients.isNotEmpty()
+            val signature = if (!effectiveEnabled) {
+                "OFF"
+            } else {
+                clients.sortedBy { it.mac }.joinToString(",") {
+                    "${it.mac}@${it.iface}:${it.ipv4.orEmpty()}:${it.ipv6Addresses.joinToString("+")}"
+                }
+            }
+            if (!force && signature == lastStatsSignature) return@withLock
+
+            val commands = HotspotPolicyRuleBuilder.buildStatsAccountingCommands(clients, effectiveEnabled)
+            val ok = withContext(Dispatchers.IO) {
+                SuHelper.executeCommand(commands.joinToString(" "))
+            }
+            if (ok) {
+                lastStatsSignature = signature
+            }
+        }
+    }
+
+    private fun computeTotalSpeeds(
+        rxBytes: Long,
+        txBytes: Long,
+        hasTethered: Boolean,
+        nowMs: Long
+    ): Pair<Long, Long> {
+        if (!hasTethered) {
+            lastTotalSampleAtMs = 0L
+            lastTotalRxBytes = 0L
+            lastTotalTxBytes = 0L
+            return 0L to 0L
+        }
+        val prevAt = lastTotalSampleAtMs
+        val prevRx = lastTotalRxBytes
+        val prevTx = lastTotalTxBytes
+        lastTotalSampleAtMs = nowMs
+        lastTotalRxBytes = rxBytes
+        lastTotalTxBytes = txBytes
+        if (prevAt <= 0L || nowMs <= prevAt || rxBytes < prevRx || txBytes < prevTx) {
+            return 0L to 0L
+        }
+        val dtMs = nowMs - prevAt
+        val rxBps = ((rxBytes - prevRx) * 1000L) / dtMs
+        val txBps = ((txBytes - prevTx) * 1000L) / dtMs
+        return rxBps to txBps
+    }
+
+    private fun computeClientTraffic(
+        clients: List<HotspotClient>,
+        rawStatsLines: List<String>,
+        nowMs: Long
+    ): Map<String, HotspotClientTraffic> {
+        val ipToMac = buildMap {
+            for (client in clients) {
+                client.ipv4?.let { put(it, client.mac) }
+                client.ipv6Addresses.forEach { put(it, client.mac) }
+            }
+        }
+        val parsed = HotspotTrafficParser.parseClientStats(rawStatsLines, ipToMac)
+        val prevAt = lastClientSampleAtMs
+        val dtMs = if (prevAt > 0L && nowMs > prevAt) nowMs - prevAt else 0L
+        val result = linkedMapOf<String, HotspotClientTraffic>()
+
+        for (client in clients) {
+            val (rx, tx) = parsed[client.mac] ?: (0L to 0L)
+            val prev = lastClientBytes[client.mac]
+            val rxSpeed = if (dtMs > 0L && prev != null && rx >= prev.first) {
+                ((rx - prev.first) * 1000L) / dtMs
+            } else 0L
+            val txSpeed = if (dtMs > 0L && prev != null && tx >= prev.second) {
+                ((tx - prev.second) * 1000L) / dtMs
+            } else 0L
+            result[client.mac] = HotspotClientTraffic(
+                mac = client.mac,
+                rxBytes = rx,
+                txBytes = tx,
+                rxSpeedBps = rxSpeed,
+                txSpeedBps = txSpeed
+            )
+            lastClientBytes[client.mac] = rx to tx
+        }
+        lastClientSampleAtMs = nowMs
+        return result
+    }
+
+    private data class ResolvedTarget(
+        val iface: String,
+        val isVpn: Boolean,
+        val ipv4Dns: String?
+    )
+
+    private fun resolveTargetInterface(target: String, channels: List<NetworkChannel>): ResolvedTarget? {
         val trimmed = target.trim()
         if (trimmed.isEmpty() || trimmed.equals("default", ignoreCase = true)) return null
-        val physical = channels.filter {
-            !it.isVpn && !it.isHotspot && !RouteRuleBuilder.isTunnelInterface(it.interfaceName)
-        }
+        val eligible = channels.filter { !it.isHotspot }
+
         HotspotUpstreamPolicy.subscriptionIdOf(trimmed)?.let { subId ->
-            return physical.firstOrNull { it.subscriptionId == subId }?.interfaceName
+            val ch = eligible.firstOrNull { it.subscriptionId == subId } ?: return null
+            return ResolvedTarget(ch.interfaceName, isVpn = false, ipv4Dns = null)
         }
         if (CellularTargets.isSim(trimmed)) {
-            return physical.firstOrNull { it.id == trimmed || it.subscriptionKey == trimmed }?.interfaceName
+            val ch = eligible.firstOrNull { it.id == trimmed || it.subscriptionKey == trimmed } ?: return null
+            return ResolvedTarget(ch.interfaceName, isVpn = false, ipv4Dns = null)
         }
-        return physical.firstOrNull {
+        val matched = eligible.firstOrNull {
             it.interfaceName.equals(trimmed, ignoreCase = true) || it.id.equals(trimmed, ignoreCase = true)
-        }?.interfaceName
+        } ?: return null
+        val isVpn = matched.isVpn || RouteRuleBuilder.isTunnelInterface(matched.interfaceName)
+        val vpnDns = if (isVpn) {
+            matched.dnsServers.firstOrNull { RouteRuleBuilder.isValidPrefix("$it/32") }
+        } else null
+        return ResolvedTarget(matched.interfaceName, isVpn = isVpn, ipv4Dns = vpnDns)
     }
 
     private fun fetchSoftApConfig(): SoftApConfig? {
@@ -474,6 +768,9 @@ internal class HotspotController(
         val bpfOffloadEnabled: Boolean,
         val capabilities: SoftApCapabilities,
         val clients: List<HotspotClient>,
-        val softApConfig: SoftApConfig?
+        val softApConfig: SoftApConfig?,
+        val totalRxBytes: Long,
+        val totalTxBytes: Long,
+        val rawStatsLines: List<String>
     )
 }
