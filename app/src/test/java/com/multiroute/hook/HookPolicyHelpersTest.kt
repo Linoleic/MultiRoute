@@ -222,6 +222,47 @@ class HookPolicyHelpersTest {
         assertNull(HookPolicyHelpers.resolveUpstreamMonitorClass(emptyLoader))
     }
 
+    @Test
+    fun resolveVpnClassHandlesJarJarClassicAndManagerServiceFallback() {
+        val jarjarResolved = HookPolicyHelpers.resolveVpnClass { name ->
+            if (name == "android.net.connectivity.com.android.server.connectivity.Vpn") {
+                Vpn::class.java
+            } else {
+                null
+            }
+        }
+        assertEquals(Vpn::class.java, jarjarResolved)
+
+        val classicResolved = HookPolicyHelpers.resolveVpnClass { name ->
+            if (name == "com.android.server.connectivity.Vpn") Vpn::class.java else null
+        }
+        assertEquals(Vpn::class.java, classicResolved)
+
+        val managerFallback = HookPolicyHelpers.resolveVpnClass { name ->
+            if (name == "com.android.server.VpnManagerService") StubVpnManagerService::class.java else null
+        }
+        assertEquals(Vpn::class.java, managerFallback)
+
+        assertNull(HookPolicyHelpers.resolveVpnClass { null })
+    }
+
+    @Test
+    fun shouldTriggerVpnSyncCoversPhysicalOnlyRoutesAndEmptyChanges() {
+        assertFalse(HookPolicyHelpers.shouldTriggerVpnSync(emptySet(), setOf("wlan0"), hasScenarioPlans = true))
+        assertFalse(HookPolicyHelpers.shouldTriggerVpnSync(emptySet(), emptySet(), hasScenarioPlans = false, hasQcomSla = true))
+        assertFalse(HookPolicyHelpers.shouldTriggerVpnSync(setOf("tun0"), emptySet(), hasScenarioPlans = false))
+        assertTrue(HookPolicyHelpers.shouldTriggerVpnSync(setOf("tun0"), setOf("wlan0"), hasScenarioPlans = false))
+        assertTrue(HookPolicyHelpers.shouldTriggerVpnSync(setOf("vpn:available"), emptySet(), hasScenarioPlans = true))
+        assertTrue(HookPolicyHelpers.shouldTriggerVpnSync(setOf("tun0"), emptySet(), hasScenarioPlans = false, hasQcomSla = true))
+    }
+
+    private class Vpn
+
+    private class StubVpnManagerService {
+        @Suppress("unused")
+        fun createVpn(): Vpn? = null
+    }
+
     private class StubUpstreamMonitor
 
     private class StubTethering {

@@ -78,12 +78,14 @@ internal class ModuleBeaconPublisher(
     private val xposed: XposedInterface,
     private val connectivityHookCount: () -> Int,
     private val slaveWifiHookCount: () -> Int,
-    private val dualStaHookCount: () -> Int
+    private val dualStaHookCount: () -> Int,
+    private val vpnUidHookCount: () -> Int = { -1 }
 ) {
     fun publish(source: String, stage: String) {
         val csCount = connectivityHookCount()
         val slaveCount = slaveWifiHookCount()
         val dualCount = dualStaHookCount()
+        val vpnUidCount = vpnUidHookCount()
         val pid = Process.myPid()
         val versionCode = BuildConfig.VERSION_CODE.toLong()
         val buildId = BuildConfig.HOOK_BUILD_ID
@@ -98,7 +100,8 @@ internal class ModuleBeaconPublisher(
             connectivityHooks = csCount,
             slaveWifiHooks = slaveCount,
             dualStaHooks = dualCount,
-            stage = stage
+            stage = stage,
+            vpnUidHooks = vpnUidCount
         )
 
         try {
@@ -127,7 +130,8 @@ internal class ModuleBeaconPublisher(
                 connectivityHooks = csCount,
                 slaveWifiHooks = slaveCount,
                 dualStaHooks = dualCount,
-                stage = stage
+                stage = stage,
+                vpnUidHooks = vpnUidCount
             )
             SystemServerEnv.setSystemProperty(ModuleStateParser.STATE_PROPERTY, compact)
         } catch (t: Throwable) {

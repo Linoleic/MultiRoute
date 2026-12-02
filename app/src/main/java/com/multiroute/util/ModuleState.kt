@@ -105,7 +105,8 @@ object ModuleStateParser {
             connectivityHooks = fields["cs"]?.toIntOrNull() ?: 0,
             slaveWifiHooks = (fields["slave"] ?: fields["s"])?.toIntOrNull() ?: 0,
             dualStaHooks = (fields["dual"] ?: fields["d"])?.toIntOrNull() ?: 0,
-            stage = fields["stage"] ?: fields["st"] ?: "unknown"
+            stage = fields["stage"] ?: fields["st"] ?: "unknown",
+            vpnUidHooks = (fields["vpnuid"] ?: fields["vu"])?.toIntOrNull() ?: -1
         )
     }
 
@@ -130,7 +131,8 @@ object ModuleStateParser {
         connectivityHooks: Int,
         slaveWifiHooks: Int,
         dualStaHooks: Int,
-        stage: String
+        stage: String,
+        vpnUidHooks: Int = -1
     ): String = "v=$FORMAT_VERSION" +
             ";pid=$pid" +
             ";ver=$moduleVersionCode" +
@@ -140,7 +142,8 @@ object ModuleStateParser {
             ";cs=$connectivityHooks" +
             ";slave=$slaveWifiHooks" +
             ";dual=$dualStaHooks" +
-            ";stage=$stage"
+            ";stage=$stage" +
+            if (vpnUidHooks >= 0) ";vpnuid=$vpnUidHooks" else ""
 
     internal fun noProcessSentinel(): String = NO_PROC_SENTINEL
 
@@ -156,7 +159,8 @@ object ModuleStateParser {
         connectivityHooks: Int,
         slaveWifiHooks: Int,
         dualStaHooks: Int,
-        stage: String
+        stage: String,
+        vpnUidHooks: Int = -1
     ): String = "v=$FORMAT_VERSION" +
             ";p=$pid" +
             ";ver=$moduleVersionCode" +
@@ -165,7 +169,8 @@ object ModuleStateParser {
             ";cs=$connectivityHooks" +
             ";s=$slaveWifiHooks" +
             ";d=$dualStaHooks" +
-            ";st=$stage"
+            ";st=$stage" +
+            if (vpnUidHooks >= 0) ";vu=$vpnUidHooks" else ""
 }
 
 /** Structured state published by the module running inside system_server. */
@@ -183,7 +188,9 @@ data class ModuleBeacon(
     val slaveWifiHooks: Int,
     val dualStaHooks: Int,
     /** `loaded` while starting up, `hooks` after hook installation, `ready` for the final state. */
-    val stage: String
+    val stage: String,
+    /** Number of hooks installed by `VpnUidRoutingHook`, or -1 when omitted by older beacons. */
+    val vpnUidHooks: Int = -1
 ) {
     val totalHooks: Int get() = connectivityHooks + slaveWifiHooks + dualStaHooks
 }

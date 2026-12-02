@@ -250,6 +250,46 @@ class ModuleStateTest {
     }
 
     @Test
+    fun testVpnUidHooksRoundTripsAndLegacyBeaconsDefaultToUnknown() {
+        val legacyParsed = ModuleStateParser.parseBeacon(beacon())
+        assertNotNull(legacyParsed)
+        assertEquals(-1, legacyParsed!!.vpnUidHooks)
+
+        val fullWithVpnUid = ModuleStateParser.buildBeacon(
+            pid = 3278,
+            moduleVersionCode = 10277L,
+            buildId = testBuildId,
+            bootElapsedMs = 60_000L,
+            writtenAtMs = 1_791_000_000_000L,
+            connectivityHooks = 4,
+            slaveWifiHooks = 3,
+            dualStaHooks = 1,
+            stage = "ready",
+            vpnUidHooks = 3
+        )
+        val parsedFull = ModuleStateParser.parseBeacon(fullWithVpnUid)
+        assertNotNull(parsedFull)
+        assertEquals(3, parsedFull!!.vpnUidHooks)
+        assertEquals(8, parsedFull.totalHooks)
+
+        val compactWithVpnUid = ModuleStateParser.buildCompactBeacon(
+            pid = 27678,
+            moduleVersionCode = 10277L,
+            buildId = "762e60d-dirty",
+            bootElapsedMs = 62_582_000L,
+            connectivityHooks = 4,
+            slaveWifiHooks = 3,
+            dualStaHooks = 1,
+            stage = "ready",
+            vpnUidHooks = 3
+        )
+        assertTrue("compact beacon is ${compactWithVpnUid.length} bytes", compactWithVpnUid.length <= 92)
+        val parsedCompact = ModuleStateParser.parseBeacon(compactWithVpnUid)
+        assertNotNull(parsedCompact)
+        assertEquals(3, parsedCompact!!.vpnUidHooks)
+    }
+
+    @Test
     fun testVersionUnknownOnEitherSideIsNotTreatedAsSkew() {
         // installedVersionCode == 0 means "could not be read" - do not report a false OUTDATED.
         val bothUnknown = evaluate(rawBeacon = beacon(version = 0L), installedVersion = 0L)

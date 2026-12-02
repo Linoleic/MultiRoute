@@ -24,7 +24,8 @@ class MultiRouteModule : XposedModule() {
             xposed = this,
             connectivityHookCount = { connectivityHandler.hookCount },
             slaveWifiHookCount = { dualWifiHandler.slaveWifiHookCount },
-            dualStaHookCount = { dualWifiHandler.dualStaHookCount }
+            dualStaHookCount = { dualWifiHandler.dualStaHookCount },
+            vpnUidHookCount = { vpnUidHook.hookCount }
         )
     }
 
@@ -36,7 +37,12 @@ class MultiRouteModule : XposedModule() {
         )
     }
 
-    private val vpnUidHook by lazy { VpnUidRoutingHook(this) }
+    private val vpnUidHook by lazy {
+        VpnUidRoutingHook(
+            xposed = this,
+            onHooksInstalled = { source -> beaconPublisher.publish(source, "hooks") }
+        )
+    }
 
     private val dualWifiHandler: XiaomiDualWifiHookHandler by lazy {
         XiaomiDualWifiHookHandler(
@@ -98,6 +104,7 @@ class MultiRouteModule : XposedModule() {
         dualWifiHandler.installAtStartup(classLoader)
 
         // 3. Resolve and hook ConnectivityService directly or via SystemServiceManager interception
+        vpnUidHook.install(classLoader)
         connectivityHandler.resolveDirectOrServiceManager(classLoader)
         if (!connectivityHandler.isHooked || !dualWifiHandler.isFullyHooked) {
             installSystemServiceStartHook(classLoader)

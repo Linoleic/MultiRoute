@@ -61,6 +61,33 @@ class PhysicalVpnBypassWarningTest {
     }
 
     @Test
+    fun returnsModuleInactiveWhenVpnUidHookUnavailableEvenIfModuleActive() {
+        val unavailable = MainUiState(
+            channelProbe = ChannelProbeUiState(channels = listOf(wifi, vpn)),
+            env = SystemEnvUiState(
+                diagnosticInfo = DiagnosticInfo(
+                    isModuleActive = true,
+                    isVpnLockdownEnabled = false,
+                    vpnUidHookReady = false
+                )
+            )
+        )
+        assertEquals(PhysicalVpnBypassWarning.MODULE_INACTIVE, unavailable.physicalVpnBypassWarning(wifi))
+
+        val ready = MainUiState(
+            channelProbe = ChannelProbeUiState(channels = listOf(wifi, vpn)),
+            env = SystemEnvUiState(
+                diagnosticInfo = DiagnosticInfo(
+                    isModuleActive = true,
+                    isVpnLockdownEnabled = false,
+                    vpnUidHookReady = true
+                )
+            )
+        )
+        assertNull(ready.physicalVpnBypassWarning(wifi))
+    }
+
+    @Test
     fun lockdownTakesPrecedenceEvenWhenModuleActive() {
         val state = MainUiState(
             channelProbe = ChannelProbeUiState(channels = listOf(wifi, vpn)),
@@ -91,6 +118,49 @@ class PhysicalVpnBypassWarningTest {
             env = SystemEnvUiState(diagnosticInfo = null)
         )
         assertNull(noDiag.physicalVpnBypassWarning(wifi))
+    }
+
+    @Test
+    fun warnsWhenActiveVpnExposesHttpProxyAndAutoBypassReady() {
+        val vpnWithProxy = vpn.copy(vpnHttpProxy = "127.0.0.1:7890")
+        val state = MainUiState(
+            channelProbe = ChannelProbeUiState(channels = listOf(wifi, vpnWithProxy)),
+            env = SystemEnvUiState(
+                diagnosticInfo = DiagnosticInfo(
+                    isModuleActive = true,
+                    vpnUidHookReady = true
+                )
+            )
+        )
+
+        assertEquals(PhysicalVpnBypassWarning.VPN_HTTP_PROXY, state.physicalVpnBypassWarning(wifi))
+        assertNull(state.physicalVpnBypassWarning(vpnWithProxy))
+    }
+
+    @Test
+    fun vpnLockdownAndModuleInactiveTakePrecedenceOverVpnHttpProxy() {
+        val vpnWithProxy = vpn.copy(vpnHttpProxy = "127.0.0.1:7890")
+        val lockdownState = MainUiState(
+            channelProbe = ChannelProbeUiState(channels = listOf(wifi, vpnWithProxy)),
+            env = SystemEnvUiState(
+                diagnosticInfo = DiagnosticInfo(
+                    isModuleActive = false,
+                    isVpnLockdownEnabled = true
+                )
+            )
+        )
+        assertEquals(PhysicalVpnBypassWarning.VPN_LOCKDOWN, lockdownState.physicalVpnBypassWarning(wifi))
+
+        val moduleInactiveState = MainUiState(
+            channelProbe = ChannelProbeUiState(channels = listOf(wifi, vpnWithProxy)),
+            env = SystemEnvUiState(
+                diagnosticInfo = DiagnosticInfo(
+                    isModuleActive = true,
+                    vpnUidHookReady = false
+                )
+            )
+        )
+        assertEquals(PhysicalVpnBypassWarning.MODULE_INACTIVE, moduleInactiveState.physicalVpnBypassWarning(wifi))
     }
 
     @Test

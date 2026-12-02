@@ -28,6 +28,7 @@ data class NetworkChannel(
     val isVpn: Boolean = false,
     val vpnOwnerUid: Int = -1,
     val underlyingIface: String? = null,
+    val vpnHttpProxy: String? = null,
     val cellularLabel: String? = null,
     val subscriptionKey: String? = null,
     val subscriptionId: Int = -1,

@@ -13,7 +13,8 @@ import com.multiroute.util.TransparentProxyDiagnostics
 
 internal enum class PhysicalVpnBypassWarning {
     MODULE_INACTIVE,
-    VPN_LOCKDOWN
+    VPN_LOCKDOWN,
+    VPN_HTTP_PROXY
 }
 
 internal enum class ProxyGatewayAvailabilityNotice {
@@ -255,12 +256,19 @@ data class MainUiState(
         if (channel.isVpn || channel.isHotspot || RouteRuleBuilder.isTunnelInterface(channel.interfaceName)) {
             return null
         }
-        if (channels.none { it.isVpn }) return null
-        val diag = env.diagnosticInfo ?: return null
-        return when {
-            diag.isVpnLockdownEnabled -> PhysicalVpnBypassWarning.VPN_LOCKDOWN
-            !diag.isModuleActive -> PhysicalVpnBypassWarning.MODULE_INACTIVE
-            else -> null
+        val activeVpns = channels.filter { it.isVpn }
+        if (activeVpns.isEmpty()) return null
+        val diag = env.diagnosticInfo
+        if (diag != null) {
+            if (diag.isVpnLockdownEnabled) return PhysicalVpnBypassWarning.VPN_LOCKDOWN
+            if (!diag.isModuleActive || diag.vpnUidHookReady == false) {
+                return PhysicalVpnBypassWarning.MODULE_INACTIVE
+            }
+        }
+        return if (activeVpns.any { !it.vpnHttpProxy.isNullOrBlank() }) {
+            PhysicalVpnBypassWarning.VPN_HTTP_PROXY
+        } else {
+            null
         }
     }
 

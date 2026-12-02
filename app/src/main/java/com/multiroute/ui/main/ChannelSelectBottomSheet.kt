@@ -57,6 +57,7 @@ internal data class ChannelPickerEntry(
 internal fun PhysicalVpnBypassWarning.stringResId(): Int = when (this) {
     PhysicalVpnBypassWarning.MODULE_INACTIVE -> R.string.vpn_physical_manual_bypass_hint
     PhysicalVpnBypassWarning.VPN_LOCKDOWN -> R.string.vpn_lockdown_physical_hint
+    PhysicalVpnBypassWarning.VPN_HTTP_PROXY -> R.string.vpn_http_proxy_physical_hint
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)

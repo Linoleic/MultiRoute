@@ -537,8 +537,11 @@ class RouteRuleBuilderTest {
         assertTrue(script.contains("/system/bin/ip rule add uidrange 10251-10251 lookup rmnet_data3 pref 14500;"))
         assertFalse(script.contains("--uid-owner 10251"))
 
-        // Non-excluded UIDs get fwmark in mangle OUTPUT, matching pref 14450 ip rule, DNAT, and SNAT MASQUERADE.
+        // Non-excluded UIDs get fwmark in mangle OUTPUT, matching pref 12800 ip rule, DNAT, and SNAT MASQUERADE.
+        assertEquals(12800, RouteRuleBuilder.DNS_MARK_PREF)
+        assertTrue(RouteRuleBuilder.DNS_MARK_PREF in 12501..12999)
         assertTrue(script.contains("rule del pref ${RouteRuleBuilder.DNS_MARK_PREF}"))
+        assertTrue(script.contains("rule del pref ${RouteRuleBuilder.LEGACY_DNS_MARK_PREF}"))
         assertTrue(script.contains("-t mangle -A ${RouteRuleBuilder.DNS_MANGLE_CHAIN} -m owner --uid-owner 10365 -p udp --dport 53 -j MARK --set-xmark 0x01000000/${RouteRuleBuilder.DNS_FWMARK_MASK};"))
         assertTrue(script.contains("/system/bin/ip rule add fwmark 0x01000000/${RouteRuleBuilder.DNS_FWMARK_MASK} lookup rmnet_data3 pref ${RouteRuleBuilder.DNS_MARK_PREF};"))
         assertTrue(script.contains("-t mangle -A ${RouteRuleBuilder.DNS_MANGLE_CHAIN} -m owner --uid-owner 10364 -p udp --dport 53 -j MARK --set-xmark 0x02000000/${RouteRuleBuilder.DNS_FWMARK_MASK};"))
@@ -564,5 +567,54 @@ class RouteRuleBuilderTest {
         // Must invoke cleanup_if_uninstalled before, inside, and after the readiness wait loop
         val invocations = script.lineSequence().count { it.trim() == "cleanup_if_uninstalled" }
         assertEquals(3, invocations)
+    }
+
+    @Test
+    fun testSlaGuardCommandsAndOrdering() {
+        val activeCmds = RouteRuleBuilder.buildSlaGuardCommands(setOf("tun0", "bad;iface", "tun0")).joinToString(" ")
+        assertTrue(activeCmds.contains("while /system/bin/iptables -t mangle -D OUTPUT -j ${RouteRuleBuilder.SLA_GUARD_MANGLE_CHAIN} 2>/dev/null; do :; done;"))
+        assertTrue(activeCmds.contains("-t mangle -A ${RouteRuleBuilder.SLA_GUARD_MANGLE_CHAIN} -o tun0 -j ACCEPT;"))
+        assertTrue(activeCmds.contains("${RouteRuleBuilder.QCOM_SLM_WRAPPER_CHAIN}"))
+        assertTrue(activeCmds.contains("-t mangle -I OUTPUT \"\$_mr_slm\" -j ${RouteRuleBuilder.SLA_GUARD_MANGLE_CHAIN};"))
+        assertFalse(activeCmds.contains("bad;iface"))
+
+        val emptyCmds = RouteRuleBuilder.buildSlaGuardCommands(emptySet()).joinToString(" ")
+        assertTrue(emptyCmds.contains("-t mangle -D OUTPUT -j ${RouteRuleBuilder.SLA_GUARD_MANGLE_CHAIN}"))
+        assertTrue(emptyCmds.contains("-t mangle -F ${RouteRuleBuilder.SLA_GUARD_MANGLE_CHAIN}"))
+        assertTrue(emptyCmds.contains("-t mangle -X ${RouteRuleBuilder.SLA_GUARD_MANGLE_CHAIN}"))
+        assertFalse(emptyCmds.contains("-I OUTPUT"))
+
+        val defaultModeScript = RouteRuleBuilder.buildFullSyncScript(emptyMap(), vpnInterfaces = setOf("tun0"))
+        assertTrue(defaultModeScript.contains("-t mangle -A ${RouteRuleBuilder.SLA_GUARD_MANGLE_CHAIN} -o tun0 -j ACCEPT;"))
+
+        val dnsCmds = RouteRuleBuilder.buildDnsRedirectCommands(
+            uidResolvers = mapOf(10365 to listOf("202.96.128.86")),
+            uidInterfaces = mapOf(10365 to "rmnet_data4")
+        ).joinToString(" ")
+        assertTrue(dnsCmds.contains("-t mangle -I OUTPUT 1 -j ${RouteRuleBuilder.DNS_MANGLE_CHAIN};"))
+    }
+
+    @Test
+    fun testParseSlaGuardStatus() {
+        assertEquals(
+            RouteRuleBuilder.SlaGuardStatus(qcomSlaPresent = false, guardProtected = false),
+            RouteRuleBuilder.parseSlaGuardStatus(listOf("-P OUTPUT ACCEPT", "-A OUTPUT -j qcom_NWMGR"))
+        )
+        assertEquals(
+            RouteRuleBuilder.SlaGuardStatus(qcomSlaPresent = true, guardProtected = false),
+            RouteRuleBuilder.parseSlaGuardStatus(listOf("-P OUTPUT ACCEPT", "-A OUTPUT -j qcom_SLM_wapper"))
+        )
+        assertEquals(
+            RouteRuleBuilder.SlaGuardStatus(qcomSlaPresent = true, guardProtected = true),
+            RouteRuleBuilder.parseSlaGuardStatus(
+                listOf("-P OUTPUT ACCEPT", "-A OUTPUT -j MULTIROUTE_SLA_GUARD", "-A OUTPUT -j qcom_SLM_wapper")
+            )
+        )
+        assertEquals(
+            RouteRuleBuilder.SlaGuardStatus(qcomSlaPresent = true, guardProtected = false),
+            RouteRuleBuilder.parseSlaGuardStatus(
+                listOf("-P OUTPUT ACCEPT", "-A OUTPUT -j qcom_SLM_wapper", "-A OUTPUT -j MULTIROUTE_SLA_GUARD")
+            )
+        )
     }
 }

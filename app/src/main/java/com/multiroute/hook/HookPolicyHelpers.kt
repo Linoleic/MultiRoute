@@ -11,6 +11,16 @@ internal object HookPolicyHelpers {
         "com.android.server.ConnectivityService"
     )
 
+    val VPN_CLASS_CANDIDATES = listOf(
+        "android.net.connectivity.com.android.server.connectivity.Vpn",
+        "com.android.server.connectivity.Vpn"
+    )
+
+    val VPN_MANAGER_SERVICE_CLASS_CANDIDATES = listOf(
+        "com.android.server.VpnManagerService",
+        "android.net.connectivity.com.android.server.VpnManagerService"
+    )
+
     /** Mainline APEX package names that host the Tethering / NetworkStack service on Android 11+. */
     val TETHERING_PACKAGES = setOf(
         "com.android.networkstack.tethering",
@@ -48,6 +58,34 @@ internal object HookPolicyHelpers {
         val monitorName = if (pkgPrefix.isEmpty()) "UpstreamNetworkMonitor" else "$pkgPrefix.UpstreamNetworkMonitor"
         return loadClass(monitorName)
     }
+
+    fun resolveVpnClass(classLoader: ClassLoader): Class<*>? =
+        resolveVpnClass { name ->
+            runCatching { Class.forName(name, false, classLoader) }.getOrNull()
+        }
+
+    internal fun resolveVpnClass(loadClass: (String) -> Class<*>?): Class<*>? {
+        VPN_CLASS_CANDIDATES.firstNotNullOfOrNull(loadClass)?.let { return it }
+
+        // Fallback for future Mainline jarjar prefixes: inspect VpnManagerService methods returning Vpn.
+        val managerClass = VPN_MANAGER_SERVICE_CLASS_CANDIDATES.firstNotNullOfOrNull(loadClass) ?: return null
+        val createVpnReturn = managerClass.declaredMethods
+            .firstOrNull { it.name == "createVpn" }
+            ?.returnType
+        if (createVpnReturn != null && createVpnReturn.simpleName == "Vpn") {
+            return createVpnReturn
+        }
+        return managerClass.declaredMethods
+            .firstOrNull { it.returnType.simpleName == "Vpn" }
+            ?.returnType
+    }
+
+    fun shouldTriggerVpnSync(
+        changed: Set<String>,
+        configured: Set<String>,
+        hasScenarioPlans: Boolean,
+        hasQcomSla: Boolean = false
+    ): Boolean = changed.isNotEmpty() && (configured.isNotEmpty() || hasScenarioPlans || hasQcomSla)
 
     fun isConnectivityServiceName(serviceName: String): Boolean =
         serviceName.contains("ConnectivityService")

@@ -11,40 +11,101 @@ import android.util.Range
 import com.multiroute.util.RouteRuleBuilder
 import io.github.libxposed.api.XposedModule
 import java.io.File
+import java.lang.reflect.Modifier
 import java.util.WeakHashMap
 
 /**
  * Adjusts active VpnService UID ranges: injects explicitly VPN-routed clone-profile UIDs and
  * subtracts UIDs explicitly assigned to other (non-VPN) channels.
  */
-internal class VpnUidRoutingHook(private val xposed: XposedModule) {
+internal class VpnUidRoutingHook(
+    private val xposed: XposedModule,
+    private val onHooksInstalled: (source: String) -> Unit = {}
+) {
     private class TrackedVpn(val handler: Handler) {
         var overridden = false
     }
 
+    @Volatile
+    var isInstalled: Boolean = false
+        private set
+
+    @Volatile
+    var hookCount: Int = 0
+        private set
+
     private val active = WeakHashMap<Any, TrackedVpn>()
+    private val bypassingRangesHook = ThreadLocal<Boolean>()
     private var platform: Platform? = null
 
     @Synchronized
     fun install(loader: ClassLoader) {
         if (platform != null) return
+        val type = HookPolicyHelpers.resolveVpnClass(loader) ?: return
         try {
-            val type = Class.forName("com.android.server.connectivity.Vpn", false, loader)
             val api = Platform(type)
-            val connect = type.declaredMethods.first { it.name == "agentConnect" && it.parameterCount == 1 }
-            xposed.deoptimize(connect)
-            xposed.hook(connect).intercept { chain ->
-                val result = chain.proceed()
-                runCatching {
-                    val vpn = chain.thisObject ?: return@runCatching
-                    val tracked = TrackedVpn(Handler(api.looper.get(vpn) as Looper))
-                    synchronized(active) { active[vpn] = tracked }
-                    schedule(vpn, tracked, api)
-                }.onFailure { logFailure(it) }
-                result
+            val connectMethods = type.declaredMethods.filter {
+                it.name == "agentConnect" || it.name == "agentConnectWithToken"
             }
+            if (connectMethods.isEmpty()) {
+                throw NoSuchMethodException("No agentConnect/agentConnectWithToken on ${type.name}")
+            }
+            var installedHooks = 0
+            for (connect in connectMethods) {
+                connect.isAccessible = true
+                xposed.deoptimize(connect)
+                xposed.hook(connect).intercept { chain ->
+                    runCatching {
+                        val vpn = chain.thisObject ?: return@runCatching
+                        synchronized(active) {
+                            active.computeIfAbsent(vpn) { TrackedVpn(Handler(api.looper.get(vpn) as Looper)) }
+                        }
+                    }.onFailure { logFailure(it) }
+                    val result = chain.proceed()
+                    runCatching {
+                        val vpn = chain.thisObject ?: return@runCatching
+                        val tracked = synchronized(active) {
+                            active.computeIfAbsent(vpn) { TrackedVpn(Handler(api.looper.get(vpn) as Looper)) }
+                        }
+                        schedule(vpn, tracked, api)
+                    }.onFailure { logFailure(it) }
+                    result
+                }
+                installedHooks++
+            }
+
+            api.nativeRanges.isAccessible = true
+            xposed.deoptimize(api.nativeRanges)
+            xposed.hook(api.nativeRanges).intercept { chain ->
+                if (bypassingRangesHook.get() == true) {
+                    return@intercept chain.proceed()
+                }
+                val nativeResult = chain.proceed()
+                val vpn = chain.thisObject ?: return@intercept nativeResult
+                @Suppress("UNCHECKED_CAST")
+                val nativeRanges = nativeResult as? Set<Range<Int>> ?: return@intercept nativeResult
+                val tracked = synchronized(active) {
+                    active.computeIfAbsent(vpn) { TrackedVpn(Handler(api.looper.get(vpn) as Looper)) }
+                }
+                val userId = (chain.getArg(0) as? Int) ?: return@intercept nativeResult
+                @Suppress("UNCHECKED_CAST")
+                val allowed = chain.getArg(1) as? List<*>
+                @Suppress("UNCHECKED_CAST")
+                val denied = chain.getArg(2) as? List<*>
+                runCatching {
+                    applyOverridesToRanges(vpn, tracked, api, nativeRanges, userId, allowed, denied)
+                }.getOrElse {
+                    logFailure(it)
+                    nativeResult
+                }
+            }
+            installedHooks++
+
             platform = api
-            xposed.log(Log.INFO, HOOK_TAG, "[VpnUid] VPN UID routing hook installed")
+            hookCount = installedHooks
+            isInstalled = true
+            xposed.log(Log.INFO, HOOK_TAG, "[VpnUid] VPN UID routing hook installed ($installedHooks hooked on ${type.name})")
+            onHooksInstalled("VpnUidRoutingHook")
         } catch (t: Throwable) {
             logFailure(t)
         }
@@ -67,6 +128,77 @@ internal class VpnUidRoutingHook(private val xposed: XposedModule) {
         }
     }
 
+    private fun applyOverridesToRanges(
+        vpn: Any,
+        state: TrackedVpn,
+        api: Platform,
+        nativeRanges: Set<Range<Int>>,
+        userId: Int,
+        allowed: List<*>?,
+        denied: List<*>?
+    ): Set<Range<Int>> {
+        if (api.lockdown.getBoolean(vpn) || api.runner.get(vpn) != null) return nativeRanges
+        val ownerUid = api.ownerUid.getInt(vpn)
+        if (ownerUid < 0) return nativeRanges
+        val file = File(RouteRuleBuilder.RULE_CACHE_PATH)
+        if (!file.isFile) return nativeRanges
+        val published = file.readText()
+        val context = api.context.get(vpn) as Context
+        val boot = Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
+        val allRoutes = EffectiveRouteSnapshot.resolve(published, emptyMap(), boot)
+        val iface = api.iface.get(vpn) as? String
+        val vpnRouteUids = if (iface != null) {
+            allRoutes.filterValues { it == iface }.keys
+        } else {
+            emptySet()
+        }
+        val excludedUids = if (iface != null) {
+            allRoutes.filterValues { it != iface }.keys
+        } else {
+            allRoutes.filterValues { !RouteRuleBuilder.isTunnelInterface(it) }.keys
+        }
+        if (vpnRouteUids.isEmpty() && excludedUids.isEmpty() && !state.overridden) return nativeRanges
+
+        val users = context.getSystemService(UserManager::class.java) ?: return nativeRanges
+        val nativeIntRanges = nativeRanges.map { it.lower..it.upper }
+        val allowedSet = allowed?.mapNotNull { it as? String }?.toSet()
+        val deniedSet = denied?.mapNotNull { it as? String }?.toSet().orEmpty()
+        val decision = VpnUidRangePolicy.evaluate(
+            routeUids = vpnRouteUids,
+            excludedUids = excludedUids,
+            hostUserId = userId,
+            ownerUid = ownerUid,
+            allowedPackages = allowedSet,
+            deniedPackages = deniedSet,
+            nativeRanges = nativeIntRanges,
+            oldRanges = nativeIntRanges,
+            wasOverridden = state.overridden,
+            isCloneUser = { targetUser ->
+                val info = api.getUserInfo.invoke(users, targetUser) ?: return@evaluate false
+                val parent = api.getProfileParent.invoke(users, targetUser) ?: return@evaluate false
+                VpnUidRangePolicy.isEligibleCloneUser(
+                    targetUserId = targetUser,
+                    hostUserId = userId,
+                    userType = api.userType.get(info) as? String,
+                    profileParentId = api.profileId.getInt(parent)
+                )
+            },
+            packagesForUid = { uid ->
+                context.packageManager.getPackagesForUid(uid)?.toList().orEmpty()
+            }
+        )
+        state.overridden = decision.hasOverride
+        if (!decision.hasOverride) return nativeRanges
+        xposed.log(
+            Log.INFO,
+            HOOK_TAG,
+            "[VpnUid] Adjusted UID ranges inline for ${iface ?: "pending"} (injected=${decision.injectedUids.size}, excluded=${decision.excludedUids.size})"
+        )
+        return decision.desiredRanges.mapTo(LinkedHashSet(decision.desiredRanges.size)) {
+            Range(it.first, it.last)
+        }
+    }
+
     private fun update(vpn: Any, state: TrackedVpn, api: Platform, published: String) {
         val agent = api.agent.get(vpn) ?: return
         val iface = api.iface.get(vpn) as? String ?: return
@@ -81,16 +213,20 @@ internal class VpnUidRoutingHook(private val xposed: XposedModule) {
         val allowed = api.allowed.get(config) as? List<*>
         val denied = api.denied.get(config) as? List<*>
         val boot = Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
-        if (boot < 0 || published.lineSequence().firstOrNull() != "#boot:$boot") return
-        val allRoutes = RouteRuleBuilder.parseRuleCache(published)
+        val allRoutes = EffectiveRouteSnapshot.resolve(published, emptyMap(), boot)
         val vpnRouteUids = allRoutes.filterValues { it == iface }.keys
         val excludedUids = allRoutes.filterValues { it != iface }.keys
         if (vpnRouteUids.isEmpty() && excludedUids.isEmpty() && !state.overridden) return
 
         @Suppress("UNCHECKED_CAST")
         val oldRanges = api.getUids.invoke(oldCaps) as? Set<Range<Int>> ?: return
+        bypassingRangesHook.set(true)
         @Suppress("UNCHECKED_CAST")
-        val native = api.nativeRanges.invoke(vpn, userId, allowed, denied) as Set<Range<Int>>
+        val native = try {
+            api.nativeRanges.invoke(vpn, userId, allowed, denied) as Set<Range<Int>>
+        } finally {
+            bypassingRangesHook.set(false)
+        }
         val users = context.getSystemService(UserManager::class.java) ?: return
         val allowedSet = allowed?.mapNotNull { it as? String }?.toSet()
         val deniedSet = denied?.mapNotNull { it as? String }?.toSet().orEmpty()
@@ -128,10 +264,10 @@ internal class VpnUidRoutingHook(private val xposed: XposedModule) {
 
         val builder = api.capBuilder.newInstance(oldCaps)
         api.setUids.invoke(builder, desired)
-        val newCaps = api.build.invoke(builder)
+        val newCaps = api.build.invoke(builder) as NetworkCapabilities
         try {
             api.caps.set(vpn, newCaps)
-            api.send.invoke(null, agent, newCaps)
+            api.sendCapabilities(vpn, agent, newCaps)
             state.overridden = decision.hasOverride
             xposed.log(
                 Log.INFO,
@@ -141,7 +277,7 @@ internal class VpnUidRoutingHook(private val xposed: XposedModule) {
         } catch (t: Throwable) {
             runCatching {
                 api.caps.set(vpn, oldCaps)
-                api.send.invoke(null, agent, oldCaps)
+                api.sendCapabilities(vpn, agent, oldCaps)
             }.onFailure { logFailure(it) }
             throw t
         }
@@ -176,7 +312,20 @@ internal class VpnUidRoutingHook(private val xposed: XposedModule) {
             .getDeclaredConstructor(NetworkCapabilities::class.java).apply { isAccessible = true }
         val setUids = capBuilder.declaringClass.method("setUids", Set::class.java)
         val build = capBuilder.declaringClass.method("build")
-        val send = type.method("doSendNetworkCapabilities", agent.type, caps.type)
+        private val doSend = type.declaredMethods.firstOrNull {
+            it.name == "doSendNetworkCapabilities" && it.parameterCount == 2
+        }?.apply { isAccessible = true }
+        private val agentSendCapabilities = Class.forName("android.net.NetworkAgent")
+            .getMethod("sendNetworkCapabilities", NetworkCapabilities::class.java)
+
+        fun sendCapabilities(vpn: Any, agent: Any, newCaps: NetworkCapabilities) {
+            if (doSend != null) {
+                val receiver = if (Modifier.isStatic(doSend.modifiers)) null else vpn
+                doSend.invoke(receiver, agent, newCaps)
+            } else {
+                agentSendCapabilities.invoke(agent, newCaps)
+            }
+        }
 
         private fun Class<*>.field(name: String) = getDeclaredField(name).apply { isAccessible = true }
         private fun Class<*>.method(name: String, vararg params: Class<*>) =

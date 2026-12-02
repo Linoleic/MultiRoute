@@ -493,8 +493,9 @@ internal class RouteSyncCoordinator(
             .toSet()
         if (!hasAnyConfiguredTargets || candidateChannels.isEmpty()) {
             _activeFailoverMap.value = emptyMap()
+            val slaGuardVpns = if (ScenarioStore.isRoutingPaused(context)) emptySet() else vpnChannels.keys
             val success = shell.executeCommand(
-                RouteRuleBuilder.buildFullSyncScript(emptyMap()),
+                RouteRuleBuilder.buildFullSyncScript(emptyMap(), vpnInterfaces = slaGuardVpns),
                 timeoutSeconds = RULE_SCRIPT_TIMEOUT_SECONDS
             )
             syncStatsAccounting(context, emptyList(), emptyList())

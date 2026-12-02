@@ -151,7 +151,9 @@ Check section 3 (`/data/adb/multiroute/last_boot_sync.log`) in **Tools → Runti
 <details>
 <summary><strong>DNS behavior or VPN interaction differs from expectations</strong></summary>
 
-MultiRoute redirects **IPv4 UDP/TCP port 53** to the selected channel's DNS server. **IPv6 DNS**, **Private DNS (DoT, port 853)**, and **DoH** are not rewritten. With an active VPN (`tun0`), when the LSPosed module is active, apps explicitly assigned to a physical channel are automatically excluded from non-lockdown `VpnService` UID ranges to prevent VPN DNS/Fake-IP interception (with UI fallback hints when the module is inactive or VPN lockdown is enabled). App assignment pickers also restrict VPN owner UIDs and recognized VPN clients from selecting VPN channels to reduce routing loops.
+MultiRoute redirects **IPv4 UDP/TCP port 53** to the selected channel's DNS server. **IPv6 DNS**, **Private DNS (DoT, port 853)**, and **DoH** are not rewritten. With an active VPN (`tun0`):
+- **VPN access control / split-tunneling rules**: When the LSPosed module is active, apps explicitly assigned to a physical channel are automatically excluded from non-lockdown `VpnService` UID ranges—equivalent to excluding them in the VPN app's bypass list—to prevent VPN DNS/Fake-IP interception (with UI fallback hints when the module is inactive or VPN lockdown is enabled). Do not assign an app to `tun0` in MultiRoute if you already excluded it inside the VPN app, and note that app pickers restrict VPN owner UIDs and recognized VPN clients from selecting VPN channels to reduce routing loops.
+- **Local HTTP proxy and Fake-IP hot-switching**: Some VPN apps (such as Clash/FlClash clients) expose a system local HTTP proxy (for example, `127.0.0.1:7890`). An already-open browser or app hot-switched to a physical channel may temporarily continue using that proxy or cached Fake-IP addresses (`198.18.0.0/16`); force-stop and reopen the app to establish a direct physical connection (MultiRoute also shows an in-app hint when an active VPN exposes a system HTTP proxy).
 
 </details>
 

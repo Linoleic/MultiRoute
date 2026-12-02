@@ -151,7 +151,9 @@ MultiRoute 是一个 Android LSPosed 模块，提供分应用策略路由（含�
 <details>
 <summary><strong>DNS 行为不符合预期或受 VPN 影响</strong></summary>
 
-MultiRoute 仅重定向 **IPv4 UDP/TCP 53 端口** 请求到所选通道的 DNS；**IPv6 DNS**、**Private DNS（DoT，853 端口）** 与 **DoH** 不作改写。存在活跃 VPN（`tun0`）时，启用 LSPosed 模块后，已显式指定到物理通道的应用会自动从非锁定 `VpnService` 的接管 UID 范围中排除，以避免被 VPN 劫持 DNS/Fake-IP 导致断网（模块未激活或系统开启 VPN 锁定时界面会给出对应提示）；应用内选择器同时会限制 VPN 所属 UID 及常见 VPN 客户端选入 VPN 通道以降低回环风险。
+MultiRoute 仅重定向 **IPv4 UDP/TCP 53 端口** 请求到所选通道的 DNS；**IPv6 DNS**、**Private DNS（DoT，853 端口）** 与 **DoH** 不作改写。存在活跃 VPN（`tun0`）时：
+- **VPN 访问控制 / 分流规则**：启用 LSPosed 模块后，已显式指定到物理通道的应用会自动从非锁定 `VpnService` 的接管 UID 范围中排除，其效果与在 VPN 客户端内将对应应用加入分流排除列表一致，可避免被 VPN 劫持 DNS/Fake-IP 导致断网（模块未激活或系统开启 VPN 锁定时界面会给出对应提示）。若在 VPN 客户端内将主力应用排除在 VPN 之外，请勿在 MultiRoute 中再将其指定为 `tun0`；同时应用内选择器会限制 VPN 所属 UID 及常见 VPN 客户端选入 VPN 通道，以降低回环风险。
+- **本地 HTTP 代理与 Fake-IP 热切换**：部分 VPN（如 Clash/FlClash 类应用）会向系统下发本地 HTTP 代理（如 `127.0.0.1:7890`）。已打开的浏览器或应用热切换到物理通道后，可能因仍复用原本地代理连接或缓存了 VPN 的 Fake-IP（`198.18.0.0/16`）而短暂走 VPN 或首连失败；若出现该情况，强行停止应用后重开即可恢复直连物理通道（界面在检测到活跃 VPN 附带本地 HTTP 代理时也会给出提示）。
 
 </details>
 

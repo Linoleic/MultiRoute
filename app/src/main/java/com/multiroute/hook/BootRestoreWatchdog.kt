@@ -80,6 +80,10 @@ internal class BootRestoreWatchdog(
 
     @Volatile
     private var lastScenarioWakeAt = 0L
+    @Volatile
+    private var activeVpnCount = 0
+    @Volatile
+    private var slaTopologyResync: (() -> Unit)? = null
 
     private val wifiAdbTracker = HookPolicyHelpers.WifiAdbTransitionTracker<Network>()
     private val adbTriggerConfig = HookPolicyHelpers.AdbTriggerConfigStore()
@@ -369,8 +373,8 @@ internal class BootRestoreWatchdog(
             val context = SystemServerEnv.systemContext() ?: return
             val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
             val callback = object : ConnectivityManager.NetworkCallback() {
-                override fun onAvailable(network: Network) = onLinkChanged()
-                override fun onLost(network: Network) = onLinkChanged()
+                override fun onAvailable(network: Network) = onLinkTopologyChanged()
+                override fun onLost(network: Network) = onLinkTopologyChanged()
                 override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) =
                     onLinkChanged()
                 override fun onLinkPropertiesChanged(
@@ -413,12 +417,21 @@ internal class BootRestoreWatchdog(
             reconcile = Runnable {
                 if (syncInFlight) return@Runnable
                 val configured = runCatching {
-                    File(RouteRuleBuilder.CONFIGURED_ROUTE_INTERFACES).readText().trim().split(' ').toSet()
+                    File(RouteRuleBuilder.CONFIGURED_ROUTE_INTERFACES).readText().trim().split(' ')
+                        .filter { it.isNotEmpty() }.toSet()
                 }.getOrDefault(emptySet())
-                val shouldSync = changed.any { it in configured } || hasScenarioPlans()
+                val changedSnapshot = changed.toSet()
                 changed.clear()
-                if (shouldSync) {
+                if (changedSnapshot.isNotEmpty()) {
                     onRefreshVpnUids()
+                }
+                val shouldSync = HookPolicyHelpers.shouldTriggerVpnSync(
+                    changed = changedSnapshot,
+                    configured = configured,
+                    hasScenarioPlans = hasScenarioPlans(),
+                    hasQcomSla = hasQcomSlaActive()
+                )
+                if (shouldSync) {
                     syncInFlight = true
                     worker.execute {
                         try {
@@ -444,6 +457,13 @@ internal class BootRestoreWatchdog(
                     }
                 }
             }
+            slaTopologyResync = {
+                handler.post {
+                    changed.add("sla:topology")
+                    handler.removeCallbacks(reconcile)
+                    handler.postDelayed(reconcile, 1500L)
+                }
+            }
             cm.registerNetworkCallback(
                 NetworkRequest.Builder()
                     .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
@@ -455,6 +475,7 @@ internal class BootRestoreWatchdog(
                         val current = runCatching { cm.getLinkProperties(network)?.interfaceName }.getOrNull()
                         if (current != null) {
                             val previous = interfaces.put(network, current)
+                            activeVpnCount = interfaces.size
                             if (previous != current) {
                                 queue(previous)
                                 queue(current)
@@ -467,13 +488,16 @@ internal class BootRestoreWatchdog(
                     override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) {
                         val current = properties.interfaceName
                         val previous = if (current == null) interfaces.remove(network) else interfaces.put(network, current)
+                        activeVpnCount = interfaces.size
                         if (previous == current) return
                         queue(previous)
                         queue(current)
                     }
 
                     override fun onLost(network: Network) {
-                        queue(interfaces.remove(network) ?: "vpn:lost")
+                        val lost = interfaces.remove(network)
+                        activeVpnCount = interfaces.size
+                        queue(lost ?: "vpn:lost")
                     }
 
                     private fun queue(iface: String?) {
@@ -496,6 +520,17 @@ internal class BootRestoreWatchdog(
      * depend on the current links, so there is nothing to re-evaluate and the app may stay asleep. The
      * debounce is needed because one transition produces several callbacks.
      */
+    private fun hasQcomSlaActive(): Boolean =
+        SystemServerEnv.readSystemProperty("vendor.sla.enabled") == "1" ||
+            SystemServerEnv.readSystemProperty("init.svc.slad") == "running"
+
+    private fun onLinkTopologyChanged() {
+        onLinkChanged()
+        if (activeVpnCount > 0 && hasQcomSlaActive()) {
+            slaTopologyResync?.invoke()
+        }
+    }
+
     private fun onLinkChanged() {
         // Network identities can change without a UID or subscription change, including without plans.
         onRefreshCellularDefaults()

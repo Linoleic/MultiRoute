@@ -40,7 +40,13 @@ data class DiagnosticInfo(
     /** Tail of the boot-recovery log written by the generated `service.d` script. */
     val bootRestoreLog: List<String> = emptyList(),
     /** Whether Android's always-on VPN lockdown ("block connections without VPN") is enabled. */
-    val isVpnLockdownEnabled: Boolean = false
+    val isVpnLockdownEnabled: Boolean = false,
+    /** Whether `VpnUidRoutingHook` reported active hooks in `system_server`, or null if unknown. */
+    val vpnUidHookReady: Boolean? = null,
+    /** Whether Qualcomm/HyperOS `qcom_SLM_wapper` is present in `mangle OUTPUT`. */
+    val qcomSlaPresent: Boolean = false,
+    /** Whether `MULTIROUTE_SLA_GUARD` is positioned ahead of `qcom_SLM_wapper`. */
+    val qcomSlaGuardActive: Boolean = false
 )
 
 /**
@@ -169,10 +175,11 @@ internal class ModuleDiagnosticsCollector(
         var suVer = ""
         val kernelRules = mutableListOf<String>()
         val activeTables = mutableListOf<String>()
+        var slaGuardStatus = RouteRuleBuilder.SlaGuardStatus(qcomSlaPresent = false, guardProtected = false)
 
         try {
             val lines = shell.executeShellWithOutput(
-                "id; su -v; ip rule show pref 14500; ip -6 rule show pref 14500",
+                "id; su -v; ip rule show pref 14500; ip -6 rule show pref 14500; echo __MR_MANGLE__; /system/bin/iptables -t mangle -S OUTPUT 2>/dev/null",
                 timeoutSeconds = 4
             )
             if (lines.isNotEmpty() && lines[0].contains("uid=0")) {
@@ -181,7 +188,9 @@ internal class ModuleDiagnosticsCollector(
             if (lines.size > 1) {
                 suVer = lines[1].trim()
             }
-            for (i in 2 until lines.size) {
+            val mangleIdx = lines.indexOfFirst { it.trim() == "__MR_MANGLE__" }
+            val ruleEnd = if (mangleIdx >= 0) mangleIdx else lines.size
+            for (i in 2 until ruleEnd) {
                 val line = lines[i].trim()
                 if (line.isNotEmpty() && line.contains("14500")) {
                     kernelRules.add(line)
@@ -190,6 +199,9 @@ internal class ModuleDiagnosticsCollector(
                         activeTables.add(table)
                     }
                 }
+            }
+            if (mangleIdx >= 0 && mangleIdx + 1 < lines.size) {
+                slaGuardStatus = RouteRuleBuilder.parseSlaGuardStatus(lines.subList(mangleIdx + 1, lines.size))
             }
         } catch (_: Exception) {}
 
@@ -207,6 +219,10 @@ internal class ModuleDiagnosticsCollector(
             Settings.Secure.getInt(context.contentResolver, "always_on_vpn_lockdown", 0) != 0
         }.getOrDefault(false)
 
+        val vpnUidHookReady = moduleState.beacon?.let { beacon ->
+            if (beacon.vpnUidHooks >= 0) beacon.vpnUidHooks > 0 else null
+        }
+
         DiagnosticInfo(
             isRootGranted = isRoot,
             suVersion = suVer,
@@ -223,7 +239,10 @@ internal class ModuleDiagnosticsCollector(
             configuredUidRules = RouteConfigProvider.getUidRules(context),
             kernelUidRules = RouteRuleBuilder.parseKernelUidRules(kernelRules),
             bootRestoreLog = readBootRestoreLog(),
-            isVpnLockdownEnabled = vpnLockdown
+            isVpnLockdownEnabled = vpnLockdown,
+            vpnUidHookReady = vpnUidHookReady,
+            qcomSlaPresent = slaGuardStatus.qcomSlaPresent,
+            qcomSlaGuardActive = slaGuardStatus.guardProtected
         )
     }
 
@@ -292,6 +311,12 @@ internal class ModuleDiagnosticsCollector(
         sb.appendLine(context.getString(R.string.diag_module, moduleStatusLabel(context, diag.moduleStatus)))
         if (diag.moduleStatusDetail.isNotEmpty()) {
             sb.appendLine("  └ ${diag.moduleStatusDetail}")
+        }
+        if (diag.vpnUidHookReady != null) {
+            sb.appendLine("  └ VpnUid hook: ${if (diag.vpnUidHookReady) "ready" else "unavailable"}, lockdown=${diag.isVpnLockdownEnabled}")
+        }
+        if (diag.qcomSlaPresent) {
+            sb.appendLine("  └ Qualcomm SLA guard: ${if (diag.qcomSlaGuardActive) "active" else "unprotected"}")
         }
         sb.appendLine(
             context.getString(

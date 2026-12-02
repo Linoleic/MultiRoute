@@ -66,7 +66,7 @@ Each network interface has its own routing table maintained by Android's `netd`.
 
 ### 2. Per-App DNS Redirection (`iptables`)
 
-MultiRoute installs a `MULTIROUTE_DNS` chain in the IPv4 `nat` table (linked from `OUTPUT`) to redirect assigned UIDs' **IPv4 UDP/TCP port 53** packets to the selected channel's resolver (skipping active VPN owner UIDs so VPN clients' own upstream queries are untouched). It pairs with `mangle OUTPUT` (`MULTIROUTE_DNS_MARK`) fwmark + `pref 14450` policy rules to preserve per-channel egress after `OUTPUT DNAT` rerouting, and `nat POSTROUTING` (`MULTIROUTE_DNS_SNAT` / `MASQUERADE`) so source addresses match the target interface.
+MultiRoute installs a `MULTIROUTE_DNS` chain in the IPv4 `nat` table (linked from `OUTPUT`) to redirect assigned UIDs' **IPv4 UDP/TCP port 53** packets to the selected channel's resolver (skipping active VPN owner UIDs so VPN clients' own upstream queries are untouched). It pairs with `mangle OUTPUT` (`MULTIROUTE_DNS_MARK`) fwmark + `pref 12800` policy rules to preserve per-channel egress after `OUTPUT DNAT` rerouting, and `nat POSTROUTING` (`MULTIROUTE_DNS_SNAT` / `MASQUERADE`) so source addresses match the target interface.
 
 - IPv6 DNS, **Private DNS (DoT, port 853)**, and **DNS-over-HTTPS (DoH)** are not rewritten.
 - When a VPN is active, the LSPosed module automatically excludes apps explicitly routed to physical channels from non-lockdown VPN UID ranges; if the module is inactive or VPN lockdown is enabled, paths depend on the VPN's mode and routing policy.
@@ -89,12 +89,12 @@ MultiRoute installs a `MULTIROUTE_DNS` chain in the IPv4 `nat` table (linked fro
 
 Under normal circumstances, reset Hotspot Upstream to **System Default**, disconnect managed Secondary Wi-Fi, and run **App routing → menu → Clear all app routing rules** inside the app before uninstalling. If the app can no longer run:
 
-> Note: These commands remove all IPv4/IPv6 rules at priorities `14400`, `14450`, and `14500`, delete the `MULTIROUTE_DNS` / `MULTIROUTE_DNS_MARK` / `MULTIROUTE_DNS_SNAT` chains, and remove MultiRoute's boot scripts and runtime state files. Check for priority conflicts with other routing tools first, and revert any vendor-specific Dual Wi-Fi settings/overlays separately if used.
+> Note: These commands remove all IPv4/IPv6 rules at priorities `12800`, `14400`, and `14500`, delete the `MULTIROUTE_DNS` / `MULTIROUTE_DNS_MARK` / `MULTIROUTE_DNS_SNAT` chains, and remove MultiRoute's boot scripts and runtime state files. Check for priority conflicts with other routing tools first, and revert any vendor-specific Dual Wi-Fi settings/overlays separately if used.
 
 ```bash
 su -c 'rm -f /data/adb/service.d/00-multiroute-restore.sh /data/adb/service.d/01-multiroute-dualwifi.sh /data/system/multiroute_rules_cache /data/system/multiroute_scenario_plans /data/system/multiroute_configured_route_interfaces'
-su -c 'while ip rule del pref 14500 2>/dev/null; do :; done; while ip rule del pref 14450 2>/dev/null; do :; done; while ip rule del pref 14400 2>/dev/null; do :; done'
-su -c 'while ip -6 rule del pref 14500 2>/dev/null; do :; done; while ip -6 rule del pref 14450 2>/dev/null; do :; done; while ip -6 rule del pref 14400 2>/dev/null; do :; done'
+su -c 'while ip rule del pref 14500 2>/dev/null; do :; done; while ip rule del pref 14400 2>/dev/null; do :; done; while ip rule del pref 12800 2>/dev/null; do :; done'
+su -c 'while ip -6 rule del pref 14500 2>/dev/null; do :; done; while ip -6 rule del pref 14400 2>/dev/null; do :; done; while ip -6 rule del pref 12800 2>/dev/null; do :; done'
 su -c 'iptables -t nat -D OUTPUT -j MULTIROUTE_DNS 2>/dev/null; iptables -t nat -F MULTIROUTE_DNS 2>/dev/null; iptables -t nat -X MULTIROUTE_DNS 2>/dev/null'
 su -c 'iptables -t mangle -D OUTPUT -j MULTIROUTE_DNS_MARK 2>/dev/null; iptables -t mangle -F MULTIROUTE_DNS_MARK 2>/dev/null; iptables -t mangle -X MULTIROUTE_DNS_MARK 2>/dev/null'
 su -c 'iptables -t nat -D POSTROUTING -j MULTIROUTE_DNS_SNAT 2>/dev/null; iptables -t nat -F MULTIROUTE_DNS_SNAT 2>/dev/null; iptables -t nat -X MULTIROUTE_DNS_SNAT 2>/dev/null'

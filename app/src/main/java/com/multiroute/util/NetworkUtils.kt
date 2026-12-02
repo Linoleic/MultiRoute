@@ -410,7 +410,15 @@ object NetworkUtils {
                     isHotspot = isHotspot,
                     isVpn = isVpn,
                     vpnOwnerUid = directOwnerUid,
-                    underlyingIface = directUnderlyingIface
+                    underlyingIface = directUnderlyingIface,
+                    vpnHttpProxy = if (isVpn) {
+                        link.httpProxy?.let { proxy ->
+                            val host = proxy.host?.trim().orEmpty()
+                            if (host.isNotEmpty() && proxy.port > 0) "$host:${proxy.port}" else null
+                        }
+                    } else {
+                        null
+                    }
                 )
             )
         }

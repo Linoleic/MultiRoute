@@ -10,7 +10,8 @@ object RouteRuleBuilder {
     private val SAFE_IPV6_PREFIX_REGEX = Regex("""^[0-9a-fA-F:]+/(?:[0-9]|[1-9][0-9]|1[0-2][0-8])$""")
 
     const val DEFAULT_RULE_PREF = 14500
-    const val DNS_MARK_PREF = 14450
+    const val DNS_MARK_PREF = 12800
+    const val LEGACY_DNS_MARK_PREF = 14450
     const val LAN_BYPASS_PREF = 14400
     const val BOOT_LOG_PATH = "/data/adb/multiroute/last_boot_sync.log"
 
@@ -61,6 +62,14 @@ object RouteRuleBuilder {
     /** Dedicated NAT POSTROUTING chain to masquerade marked DNS packets when rerouted across interfaces. */
     const val DNS_SNAT_CHAIN = "MULTIROUTE_DNS_SNAT"
 
+    /** Dedicated mangle OUTPUT chain that lets active VPN egress bypass Qualcomm/HyperOS `qcom_SLA`. */
+    const val SLA_GUARD_MANGLE_CHAIN = "MULTIROUTE_SLA_GUARD"
+
+    /** Qualcomm/HyperOS SLM mangle OUTPUT wrapper chain that splits TCP connections across physical links. */
+    const val QCOM_SLM_WRAPPER_CHAIN = "qcom_SLM_wapper"
+
+    data class SlaGuardStatus(val qcomSlaPresent: Boolean, val guardProtected: Boolean)
+
     /** Bits 24..30 of fwmark, disjoint from Android netd (0x001fffff) and wakeupctrl (0x80000000). */
     const val DNS_FWMARK_MASK = "0x7f000000"
 
@@ -89,7 +98,9 @@ object RouteRuleBuilder {
     /**
      * Builds cleanup commands for routing rules at specified preference levels.
      */
-    fun buildCleanupCommands(prefs: List<Int> = listOf(DEFAULT_RULE_PREF, LAN_BYPASS_PREF, DNS_MARK_PREF)): List<String> {
+    fun buildCleanupCommands(
+        prefs: List<Int> = listOf(DEFAULT_RULE_PREF, LAN_BYPASS_PREF, DNS_MARK_PREF, LEGACY_DNS_MARK_PREF)
+    ): List<String> {
         val commands = mutableListOf<String>()
         for (pref in prefs) {
             commands.add("while $IP_BIN rule del pref $pref 2>/dev/null; do :; done;")
@@ -181,7 +192,7 @@ object RouteRuleBuilder {
         dnsMarkPref: Int = DNS_MARK_PREF
     ): String {
         val commands = mutableListOf<String>()
-        commands.addAll(buildCleanupCommands(listOf(pref, lanBypassPref, dnsMarkPref)))
+        commands.addAll(buildCleanupCommands(listOf(pref, lanBypassPref, dnsMarkPref, LEGACY_DNS_MARK_PREF).distinct()))
 
         val uidCmds = buildUidRoutingCommands(channelToUidsMap, pref)
         if (uidCmds.isNotEmpty()) {
@@ -201,6 +212,7 @@ object RouteRuleBuilder {
         val uidResolvers = resolveUidResolvers(channelToUidsMap, channelResolvers, dnsExcludedUids)
         val uidInterfaces = channelToUidsMap.flatMap { (iface, uids) -> uids.map { it to iface } }.toMap()
         commands.addAll(buildDnsRedirectCommands(uidResolvers, uidInterfaces, dnsMarkPref))
+        commands.addAll(buildSlaGuardCommands(vpnInterfaces))
 
         return commands.joinToString(" ")
     }
@@ -338,10 +350,8 @@ object RouteRuleBuilder {
         }.toMap()
 
         if (ifaceMarks.isNotEmpty()) {
-            commands.add(
-                "$IPTABLES_BIN -t mangle -C OUTPUT -j $DNS_MANGLE_CHAIN 2>/dev/null || " +
-                        "$IPTABLES_BIN -t mangle -A OUTPUT -j $DNS_MANGLE_CHAIN;"
-            )
+            commands.add("while $IPTABLES_BIN -t mangle -D OUTPUT -j $DNS_MANGLE_CHAIN 2>/dev/null; do :; done;")
+            commands.add("$IPTABLES_BIN -t mangle -I OUTPUT 1 -j $DNS_MANGLE_CHAIN;")
             commands.add(
                 "$IPTABLES_BIN -t nat -C POSTROUTING -j $DNS_SNAT_CHAIN 2>/dev/null || " +
                         "$IPTABLES_BIN -t nat -A POSTROUTING -j $DNS_SNAT_CHAIN;"
@@ -372,6 +382,55 @@ object RouteRuleBuilder {
                 )
             }
         }
+        return commands
+    }
+
+    /**
+     * Parses `iptables -t mangle -S OUTPUT` lines to determine whether `qcom_SLM_wapper` is present
+     * and whether [SLA_GUARD_MANGLE_CHAIN] is positioned ahead of it.
+     */
+    fun parseSlaGuardStatus(mangleOutputLines: List<String>): SlaGuardStatus {
+        val slmRegex = Regex("""(?:^|\s)-j\s+${Regex.escape(QCOM_SLM_WRAPPER_CHAIN)}(?:\s|$)""")
+        val guardRegex = Regex("""(?:^|\s)-j\s+${Regex.escape(SLA_GUARD_MANGLE_CHAIN)}(?:\s|$)""")
+        val slmIdx = mangleOutputLines.indexOfFirst { slmRegex.containsMatchIn(it) }
+        val guardIdx = mangleOutputLines.indexOfFirst { guardRegex.containsMatchIn(it) }
+        return SlaGuardStatus(
+            qcomSlaPresent = slmIdx >= 0,
+            guardProtected = slmIdx >= 0 && guardIdx in 0 until slmIdx
+        )
+    }
+
+    /**
+     * Builds `mangle OUTPUT` commands that insert [SLA_GUARD_MANGLE_CHAIN] right before
+     * [QCOM_SLM_WRAPPER_CHAIN] when active VPN interfaces exist, letting `-o <vpnIface>` egress
+     * `ACCEPT` before `qcom_SLA` can hijack default-routed TCP connections onto physical SIMs.
+     */
+    fun buildSlaGuardCommands(vpnInterfaces: Collection<String>): List<String> {
+        val safeVpns = vpnInterfaces.filter(::isValidInterfaceName).distinct().sorted()
+        val commands = mutableListOf<String>()
+        commands.add("while $IPTABLES_BIN -t mangle -D OUTPUT -j $SLA_GUARD_MANGLE_CHAIN 2>/dev/null; do :; done;")
+        if (safeVpns.isEmpty()) {
+            commands.add("$IPTABLES_BIN -t mangle -F $SLA_GUARD_MANGLE_CHAIN 2>/dev/null || true;")
+            commands.add("$IPTABLES_BIN -t mangle -X $SLA_GUARD_MANGLE_CHAIN 2>/dev/null || true;")
+            return commands
+        }
+        val addAccepts = safeVpns.joinToString(" ") { iface ->
+            "$IPTABLES_BIN -t mangle -A $SLA_GUARD_MANGLE_CHAIN -o $iface -j ACCEPT;"
+        }
+        commands.add(
+            "_mr_slm=\$($IPTABLES_BIN -t mangle -L OUTPUT --line-numbers 2>/dev/null | " +
+                "while read _mr_num _mr_tgt _mr_rest; do " +
+                "if [ \"\$_mr_tgt\" = \"$QCOM_SLM_WRAPPER_CHAIN\" ]; then echo \"\$_mr_num\"; break; fi; done); " +
+                "if [ -n \"\$_mr_slm\" ]; then " +
+                "$IPTABLES_BIN -t mangle -N $SLA_GUARD_MANGLE_CHAIN 2>/dev/null || true; " +
+                "$IPTABLES_BIN -t mangle -F $SLA_GUARD_MANGLE_CHAIN; " +
+                "$addAccepts " +
+                "$IPTABLES_BIN -t mangle -I OUTPUT \"\$_mr_slm\" -j $SLA_GUARD_MANGLE_CHAIN; " +
+                "else " +
+                "$IPTABLES_BIN -t mangle -F $SLA_GUARD_MANGLE_CHAIN 2>/dev/null || true; " +
+                "$IPTABLES_BIN -t mangle -X $SLA_GUARD_MANGLE_CHAIN 2>/dev/null || true; " +
+                "fi;"
+        )
         return commands
     }
 
