@@ -60,6 +60,13 @@ class BootCompletedReceiver : BroadcastReceiver() {
                     }
                     return@launch
                 }
+                if (reason == REASON_TETHERING_CHANGED) {
+                    delay(600L)
+                    runCatching { com.multiroute.hotspot.HotspotPolicyReconciler.reconcileFromBackground(appContext, force = true) }
+                    delay(2500L)
+                    runCatching { com.multiroute.hotspot.HotspotPolicyReconciler.reconcileFromBackground(appContext, force = true) }
+                    return@launch
+                }
 
                 // Only non-Wi-Fi wakeups (boot/upgrade/unlock) need to push current trigger config
                 // back to system_server; Wi-Fi wakeups originate from system_server itself and
@@ -87,6 +94,12 @@ class BootCompletedReceiver : BroadcastReceiver() {
 
                     routesDeferred.await()
                     adbDeferred?.await()
+                }
+
+                runCatching {
+                    com.multiroute.hotspot.HotspotPolicyReconciler.reconcileFromBackground(appContext, force = true)
+                }.onFailure {
+                    Log.w(TAG, "Hotspot boot reconciliation failed: ${it.message}")
                 }
 
                 if (!routesOnly) {
@@ -125,5 +138,6 @@ class BootCompletedReceiver : BroadcastReceiver() {
         const val REASON_BOOT = "boot"
         const val REASON_USER_UNLOCKED = "user_unlocked"
         const val REASON_WIFI_CONNECTED = "wifi_connected"
+        const val REASON_TETHERING_CHANGED = "tethering_changed"
     }
 }

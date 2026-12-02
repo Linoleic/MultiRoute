@@ -17,6 +17,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
+import android.os.SystemClock
 import android.os.UserManager
 import android.util.Log
 import com.multiroute.BuildConfig
@@ -65,11 +66,15 @@ internal class BootRestoreWatchdog(
         private const val REASON_BOOT = "boot"
         private const val REASON_USER_UNLOCKED = "user_unlocked"
         private const val REASON_WIFI_CONNECTED = "wifi_connected"
+        private const val REASON_TETHERING_CHANGED = "tethering_changed"
+        private const val ACTION_TETHER_STATE_CHANGED = "android.net.conn.TETHER_STATE_CHANGED"
+        private const val ACTION_WIFI_AP_STATE_CHANGED = "android.net.wifi.WIFI_AP_STATE_CHANGED"
     }
 
     /** Set once the keep-alive broadcast receiver is registered; retried by the boot watchdog until then. */
     private val keepAliveReceiverRegistered = AtomicBoolean(false)
     private val userUnlockedReceiverRegistered = AtomicBoolean(false)
+    private val tetheringReceiverRegistered = AtomicBoolean(false)
 
     @Volatile
     private var linkCallbackRegistered = false
@@ -80,6 +85,8 @@ internal class BootRestoreWatchdog(
 
     @Volatile
     private var lastScenarioWakeAt = 0L
+    @Volatile
+    private var lastTetheringWakeAt = 0L
     @Volatile
     private var activeVpnCount = 0
     @Volatile
@@ -127,6 +134,7 @@ internal class BootRestoreWatchdog(
                 // receiver needs it - registering earlier fails with a null ActivityManager.
                 registerKeepAliveReceiver()
                 registerUserUnlockedReceiver()
+                registerTetheringReceiver()
 
                 // The app's own NetworkCallback only runs while its process is alive; from here on the
                 // module watches link changes itself and wakes the app when a scenario plan is stored.
@@ -144,6 +152,7 @@ internal class BootRestoreWatchdog(
                     xposed.log(Log.INFO, HOOK_TAG, "[BootRestore] Retrying restore broadcast (+${delayMs / 1000}s).")
                     registerKeepAliveReceiver()
                     registerUserUnlockedReceiver()
+                    registerTetheringReceiver()
                     registerLinkChangeCallback()
                     registerWifiAdbCallback()
                     registerVpnChangeCallback()
@@ -293,6 +302,38 @@ internal class BootRestoreWatchdog(
         } catch (t: Throwable) {
             userUnlockedReceiverRegistered.set(false)
             xposed.log(Log.WARN, HOOK_TAG, "[AdbTrigger] Could not register unlock receiver yet: ${t.message}")
+        }
+    }
+
+    private fun registerTetheringReceiver() {
+        if (!tetheringReceiverRegistered.compareAndSet(false, true)) return
+        val context = SystemServerEnv.systemContext() ?: run {
+            tetheringReceiverRegistered.set(false)
+            return
+        }
+        try {
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(ctx: Context?, intent: Intent?) {
+                    val now = SystemClock.elapsedRealtime()
+                    if (now - lastTetheringWakeAt < 2000L) return
+                    lastTetheringWakeAt = now
+                    xposed.log(Log.INFO, HOOK_TAG, "[Hotspot] Tethering state changed (${intent?.action}); waking app")
+                    dispatchRestoreBroadcast(routesOnly = true, reason = REASON_TETHERING_CHANGED)
+                }
+            }
+            val filter = IntentFilter().apply {
+                addAction(ACTION_TETHER_STATE_CHANGED)
+                addAction(ACTION_WIFI_AP_STATE_CHANGED)
+            }
+            if (Build.VERSION.SDK_INT >= 33) {
+                context.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+            } else {
+                @Suppress("UnspecifiedRegisterReceiverFlag")
+                context.registerReceiver(receiver, filter)
+            }
+        } catch (t: Throwable) {
+            tetheringReceiverRegistered.set(false)
+            xposed.log(Log.WARN, HOOK_TAG, "[Hotspot] Could not register tethering receiver yet: ${t.message}")
         }
     }
 

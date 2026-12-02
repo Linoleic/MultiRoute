@@ -616,9 +616,19 @@ internal class RouteSyncCoordinator(
             }.values.flatten().toSet()
             syncCellularPreferredUids(context, cellularUids)
             notifyRouteRulesChanged(context)
+            runCatching {
+                com.multiroute.hotspot.HotspotPolicyReconciler.reconcileFromBackground(context, force = false)
+            }.onFailure {
+                Log.w(TAG, "Background hotspot policy reconcile failed: ${it.message}")
+            }
             return bootSaved
         }
 
+        runCatching {
+            com.multiroute.hotspot.HotspotPolicyReconciler.reconcileFromBackground(context, force = false)
+        }.onFailure {
+            Log.w(TAG, "Background hotspot policy reconcile failed: ${it.message}")
+        }
         return success
     }
 
