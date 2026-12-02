@@ -264,6 +264,7 @@ internal class HotspotController(
                 val msg = when (validationError) {
                     "invalid_ssid_length" -> application.getString(R.string.hotspot_err_invalid_ssid)
                     "invalid_passphrase_length" -> application.getString(R.string.hotspot_err_invalid_passphrase)
+                    "invalid_shutdown_timeout" -> application.getString(R.string.hotspot_err_invalid_timeout)
                     else -> application.getString(R.string.hotspot_err_invalid_config)
                 }
                 _state.update { it.copy(errorMessage = msg) }

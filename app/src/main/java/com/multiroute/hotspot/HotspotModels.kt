@@ -43,6 +43,10 @@ data class SoftApConfig(
         const val BAND_5GHZ = 2
         const val BAND_ANY_2_5 = BAND_2GHZ or BAND_5GHZ
         const val BAND_6GHZ = 4
+
+        const val DEFAULT_SHUTDOWN_TIMEOUT_MILLIS = -1L
+        const val MIN_SHUTDOWN_TIMEOUT_MINUTES = 1
+        const val MAX_SHUTDOWN_TIMEOUT_MINUTES = 1440
     }
 }
 

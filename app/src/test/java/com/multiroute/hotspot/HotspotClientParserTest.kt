@@ -119,10 +119,33 @@ class HotspotClientParserTest {
         assertEquals(original.bands, decoded.bands)
         assertEquals(original.hiddenSsid, decoded.hiddenSsid)
         assertEquals(original.autoShutdownEnabled, decoded.autoShutdownEnabled)
+        assertEquals(original.shutdownTimeoutMillis, decoded.shutdownTimeoutMillis)
         assertEquals(original.maxNumberOfClients, decoded.maxNumberOfClients)
+
+        val customTimeout = original.copy(shutdownTimeoutMillis = 300_000L)
+        val decodedCustom = HotspotClientParser.parseSoftApConfigJson(
+            HotspotClientParser.encodeSoftApConfigJson(customTimeout)
+        )
+        assertEquals(300_000L, decodedCustom?.shutdownTimeoutMillis)
 
         assertEquals("invalid_ssid_length", HotspotClientParser.validateSoftApConfig(original.copy(ssid = "")))
         assertEquals("invalid_passphrase_length", HotspotClientParser.validateSoftApConfig(original.copy(passphrase = "123")))
+        assertNull(HotspotClientParser.validateSoftApConfig(original.copy(shutdownTimeoutMillis = -1L)))
+        assertNull(HotspotClientParser.validateSoftApConfig(original.copy(shutdownTimeoutMillis = 0L)))
+        assertNull(HotspotClientParser.validateSoftApConfig(original.copy(shutdownTimeoutMillis = 60_000L)))
+        assertNull(HotspotClientParser.validateSoftApConfig(original.copy(shutdownTimeoutMillis = 86_400_000L)))
+        assertEquals(
+            "invalid_shutdown_timeout",
+            HotspotClientParser.validateSoftApConfig(original.copy(shutdownTimeoutMillis = -2L))
+        )
+        assertEquals(
+            "invalid_shutdown_timeout",
+            HotspotClientParser.validateSoftApConfig(original.copy(autoShutdownEnabled = true, shutdownTimeoutMillis = 30_000L))
+        )
+        assertEquals(
+            "invalid_shutdown_timeout",
+            HotspotClientParser.validateSoftApConfig(original.copy(autoShutdownEnabled = true, shutdownTimeoutMillis = 1441L * 60_000L))
+        )
         assertNull(
             HotspotClientParser.validateSoftApConfig(
                 original.copy(securityType = SoftApConfig.SECURITY_OPEN, passphrase = "")

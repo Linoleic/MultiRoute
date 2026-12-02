@@ -370,6 +370,7 @@ internal object HotspotClientParser {
         put("bands", JSONArray(config.bands.distinct()))
         put("hiddenSsid", config.hiddenSsid)
         put("autoShutdownEnabled", config.autoShutdownEnabled)
+        put("shutdownTimeoutMillis", config.shutdownTimeoutMillis)
         put("maxNumberOfClients", config.maxNumberOfClients.coerceAtLeast(0))
     }.toString()
 
@@ -383,6 +384,16 @@ internal object HotspotClientParser {
         if (config.securityType != SoftApConfig.SECURITY_OPEN) {
             val passLen = config.passphrase.length
             if (passLen !in 8..63) return "invalid_passphrase_length"
+        }
+        if (config.shutdownTimeoutMillis < SoftApConfig.DEFAULT_SHUTDOWN_TIMEOUT_MILLIS) {
+            return "invalid_shutdown_timeout"
+        }
+        if (config.autoShutdownEnabled && config.shutdownTimeoutMillis > 0L) {
+            val minMs = SoftApConfig.MIN_SHUTDOWN_TIMEOUT_MINUTES * 60_000L
+            val maxMs = SoftApConfig.MAX_SHUTDOWN_TIMEOUT_MINUTES * 60_000L
+            if (config.shutdownTimeoutMillis !in minMs..maxMs) {
+                return "invalid_shutdown_timeout"
+            }
         }
         return null
     }

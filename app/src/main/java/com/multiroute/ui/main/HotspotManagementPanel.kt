@@ -441,6 +441,19 @@ private fun TetheringControlCard(
                             }
                         }
                     }
+                    val timeoutSummary = when {
+                        !config.autoShutdownEnabled -> stringResource(R.string.hotspot_config_timeout_summary_off)
+                        config.shutdownTimeoutMillis <= 0L -> stringResource(R.string.hotspot_config_timeout_summary_default)
+                        else -> {
+                            val mins = ((config.shutdownTimeoutMillis + 30_000L) / 60_000L).coerceAtLeast(1L).toInt()
+                            stringResource(R.string.hotspot_config_timeout_summary_min, mins)
+                        }
+                    }
+                    Text(
+                        text = timeoutSummary,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
@@ -846,6 +859,30 @@ private fun SoftApConfigDialog(
     }
     var hiddenSsid by rememberSaveable { mutableStateOf(initial.hiddenSsid) }
     var autoShutdown by rememberSaveable { mutableStateOf(initial.autoShutdownEnabled) }
+    val presetMinutes = remember { listOf(-1, 5, 10, 15, 30, 60) }
+    var timeoutMode by rememberSaveable {
+        mutableIntStateOf(
+            when {
+                initial.shutdownTimeoutMillis <= 0L -> -1
+                else -> {
+                    val mins = ((initial.shutdownTimeoutMillis + 30_000L) / 60_000L).coerceAtLeast(1L).toInt()
+                    if (mins in presetMinutes && mins * 60_000L == initial.shutdownTimeoutMillis) mins else -2
+                }
+            }
+        )
+    }
+    var customTimeoutText by rememberSaveable {
+        mutableStateOf(
+            if (initial.shutdownTimeoutMillis > 0L) {
+                ((initial.shutdownTimeoutMillis + 30_000L) / 60_000L).coerceAtLeast(1L).toString()
+            } else {
+                "10"
+            }
+        )
+    }
+    val customTimeoutValue = customTimeoutText.toIntOrNull()
+    val customTimeoutValid = !autoShutdown || timeoutMode != -2 ||
+        (customTimeoutValue != null && customTimeoutValue in SoftApConfig.MIN_SHUTDOWN_TIMEOUT_MINUTES..SoftApConfig.MAX_SHUTDOWN_TIMEOUT_MINUTES)
     var maxClientsText by rememberSaveable { mutableStateOf(initial.maxNumberOfClients.toString()) }
 
     val securityOptions = buildList {
@@ -948,17 +985,63 @@ private fun SoftApConfigDialog(
                     Text(stringResource(R.string.hotspot_config_auto_shutdown), style = MaterialTheme.typography.bodyMedium)
                     Switch(checked = autoShutdown, onCheckedChange = { autoShutdown = it })
                 }
+
+                if (autoShutdown) {
+                    Text(
+                        text = stringResource(R.string.hotspot_config_timeout_label),
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        presetMinutes.forEach { preset ->
+                            val label = if (preset == -1) {
+                                stringResource(R.string.hotspot_config_timeout_default)
+                            } else {
+                                stringResource(R.string.hotspot_config_timeout_minutes, preset)
+                            }
+                            FilterChip(
+                                selected = timeoutMode == preset,
+                                onClick = { timeoutMode = preset },
+                                label = { Text(label) }
+                            )
+                        }
+                        FilterChip(
+                            selected = timeoutMode == -2,
+                            onClick = { timeoutMode = -2 },
+                            label = { Text(stringResource(R.string.hotspot_config_timeout_custom)) }
+                        )
+                    }
+                    if (timeoutMode == -2) {
+                        OutlinedTextField(
+                            value = customTimeoutText,
+                            onValueChange = { input -> customTimeoutText = input.filter { it.isDigit() } },
+                            label = { Text(stringResource(R.string.hotspot_config_timeout_custom_label)) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            isError = !customTimeoutValid,
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
             }
         },
         confirmButton = {
             Button(
-                enabled = !isSaving,
+                enabled = !isSaving && customTimeoutValid,
                 onClick = {
                     val bands = when (bandSelection) {
                         99 -> if (initial.bands.size > 1) initial.bands else listOf(SoftApConfig.BAND_2GHZ, SoftApConfig.BAND_5GHZ)
                         SoftApConfig.BAND_ANY_2_5 -> listOf(SoftApConfig.BAND_ANY_2_5)
                         SoftApConfig.BAND_5GHZ -> listOf(SoftApConfig.BAND_5GHZ)
                         else -> listOf(SoftApConfig.BAND_2GHZ)
+                    }
+                    val resolvedTimeoutMillis = when {
+                        !autoShutdown -> initial.shutdownTimeoutMillis
+                        timeoutMode == -1 -> SoftApConfig.DEFAULT_SHUTDOWN_TIMEOUT_MILLIS
+                        timeoutMode > 0 -> timeoutMode * 60_000L
+                        else -> (customTimeoutText.toLongOrNull() ?: 10L) * 60_000L
                     }
                     onSave(
                         initial.copy(
@@ -968,6 +1051,7 @@ private fun SoftApConfigDialog(
                             bands = bands,
                             hiddenSsid = hiddenSsid,
                             autoShutdownEnabled = autoShutdown,
+                            shutdownTimeoutMillis = resolvedTimeoutMillis,
                             maxNumberOfClients = maxClientsText.toIntOrNull()?.coerceIn(0, 64) ?: 0
                         )
                     )

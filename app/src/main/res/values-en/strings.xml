@@ -1192,10 +1192,19 @@
     <string name="hotspot_config_band_bridged_25">2.4 + 5 GHz Dual-band</string>
     <string name="hotspot_config_hidden_ssid">Hide SSID</string>
     <string name="hotspot_config_auto_shutdown">Turn off automatically when idle</string>
+    <string name="hotspot_config_timeout_label">Idle shutdown timeout</string>
+    <string name="hotspot_config_timeout_default">System default</string>
+    <string name="hotspot_config_timeout_minutes">%1$d min</string>
+    <string name="hotspot_config_timeout_custom">Custom</string>
+    <string name="hotspot_config_timeout_custom_label">Custom timeout (1–1440 min)</string>
+    <string name="hotspot_config_timeout_summary_off">Idle auto-shutdown: Off</string>
+    <string name="hotspot_config_timeout_summary_default">Idle auto-shutdown: System default</string>
+    <string name="hotspot_config_timeout_summary_min">Idle auto-shutdown: %1$d min</string>
     <string name="hotspot_config_max_clients_label">Max clients (0 = unlimited)</string>
     <string name="hotspot_config_saved_hint">SoftAP config saved; restart hotspot to apply if currently active</string>
     <string name="hotspot_err_invalid_ssid">SSID must be 1–32 UTF-8 bytes</string>
     <string name="hotspot_err_invalid_passphrase">WPA2/WPA3 password must be 8–63 characters</string>
+    <string name="hotspot_err_invalid_timeout">Timeout must be 1–1440 minutes or system default</string>
     <string name="hotspot_err_invalid_config">Invalid SoftAP configuration</string>
     <string name="hotspot_err_save_failed">Failed to save SoftAP configuration</string>
     <string name="hotspot_passphrase_copied">Hotspot password copied</string>

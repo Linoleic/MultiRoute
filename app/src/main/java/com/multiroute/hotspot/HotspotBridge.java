@@ -213,6 +213,22 @@ public final class HotspotBridge {
             builderClass.getMethod("setAutoShutdownEnabled", boolean.class)
                     .invoke(builder, json.getBoolean("autoShutdownEnabled"));
         }
+        if (json.has("shutdownTimeoutMillis")) {
+            long timeoutMillis = json.getLong("shutdownTimeoutMillis");
+            if (timeoutMillis <= 0L) {
+                long defaultTimeout = Build.VERSION.SDK_INT >= 31 ? -1L : 0L;
+                try {
+                    defaultTimeout = softApClass.getField("DEFAULT_TIMEOUT").getLong(null);
+                } catch (Throwable ignored) {
+                }
+                timeoutMillis = defaultTimeout;
+            }
+            try {
+                builderClass.getMethod("setShutdownTimeoutMillis", long.class)
+                        .invoke(builder, timeoutMillis);
+            } catch (NoSuchMethodException ignored) {
+            }
+        }
         if (json.has("maxNumberOfClients")) {
             int maxClients = json.getInt("maxNumberOfClients");
             if (maxClients >= 0) {
