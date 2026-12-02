@@ -310,4 +310,56 @@ class ConfigTransferTest {
         )
         assertNull(ConfigTransfer.parse(badAutoProbe.toString()))
     }
+
+    @Test
+    fun hotspotSettingsAndClientPoliciesAreParsedAndValidated() {
+        val valid = document(3).put(
+            "hotspot",
+            JSONObject()
+                .put("upstream", "default")
+                .put(
+                    "settings",
+                    JSONObject()
+                        .put("vpnShareTarget", "tun0")
+                        .put("clientStatsEnabled", true)
+                        .put("fixedTtlEnabled", false)
+                        .put("fixedTtlValue", 64)
+                        .put("clientIsolationEnabled", true)
+                )
+                .put(
+                    "clientPolicies",
+                    JSONObject().put(
+                        "AA:BB:CC:DD:EE:FF",
+                        JSONObject()
+                            .put("blocked", false)
+                            .put("routeTarget", "wlan0")
+                            .put("alias", "Work Laptop")
+                    )
+                )
+        )
+        val parsed = ConfigTransfer.parse(valid.toString())!!
+        assertEquals(setOf(ConfigTransfer.Section.HOTSPOT), parsed.sections)
+        assertEquals("tun0", parsed.hotspotSettings?.vpnShareTarget)
+        assertTrue(parsed.hotspotSettings?.clientStatsEnabled == true)
+        assertTrue(parsed.hotspotSettings?.clientIsolationEnabled == true)
+        val policy = parsed.hotspotClientPolicies?.get("aa:bb:cc:dd:ee:ff")
+        assertEquals("wlan0", policy?.routeTarget)
+        assertEquals("Work Laptop", policy?.alias)
+
+        // Legacy v2/v3 hotspot object with only upstream still works
+        val legacyHotspot = document(2).put("hotspot", JSONObject().put("upstream", "wlan1"))
+        val parsedLegacy = ConfigTransfer.parse(legacyHotspot.toString())!!
+        assertEquals("wlan1", parsedLegacy.hotspot)
+        assertNull(parsedLegacy.hotspotSettings)
+        assertNull(parsedLegacy.hotspotClientPolicies)
+
+        // Malformed MAC or TTL must be rejected
+        val badMac = document(3).put(
+            "hotspot",
+            JSONObject()
+                .put("upstream", "default")
+                .put("clientPolicies", JSONObject().put("not-a-mac", JSONObject().put("blocked", true).put("routeTarget", "default").put("alias", "")))
+        )
+        assertNull(ConfigTransfer.parse(badMac.toString()))
+    }
 }

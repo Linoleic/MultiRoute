@@ -4,6 +4,11 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.os.Build
 import android.provider.Settings
+import com.multiroute.cellular.CellularTargets
+import com.multiroute.hotspot.HotspotClientParser
+import com.multiroute.hotspot.HotspotClientPolicy
+import com.multiroute.hotspot.HotspotPolicyStore
+import com.multiroute.hotspot.HotspotSettings
 import com.multiroute.model.CHANNEL_DEFAULT
 import com.multiroute.model.ScenarioProfile
 import com.multiroute.model.TestServerConfig
@@ -35,6 +40,8 @@ object ConfigTransfer {
         val routingPaused: Boolean? = null,
         val rulesSettings: Map<Section, Map<String, Any>> = emptyMap(),
         val testServer: Map<String, Any> = emptyMap(), val hotspot: String? = null,
+        val hotspotSettings: HotspotSettings? = null,
+        val hotspotClientPolicies: Map<String, HotspotClientPolicy>? = null,
         val wifiManufacturer: String? = null, val wifiNetwork: Map<String, Any>? = null,
         val ignored: Int = 0
     )
@@ -113,8 +120,11 @@ object ConfigTransfer {
             .put("autoReconnect", RouteConfigProvider.isDualWifiAutoReconnectEnabled(context))
             .put("scheme", RouteConfigProvider.getDualWifiScheme(context).takeIf { it in schemes } ?: "auto")
             .put("manufacturer", Build.MANUFACTURER).put("lastNetwork", network ?: JSONObject.NULL))
-        root.put("hotspot", JSONObject().put("upstream",
-            Settings.Global.getString(context.contentResolver, HOTSPOT_KEY) ?: "default"))
+        val hotspotObj = JSONObject()
+            .put("upstream", Settings.Global.getString(context.contentResolver, HOTSPOT_KEY) ?: "default")
+            .put("settings", JSONObject(HotspotPolicyStore.encodeSettingsJson(HotspotPolicyStore.loadSettings(context))))
+            .put("clientPolicies", JSONObject(HotspotPolicyStore.encodeJson(HotspotPolicyStore.loadPolicies(context))))
+        root.put("hotspot", hotspotObj)
         val server = TestServerManager.getConfig(context)
         val safeUrl = server.customUrl.takeIf { it.isEmpty() || isSafeServerUrl(it) }.orEmpty()
         root.put("testServer", JSONObject()
@@ -186,6 +196,8 @@ object ConfigTransfer {
         var manufacturer: String? = null
         var wifiNetwork: Map<String, Any>? = null
         var hotspot: String? = null
+        var hotspotSettings: HotspotSettings? = null
+        var hotspotClientPolicies: Map<String, HotspotClientPolicy>? = null
         var server = emptyMap<String, Any>()
         if (version >= 2) {
             if (root.has("appearance")) {
@@ -217,10 +229,56 @@ object ConfigTransfer {
                 sections += Section.DUAL_WIFI
             }
             if (root.has("hotspot")) {
-                hotspot = root.obj("hotspot").string("upstream")
+                val h = root.obj("hotspot")
+                hotspot = h.string("upstream")
                 require(hotspot == "default" || hotspot == "cellular" ||
                     com.multiroute.util.HotspotUpstreamPolicy.subscriptionIdOf(hotspot) != null ||
                     RouteRuleBuilder.isValidInterfaceName(hotspot))
+                if (h.has("settings")) {
+                    val hs = h.obj("settings")
+                    val vpnTarget = hs.string("vpnShareTarget").trim()
+                    require(vpnTarget.isEmpty() || RouteRuleBuilder.isValidInterfaceName(vpnTarget))
+                    val statsEnabled = hs.boolean("clientStatsEnabled")
+                    val ttlEnabled = hs.boolean("fixedTtlEnabled")
+                    val ttlValue = hs.integer("fixedTtlValue").also { require(it in 1..255) }
+                    val isolationEnabled = if (hs.has("clientIsolationEnabled")) hs.boolean("clientIsolationEnabled") else false
+                    hotspotSettings = HotspotSettings(
+                        vpnShareTarget = vpnTarget,
+                        clientStatsEnabled = statsEnabled,
+                        fixedTtlEnabled = ttlEnabled,
+                        fixedTtlValue = ttlValue,
+                        clientIsolationEnabled = isolationEnabled
+                    )
+                }
+                if (h.has("clientPolicies")) {
+                    val cpObj = h.obj("clientPolicies")
+                    val parsedPolicies = linkedMapOf<String, HotspotClientPolicy>()
+                    val keys = cpObj.keys()
+                    while (keys.hasNext()) {
+                        val rawMac = keys.next()
+                        val mac = HotspotClientParser.normalizeMac(rawMac) ?: error("Invalid hotspot client MAC")
+                        val entry = cpObj.obj(rawMac)
+                        val blocked = entry.boolean("blocked")
+                        val routeTarget = entry.string("routeTarget").ifBlank { "default" }
+                        require(
+                            routeTarget == "default" ||
+                                com.multiroute.util.HotspotUpstreamPolicy.subscriptionIdOf(routeTarget) != null ||
+                                CellularTargets.isSim(routeTarget) ||
+                                RouteRuleBuilder.isValidInterfaceName(routeTarget)
+                        )
+                        val alias = entry.string("alias").also { require(it.length <= 64) }
+                        val policy = HotspotClientPolicy(
+                            mac = mac,
+                            blocked = blocked,
+                            routeTarget = routeTarget,
+                            alias = alias
+                        )
+                        if (policy.isMeaningful()) {
+                            parsedPolicies[mac] = policy
+                        }
+                    }
+                    hotspotClientPolicies = parsedPolicies
+                }
                 sections += Section.HOTSPOT
             }
             if (root.has("testServer")) {
@@ -233,7 +291,7 @@ object ConfigTransfer {
             }
         }
         require(sections.isNotEmpty())
-        Document(sections, assignments, profiles, mode, manualIds, routingPaused, ruleSettings, server, hotspot, manufacturer, wifiNetwork, ignored)
+        Document(sections, assignments, profiles, mode, manualIds, routingPaused, ruleSettings, server, hotspot, hotspotSettings, hotspotClientPolicies, manufacturer, wifiNetwork, ignored)
     } catch (_: Exception) { null }
 
     suspend fun preview(context: Context, json: String): Preview? {
@@ -269,7 +327,8 @@ object ConfigTransfer {
             val rules = context.getSharedPreferences(RouteConfigProvider.PREF_NAME, Context.MODE_PRIVATE)
             val scenarios = context.getSharedPreferences(ScenarioStore.PREFS, Context.MODE_PRIVATE)
             val server = context.getSharedPreferences(TestServerManager.PREF_NAME, Context.MODE_PRIVATE)
-            val snapshots = listOf(rules, scenarios, server).associateWith { HashMap(it.all) }
+            val hotspotPrefs = context.getSharedPreferences(HotspotPolicyStore.PREF_NAME, Context.MODE_PRIVATE)
+            val snapshots = listOf(rules, scenarios, server, hotspotPrefs).associateWith { HashMap(it.all) }
             val next = snapshots.mapValues { HashMap(it.value) }
             var skipped = if (Section.ASSIGNMENTS in sections) doc.ignored else 0
             var count = 0
@@ -300,6 +359,17 @@ object ConfigTransfer {
                 doc.wifiNetwork?.let(values::putAll)
             }
             if (Section.TEST_SERVER in sections) next.getValue(server).putAll(doc.testServer)
+            if (Section.HOTSPOT in sections) {
+                val hpValues = next.getValue(hotspotPrefs)
+                doc.hotspotSettings?.let {
+                    hpValues[HotspotPolicyStore.KEY_SETTINGS_JSON] = HotspotPolicyStore.encodeSettingsJson(it)
+                    settings++
+                }
+                doc.hotspotClientPolicies?.let {
+                    hpValues[HotspotPolicyStore.KEY_POLICIES_JSON] = HotspotPolicyStore.encodeJson(it)
+                    settings += it.size.coerceAtLeast(1)
+                }
+            }
             // Backup failure prevents replacement. Unique names avoid same-second overwrites.
             val backup = try {
                 File.createTempFile("config-backup-${timestamp(now)}-", ".json", context.filesDir).also { it.writeText(buildJson(context, now)) }

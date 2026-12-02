@@ -137,6 +137,7 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
                 envDelegate.loadTestServerConfig()
                 envDelegate.reloadCellularPreferences()
                 envDelegate.refreshEnvironment()
+                hotspotController.refresh(includeConfig = false)
             }
         )
     }
