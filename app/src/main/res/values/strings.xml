@@ -1249,4 +1249,11 @@
     <string name="hotspot_ttl_toggle_desc">将共享转发的 IPv4 数据包 TTL 固定为 64</string>
     <string name="hotspot_ttl_unsupported_desc">当前内核不支持 iptables TTL 目标，无法修改转发 TTL</string>
     <string name="hotspot_client_vpn_badge">VPN</string>
+    <string name="hotspot_qr_btn">二维码</string>
+    <string name="hotspot_qr_dialog_title">扫码连接热点</string>
+    <string name="hotspot_qr_dialog_hint">使用其他设备的相机或 Wi-Fi 扫码即可直接连接</string>
+    <string name="hotspot_config_restart_after_save">保存后立即重启热点使其生效</string>
+    <string name="hotspot_config_saved_restarted_hint">热点配置已保存并已重启热点生效</string>
+    <string name="hotspot_isolation_toggle_title">AP 客户端隔离</string>
+    <string name="hotspot_isolation_toggle_desc">禁止热点与 USB 共享下的设备互相访问（隔离转发与桥接端口；同频段 Wi-Fi 二层隔离受芯片驱动支持影响）</string>
 </resources>

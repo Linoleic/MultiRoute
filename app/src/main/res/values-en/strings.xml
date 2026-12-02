@@ -1254,4 +1254,11 @@
     <string name="hotspot_ttl_toggle_desc">Rewrite forwarded IPv4 packet TTL to 64</string>
     <string name="hotspot_ttl_unsupported_desc">Not supported by this kernel (iptables TTL target unavailable)</string>
     <string name="hotspot_client_vpn_badge">VPN</string>
+    <string name="hotspot_qr_btn">QR Code</string>
+    <string name="hotspot_qr_dialog_title">Scan to Connect</string>
+    <string name="hotspot_qr_dialog_hint">Scan with another device\'s camera or Wi-Fi scanner to join</string>
+    <string name="hotspot_config_restart_after_save">Restart active hotspot immediately to apply</string>
+    <string name="hotspot_config_saved_restarted_hint">SoftAP config saved and hotspot restarted</string>
+    <string name="hotspot_isolation_toggle_title">AP Client Isolation</string>
+    <string name="hotspot_isolation_toggle_desc">Block traffic between tethered clients (isolates forwarded traffic and bridge ports; same-band L2 isolation depends on Wi-Fi driver)</string>
 </resources>

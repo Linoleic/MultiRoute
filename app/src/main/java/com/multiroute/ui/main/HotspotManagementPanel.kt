@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -16,6 +17,9 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -35,6 +39,7 @@ import com.multiroute.hotspot.HotspotClientTraffic
 import com.multiroute.hotspot.HotspotManagementState
 import com.multiroute.hotspot.SoftApConfig
 import com.multiroute.hotspot.TetherType
+import com.multiroute.hotspot.WifiQrEncoder
 import com.multiroute.model.NetworkChannel
 import com.multiroute.util.HotspotHookState
 import com.multiroute.util.HotspotUpstreamPolicy
@@ -60,6 +65,7 @@ internal fun HotspotManagementPanel(
     val wifiStatus by DualWifiManager.status.collectAsState()
 
     var showConfigDialog by rememberSaveable { mutableStateOf(false) }
+    var showQrDialog by rememberSaveable { mutableStateOf(false) }
     var showUpstreamDialog by rememberSaveable { mutableStateOf(false) }
     var showVpnShareDialog by rememberSaveable { mutableStateOf(false) }
     var selectedClientMac by rememberSaveable { mutableStateOf<String?>(null) }
@@ -151,6 +157,7 @@ internal fun HotspotManagementPanel(
             onToggleWifi = { enabled -> controller.setTetheringEnabled(TetherType.WIFI, enabled) },
             onToggleUsb = { enabled -> controller.setTetheringEnabled(TetherType.USB, enabled) },
             onEditConfig = { showConfigDialog = true },
+            onShowQr = { showQrDialog = true },
             onCopyPassword = { pwd ->
                 val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                 cb?.setPrimaryClip(ClipData.newPlainText("SoftAP Passphrase", pwd))
@@ -191,6 +198,7 @@ internal fun HotspotManagementPanel(
         HotspotAdvancedCard(
             state = state,
             onToggleStats = { controller.setClientStatsEnabled(it) },
+            onToggleIsolation = { controller.setClientIsolationEnabled(it) },
             onToggleFixedTtl = { controller.setFixedTtl(it) }
         )
     }
@@ -199,12 +207,20 @@ internal fun HotspotManagementPanel(
         SoftApConfigDialog(
             initial = state.softApConfig!!,
             capabilities = state.softApCapabilities,
+            isWifiHotspotActive = state.wifiTetheringActive || wifiStatus.isHotspotEnabled,
             isSaving = state.isSavingConfig,
             onDismiss = { showConfigDialog = false },
-            onSave = { updated ->
-                controller.saveSoftApConfig(updated)
+            onSave = { updated, restartIfActive ->
+                controller.saveSoftApConfig(updated, restartIfActive = restartIfActive)
                 showConfigDialog = false
             }
+        )
+    }
+
+    if (showQrDialog && state.softApConfig != null) {
+        SoftApQrDialog(
+            config = state.softApConfig!!,
+            onDismiss = { showQrDialog = false }
         )
     }
 
@@ -254,6 +270,7 @@ private fun TetheringControlCard(
     onToggleWifi: (Boolean) -> Unit,
     onToggleUsb: (Boolean) -> Unit,
     onEditConfig: () -> Unit,
+    onShowQr: () -> Unit,
     onCopyPassword: (String) -> Unit
 ) {
     var showPassword by rememberSaveable { mutableStateOf(false) }
@@ -356,8 +373,10 @@ private fun TetheringControlCard(
                         TrafficRateFormatter.formatTotalBytes(state.totalTxBytes),
                         TrafficRateFormatter.formatSpeed(state.totalTxSpeedBps)
                     ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 
@@ -389,8 +408,22 @@ private fun TetheringControlCard(
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary
                 )
-                TextButton(onClick = onEditConfig, enabled = config != null && !state.isSavingConfig) {
-                    Text(stringResource(R.string.hotspot_config_edit_btn))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    TextButton(onClick = onShowQr, enabled = config != null) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_symbol_qr_code),
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(stringResource(R.string.hotspot_qr_btn))
+                    }
+                    TextButton(onClick = onEditConfig, enabled = config != null && !state.isSavingConfig) {
+                        Text(stringResource(R.string.hotspot_config_edit_btn))
+                    }
                 }
             }
 
@@ -599,7 +632,9 @@ private fun ConnectedClientsCard(
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -607,6 +642,8 @@ private fun ConnectedClientsCard(
                     text = stringResource(R.string.hotspot_clients_title, state.clients.size),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
                 FilterChip(
@@ -624,10 +661,12 @@ private fun ConnectedClientsCard(
                     }
                 }
                 IconButton(onClick = onRefresh, enabled = !state.isRefreshing) {
-                    if (state.isRefreshing) {
-                        LoadingIndicator(modifier = Modifier.size(20.dp))
-                    } else {
-                        Icon(painterResource(R.drawable.ic_symbol_refresh), contentDescription = null)
+                    Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                        if (state.isRefreshing) {
+                            LoadingIndicator(modifier = Modifier.size(20.dp))
+                        } else {
+                            Icon(painterResource(R.drawable.ic_symbol_refresh), contentDescription = null)
+                        }
                     }
                 }
             }
@@ -652,7 +691,8 @@ private fun ConnectedClientsCard(
                     HotspotClientRow(
                         client = client,
                         policy = state.savedPolicies[client.mac],
-                        traffic = if (state.settings.clientStatsEnabled) state.clientTraffic[client.mac] else null,
+                        traffic = state.clientTraffic[client.mac],
+                        showTrafficSlot = state.settings.clientStatsEnabled,
                         channels = channels,
                         onClick = { onClientClick(client) }
                     )
@@ -667,6 +707,7 @@ private fun HotspotClientRow(
     client: HotspotClient,
     policy: HotspotClientPolicy?,
     traffic: HotspotClientTraffic?,
+    showTrafficSlot: Boolean,
     channels: List<NetworkChannel>,
     onClick: () -> Unit
 ) {
@@ -675,13 +716,11 @@ private fun HotspotClientRow(
         ?: client.hostname?.takeIf { it.isNotBlank() }
         ?: stringResource(R.string.hotspot_client_unknown_name)
 
-    val subtitle = buildString {
+    val ipSummary = buildString {
         append(client.ipv4 ?: stringResource(R.string.hotspot_client_no_ipv4))
         if (client.ipv6Addresses.isNotEmpty()) {
             append(" (+${client.ipv6Addresses.size} IPv6)")
         }
-        append(" · ")
-        append(client.mac)
     }
 
     val meta = buildString {
@@ -693,10 +732,16 @@ private fun HotspotClientRow(
             append(" · ").append(stringResource(R.string.hotspot_client_offline_tag))
         }
     }
-    val trafficText = traffic?.let {
-        "↓ ${TrafficRateFormatter.formatTotalBytes(it.rxBytes)} (${TrafficRateFormatter.formatSpeed(it.rxSpeedBps)})" +
-            " · ↑ ${TrafficRateFormatter.formatTotalBytes(it.txBytes)} (${TrafficRateFormatter.formatSpeed(it.txSpeedBps)})"
-    }
+    val trafficDownloadText = if (showTrafficSlot) {
+        val rxBytes = traffic?.rxBytes ?: 0L
+        val rxSpeed = traffic?.rxSpeedBps ?: 0L
+        "↓ ${TrafficRateFormatter.formatTotalBytes(rxBytes)} · ${TrafficRateFormatter.formatSpeed(rxSpeed)}"
+    } else null
+    val trafficUploadText = if (showTrafficSlot) {
+        val txBytes = traffic?.txBytes ?: 0L
+        val txSpeed = traffic?.txSpeedBps ?: 0L
+        "↑ ${TrafficRateFormatter.formatTotalBytes(txBytes)} · ${TrafficRateFormatter.formatSpeed(txSpeed)}"
+    } else null
 
     val badgeLabel: String
     val badgeContainer: androidx.compose.ui.graphics.Color
@@ -723,51 +768,103 @@ private fun HotspotClientRow(
         }
     }
 
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = if (showTrafficSlot) 88.dp else 68.dp)
             .clickable(onClick = onClick)
             .padding(vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
             )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = meta,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            trafficText?.let {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = badgeContainer,
+                modifier = Modifier.widthIn(max = 156.dp)
+            ) {
                 Text(
-                    text = it,
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                    color = MaterialTheme.colorScheme.primary
+                    text = badgeLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = badgeContent,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                 )
             }
         }
-        Surface(shape = RoundedCornerShape(10.dp), color = badgeContainer) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             Text(
-                text = badgeLabel,
-                style = MaterialTheme.typography.labelSmall,
-                color = badgeContent,
+                text = ipSummary,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontFamily = FontFamily.Monospace,
+                    fontFeatureSettings = "tnum"
+                ),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                modifier = Modifier.weight(1f)
             )
+            Text(
+                text = client.mac,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontFamily = FontFamily.Monospace,
+                    fontFeatureSettings = "tnum"
+                ),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
+        }
+        Text(
+            text = meta,
+            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        if (trafficDownloadText != null && trafficUploadText != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = trafficDownloadText,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = FontFamily.Monospace,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = trafficUploadText,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = FontFamily.Monospace,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+            }
         }
     }
 }
@@ -840,9 +937,10 @@ private fun OfflinePoliciesCard(
 private fun SoftApConfigDialog(
     initial: SoftApConfig,
     capabilities: com.multiroute.hotspot.SoftApCapabilities,
+    isWifiHotspotActive: Boolean,
     isSaving: Boolean,
     onDismiss: () -> Unit,
-    onSave: (SoftApConfig) -> Unit
+    onSave: (SoftApConfig, Boolean) -> Unit
 ) {
     var ssid by rememberSaveable { mutableStateOf(initial.ssid) }
     var passphrase by rememberSaveable { mutableStateOf(initial.passphrase) }
@@ -884,6 +982,7 @@ private fun SoftApConfigDialog(
     val customTimeoutValid = !autoShutdown || timeoutMode != -2 ||
         (customTimeoutValue != null && customTimeoutValue in SoftApConfig.MIN_SHUTDOWN_TIMEOUT_MINUTES..SoftApConfig.MAX_SHUTDOWN_TIMEOUT_MINUTES)
     var maxClientsText by rememberSaveable { mutableStateOf(initial.maxNumberOfClients.toString()) }
+    var restartAfterSave by rememberSaveable { mutableStateOf(true) }
 
     val securityOptions = buildList {
         add(SoftApConfig.SECURITY_OPEN to stringResource(R.string.hotspot_config_sec_open))
@@ -1025,6 +1124,21 @@ private fun SoftApConfigDialog(
                         )
                     }
                 }
+
+                if (isWifiHotspotActive) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = stringResource(R.string.hotspot_config_restart_after_save),
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp)
+                        )
+                        Switch(checked = restartAfterSave, onCheckedChange = { restartAfterSave = it })
+                    }
+                }
             }
         },
         confirmButton = {
@@ -1053,7 +1167,8 @@ private fun SoftApConfigDialog(
                             autoShutdownEnabled = autoShutdown,
                             shutdownTimeoutMillis = resolvedTimeoutMillis,
                             maxNumberOfClients = maxClientsText.toIntOrNull()?.coerceIn(0, 64) ?: 0
-                        )
+                        ),
+                        isWifiHotspotActive && restartAfterSave
                     )
                 }
             ) {
@@ -1102,10 +1217,21 @@ private fun HotspotClientActionSheet(
                 fontWeight = FontWeight.SemiBold
             )
             Text(
-                text = "${client.hostname ?: stringResource(R.string.hotspot_client_unknown_name)} (${client.mac})",
+                text = buildString {
+                    append(client.hostname ?: stringResource(R.string.hotspot_client_unknown_name))
+                    append(" · ").append(client.mac)
+                    append(" · ").append(tetherTypeLabel(client.tetherType)).append(" (").append(client.iface).append(")")
+                },
                 style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            if (client.ipv6Addresses.isNotEmpty()) {
+                Text(
+                    text = "IPv6: ${client.ipv6Addresses.joinToString(", ")}",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
 
             OutlinedTextField(
                 value = aliasInput,
@@ -1325,9 +1451,72 @@ private fun HotspotVpnSharePickerDialog(
 }
 
 @Composable
+private fun SoftApQrDialog(
+    config: SoftApConfig,
+    onDismiss: () -> Unit
+) {
+    val qrMatrix = remember(config.ssid, config.passphrase, config.securityType, config.hiddenSsid) {
+        runCatching { WifiQrEncoder.encodeQr(WifiQrEncoder.buildWifiPayload(config)) }.getOrNull()
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.hotspot_qr_dialog_title)) },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (qrMatrix != null) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color.White,
+                        tonalElevation = 0.dp
+                    ) {
+                        Canvas(
+                            modifier = Modifier
+                                .padding(14.dp)
+                                .size(210.dp)
+                        ) {
+                            val totalModules = qrMatrix.size + 8 // 4-module quiet zone on each side
+                            val cellSize = size.width / totalModules.toFloat()
+                            for (y in 0 until qrMatrix.size) {
+                                for (x in 0 until qrMatrix.size) {
+                                    if (qrMatrix[x, y]) {
+                                        drawRect(
+                                            color = Color.Black,
+                                            topLeft = Offset((x + 4) * cellSize, (y + 4) * cellSize),
+                                            size = Size(cellSize + 0.5f, cellSize + 0.5f)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Text(
+                    text = "${config.ssid} · ${securityLabel(config.securityType)}",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = stringResource(R.string.hotspot_qr_dialog_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(android.R.string.ok)) }
+        }
+    )
+}
+
+@Composable
 private fun HotspotAdvancedCard(
     state: HotspotManagementState,
     onToggleStats: (Boolean) -> Unit,
+    onToggleIsolation: (Boolean) -> Unit,
     onToggleFixedTtl: (Boolean) -> Unit
 ) {
     ElevatedCard(
@@ -1356,6 +1545,24 @@ private fun HotspotAdvancedCard(
                     )
                 }
                 Switch(checked = state.settings.clientStatsEnabled, onCheckedChange = onToggleStats)
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(stringResource(R.string.hotspot_isolation_toggle_title), style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        stringResource(R.string.hotspot_isolation_toggle_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(checked = state.settings.clientIsolationEnabled, onCheckedChange = onToggleIsolation)
             }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
