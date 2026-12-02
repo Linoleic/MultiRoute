@@ -107,8 +107,12 @@ data class HotspotSettings(
     val vpnShareTarget: String = "",
     val clientStatsEnabled: Boolean = false,
     val fixedTtlEnabled: Boolean = false,
-    val fixedTtlValue: Int = 64
-)
+    val fixedTtlValue: Int = 64,
+    val clientIsolationEnabled: Boolean = false
+) {
+    fun hasActivePolicy(): Boolean =
+        vpnShareTarget.isNotBlank() || clientStatsEnabled || fixedTtlEnabled || clientIsolationEnabled
+}
 
 /**
  * Aggregate UI state for the Hotspot Management panel.

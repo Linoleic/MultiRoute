@@ -8,9 +8,9 @@ import org.json.JSONObject
  */
 internal object HotspotPolicyStore {
 
-    private const val PREF_NAME = "multiroute_hotspot_policies"
-    private const val KEY_POLICIES_JSON = "policies_json"
-    private const val KEY_SETTINGS_JSON = "hotspot_settings_json"
+    internal const val PREF_NAME = "multiroute_hotspot_policies"
+    internal const val KEY_POLICIES_JSON = "policies_json"
+    internal const val KEY_SETTINGS_JSON = "hotspot_settings_json"
 
     fun parseSettingsJson(raw: String?): HotspotSettings {
         if (raw.isNullOrBlank()) return HotspotSettings()
@@ -20,7 +20,8 @@ internal object HotspotPolicyStore {
                 vpnShareTarget = obj.optString("vpnShareTarget", "").trim(),
                 clientStatsEnabled = obj.optBoolean("clientStatsEnabled", false),
                 fixedTtlEnabled = obj.optBoolean("fixedTtlEnabled", false),
-                fixedTtlValue = obj.optInt("fixedTtlValue", 64).coerceIn(1, 255)
+                fixedTtlValue = obj.optInt("fixedTtlValue", 64).coerceIn(1, 255),
+                clientIsolationEnabled = obj.optBoolean("clientIsolationEnabled", false)
             )
         }.getOrDefault(HotspotSettings())
     }
@@ -30,6 +31,7 @@ internal object HotspotPolicyStore {
         put("clientStatsEnabled", settings.clientStatsEnabled)
         put("fixedTtlEnabled", settings.fixedTtlEnabled)
         put("fixedTtlValue", settings.fixedTtlValue.coerceIn(1, 255))
+        put("clientIsolationEnabled", settings.clientIsolationEnabled)
     }.toString()
 
     fun loadSettings(context: Context): HotspotSettings {

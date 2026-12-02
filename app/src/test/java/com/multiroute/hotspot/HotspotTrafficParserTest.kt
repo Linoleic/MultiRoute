@@ -47,4 +47,18 @@ class HotspotTrafficParserTest {
         assertTrue(HotspotTrafficParser.parseTtlTargetSupported(listOf("MASQUERADE", "TTL", "CONNMARK")))
         assertFalse(HotspotTrafficParser.parseTtlTargetSupported(listOf("MASQUERADE", "CONNMARK", "REJECT")))
     }
+
+    @Test
+    fun hotspotPolicyStorePersistsClientIsolation() {
+        val original = HotspotSettings(
+            vpnShareTarget = "tun0",
+            clientStatsEnabled = true,
+            fixedTtlEnabled = false,
+            fixedTtlValue = 64,
+            clientIsolationEnabled = true
+        )
+        val encoded = HotspotPolicyStore.encodeSettingsJson(original)
+        val decoded = HotspotPolicyStore.parseSettingsJson(encoded)
+        assertEquals(original, decoded)
+    }
 }

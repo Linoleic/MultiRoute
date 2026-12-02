@@ -12,6 +12,7 @@ internal object HotspotPolicyRuleBuilder {
     const val TETHER_CLIENT_ROUTE_PREF = 14300
     const val TETHER_VPN_SHARE_PREF = 14350
     const val BLOCK_FORWARD_CHAIN = "MULTIROUTE_TETHER_BLOCK"
+    const val ISOLATION_FORWARD_CHAIN = "MULTIROUTE_TETHER_ISO"
     const val ROUTE_FORWARD_CHAIN = "MULTIROUTE_TETHER_FWD"
     const val ROUTE_NAT_CHAIN = "MULTIROUTE_TETHER_NAT"
     const val DNS_NAT_CHAIN = "MULTIROUTE_TETHER_DNS"
@@ -47,12 +48,16 @@ internal object HotspotPolicyRuleBuilder {
             commands.add("while ${RouteRuleBuilder.IP_BIN} -6 rule del pref $pref 2>/dev/null; do :; done;")
         }
         for (bin in listOf(RouteRuleBuilder.IPTABLES_BIN, RouteRuleBuilder.IP6TABLES_BIN)) {
-            for (chain in listOf(BLOCK_FORWARD_CHAIN, ROUTE_FORWARD_CHAIN)) {
+            for (chain in listOf(BLOCK_FORWARD_CHAIN, ISOLATION_FORWARD_CHAIN, ROUTE_FORWARD_CHAIN)) {
                 commands.add("while $bin -t filter -D FORWARD -j $chain 2>/dev/null; do :; done;")
                 commands.add("$bin -t filter -F $chain 2>/dev/null || true;")
                 commands.add("$bin -t filter -X $chain 2>/dev/null || true;")
             }
         }
+        commands.add(
+            "for p in /sys/class/net/ap_br_*/brif/*/isolated /sys/class/net/wlan*/brif/*/isolated; do " +
+                "[ -w \"\$p\" ] && echo 0 > \"\$p\" 2>/dev/null; done || true;"
+        )
         commands.add("while ${RouteRuleBuilder.IPTABLES_BIN} -t nat -D POSTROUTING -j $ROUTE_NAT_CHAIN 2>/dev/null; do :; done;")
         commands.add("${RouteRuleBuilder.IPTABLES_BIN} -t nat -F $ROUTE_NAT_CHAIN 2>/dev/null || true;")
         commands.add("${RouteRuleBuilder.IPTABLES_BIN} -t nat -X $ROUTE_NAT_CHAIN 2>/dev/null || true;")
@@ -72,7 +77,8 @@ internal object HotspotPolicyRuleBuilder {
         disableBpfOffloadOnDownstreams: Boolean = true,
         vpnShare: VpnShareSpec? = null,
         fixedTtlValue: Int? = null,
-        keepBpfOffloadDisabled: Boolean = false
+        keepBpfOffloadDisabled: Boolean = false,
+        clientIsolationEnabled: Boolean = false
     ): String {
         val commands = mutableListOf<String>()
         commands.addAll(buildCleanupCommands())
@@ -105,8 +111,9 @@ internal object HotspotPolicyRuleBuilder {
         }
 
         val validTtl = fixedTtlValue?.takeIf { it in 1..255 && validTethered.isNotEmpty() }
+        val effectiveIsolation = clientIsolationEnabled && validTethered.isNotEmpty()
 
-        val affectedDownstreams = if (validVpnShare != null || keepBpfOffloadDisabled || validTtl != null) {
+        val affectedDownstreams = if (validVpnShare != null || keepBpfOffloadDisabled || validTtl != null || effectiveIsolation) {
             validTethered.map { it.iface }.distinct().sorted()
         } else {
             (validBlocks.map { it.downstreamIface } + validRoutes.map { it.downstreamIface })
@@ -114,7 +121,7 @@ internal object HotspotPolicyRuleBuilder {
                 .sorted()
         }
 
-        if (validBlocks.isEmpty() && validRoutes.isEmpty() && validVpnShare == null && validTtl == null) {
+        if (validBlocks.isEmpty() && validRoutes.isEmpty() && validVpnShare == null && validTtl == null && !effectiveIsolation) {
             if (keepBpfOffloadDisabled && affectedDownstreams.isNotEmpty() && disableBpfOffloadOnDownstreams) {
                 for (iface in affectedDownstreams) {
                     commands.add("$TC_BIN filter del dev $iface ingress 2>/dev/null || true;")
@@ -141,6 +148,29 @@ internal object HotspotPolicyRuleBuilder {
                     )
                 }
                 commands.add("$bin -t filter -I FORWARD $nextForwardPos -j $BLOCK_FORWARD_CHAIN;")
+            }
+            nextForwardPos++
+        }
+
+        if (effectiveIsolation) {
+            val tetheredIfaces = validTethered.map { it.iface }.distinct().sorted()
+            for (bin in listOf(RouteRuleBuilder.IPTABLES_BIN, RouteRuleBuilder.IP6TABLES_BIN)) {
+                commands.add("$bin -t filter -N $ISOLATION_FORWARD_CHAIN 2>/dev/null || true;")
+                commands.add("$bin -t filter -F $ISOLATION_FORWARD_CHAIN;")
+                for (srcIface in tetheredIfaces) {
+                    for (dstIface in tetheredIfaces) {
+                        commands.add(
+                            "$bin -t filter -A $ISOLATION_FORWARD_CHAIN -i $srcIface -o $dstIface -j DROP;"
+                        )
+                    }
+                }
+                commands.add("$bin -t filter -I FORWARD $nextForwardPos -j $ISOLATION_FORWARD_CHAIN;")
+            }
+            for (iface in tetheredIfaces) {
+                commands.add(
+                    "for p in /sys/class/net/$iface/brif/*/isolated; do " +
+                        "[ -w \"\$p\" ] && echo 1 > \"\$p\" 2>/dev/null; done || true;"
+                )
             }
             nextForwardPos++
         }

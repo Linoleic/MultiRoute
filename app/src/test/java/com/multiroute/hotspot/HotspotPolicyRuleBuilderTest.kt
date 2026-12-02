@@ -212,4 +212,29 @@ class HotspotPolicyRuleBuilderTest {
         assertTrue(disableCmds.contains("-D FORWARD -j MULTIROUTE_TETHER_STATS"))
         assertFalse(disableCmds.contains("-A MULTIROUTE_TETHER_STATS"))
     }
+
+    @Test
+    fun clientIsolationEmitsForwardAndBridgeIsolationAndCleansUp() {
+        val dualTethered = listOf(
+            TetheredInterface(iface = "ap_br_wlan2", type = TetherType.WIFI, ipv4Gateway = "192.168.183.1", ipv4Subnet = "192.168.183.0/24"),
+            TetheredInterface(iface = "rndis0", type = TetherType.USB, ipv4Gateway = "10.200.35.1", ipv4Subnet = "10.200.35.0/24")
+        )
+        val script = HotspotPolicyRuleBuilder.buildClientPolicyScript(
+            tetheredInterfaces = dualTethered,
+            blocks = emptyList(),
+            routes = emptyList(),
+            clientIsolationEnabled = true
+        )
+        assertTrue(script.contains("/system/bin/tc filter del dev ap_br_wlan2 ingress"))
+        assertTrue(script.contains("/system/bin/tc filter del dev rndis0 ingress"))
+        assertTrue(script.contains("/system/bin/iptables -t filter -A MULTIROUTE_TETHER_ISO -i ap_br_wlan2 -o ap_br_wlan2 -j DROP;"))
+        assertTrue(script.contains("/system/bin/iptables -t filter -A MULTIROUTE_TETHER_ISO -i ap_br_wlan2 -o rndis0 -j DROP;"))
+        assertTrue(script.contains("/system/bin/iptables -t filter -A MULTIROUTE_TETHER_ISO -i rndis0 -o ap_br_wlan2 -j DROP;"))
+        assertTrue(script.contains("/system/bin/ip6tables -t filter -I FORWARD 1 -j MULTIROUTE_TETHER_ISO;"))
+        assertTrue(script.contains("/sys/class/net/ap_br_wlan2/brif/*/isolated"))
+
+        val cleanup = HotspotPolicyRuleBuilder.buildCleanupCommands().joinToString(" ")
+        assertTrue(cleanup.contains("-D FORWARD -j MULTIROUTE_TETHER_ISO"))
+        assertTrue(cleanup.contains("echo 0 >"))
+    }
 }
