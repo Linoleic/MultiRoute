@@ -61,8 +61,12 @@ The APK includes `META-INF/xposed/{module.prop, scope.list, java_init.list}` (`c
 
 Each network interface has its own routing table maintained by Android's `netd`. MultiRoute installs rules in the kernel without userspace VPN tunneling:
 
-- `ip rule add uidrange <uid>-<uid> lookup <iface> pref 14500` — installed per assigned UID for IPv4 and IPv6. Because the platform's per-UID network selection rules sit in the `15040` range, `pref 14500` takes precedence over them.
-- `ip rule add uidrange <uid>-<uid> to <on-link prefix> lookup <iface> pref 14400` — LAN bypass rules for apps explicitly assigned to physical channels. Only physical channels contribute on-link prefixes.
+- `ip rule add uidrange <uid>-<uid> lookup <iface> pref 14500` — installed per assigned UID for IPv4 and IPv6 (with `ip -6 rule add unreachable uidrange <uid>-<uid> pref 14500` added for non-VPN physical channels lacking IPv6 default routes). Because the platform's per-UID network selection rules sit in the `15040` range, `pref 14500` takes precedence over them.
+- `ip rule add uidrange <uid>-<uid> to <on-link prefix> lookup <iface> pref 14400` — LAN bypass rules for apps explicitly assigned to physical channels. Only physical channels contribute on-link prefixes (excluding `fe80::/10`).
+- Hotspot & tethering policy routing (strictly disjoint from per-app priorities):
+  - `pref 14250`: `iif <downstream> to <subnet> lookup <downstream>` — preserves gateway, DHCP, and local-subnet reachability for tethered clients.
+  - `pref 14300`: `iif <downstream> from <clientIp>/32 lookup <targetIface>` — per-client dedicated physical or VPN egress (including per-client bypass of whole-hotspot VPN).
+  - `pref 14350`: `iif <downstream> lookup <vpnIface>` — whole-hotspot VPN sharing, paired with `MULTIROUTE_TETHER_DNS` (`nat PREROUTING` port 53 DNAT), `MULTIROUTE_TETHER_FWD` / `NAT`, `MULTIROUTE_TETHER_BLOCK` (MAC drop), `MULTIROUTE_TETHER_ISO` (client isolation & bridge port `isolated`), `MULTIROUTE_TETHER_STATS`, and kernel-gated `MULTIROUTE_TETHER_TTL`; bypasses eBPF ingress offload via `tc filter del dev <downstream> ingress` whenever policies are active.
 
 ### 2. Per-App DNS Redirection (`iptables`)
 
@@ -89,17 +93,20 @@ MultiRoute installs a `MULTIROUTE_DNS` chain in the IPv4 `nat` table (linked fro
 
 Under normal circumstances, reset Hotspot Upstream to **System Default**, disconnect managed Secondary Wi-Fi, and run **App routing → menu → Clear all app routing rules** inside the app before uninstalling. If the app can no longer run:
 
-> Note: These commands remove all IPv4/IPv6 rules at priorities `12800`, `14400`, and `14500`, delete the `MULTIROUTE_DNS` / `MULTIROUTE_DNS_MARK` / `MULTIROUTE_DNS_SNAT` chains, and remove MultiRoute's boot scripts and runtime state files. Check for priority conflicts with other routing tools first, and revert any vendor-specific Dual Wi-Fi settings/overlays separately if used.
+> Note: These commands remove all IPv4/IPv6 rules at priorities `12800`, `14250`, `14300`, `14350`, `14400`, and `14500`, delete the `MULTIROUTE_DNS*` / `MULTIROUTE_STATS` / `MULTIROUTE_TETHER_*` chains, and remove MultiRoute's boot scripts and runtime state files. Check for priority conflicts with other routing tools first, and revert any vendor-specific Dual Wi-Fi settings/overlays separately if used.
 
 ```bash
 su -c 'rm -f /data/adb/service.d/00-multiroute-restore.sh /data/adb/service.d/01-multiroute-dualwifi.sh /data/system/multiroute_rules_cache /data/system/multiroute_scenario_plans /data/system/multiroute_configured_route_interfaces'
-su -c 'while ip rule del pref 14500 2>/dev/null; do :; done; while ip rule del pref 14400 2>/dev/null; do :; done; while ip rule del pref 12800 2>/dev/null; do :; done'
-su -c 'while ip -6 rule del pref 14500 2>/dev/null; do :; done; while ip -6 rule del pref 14400 2>/dev/null; do :; done; while ip -6 rule del pref 12800 2>/dev/null; do :; done'
+su -c 'for p in 14500 14400 14350 14300 14250 12800; do while ip rule del pref $p 2>/dev/null; do :; done; while ip -6 rule del pref $p 2>/dev/null; do :; done; done'
 su -c 'iptables -t nat -D OUTPUT -j MULTIROUTE_DNS 2>/dev/null; iptables -t nat -F MULTIROUTE_DNS 2>/dev/null; iptables -t nat -X MULTIROUTE_DNS 2>/dev/null'
 su -c 'iptables -t mangle -D OUTPUT -j MULTIROUTE_DNS_MARK 2>/dev/null; iptables -t mangle -F MULTIROUTE_DNS_MARK 2>/dev/null; iptables -t mangle -X MULTIROUTE_DNS_MARK 2>/dev/null'
 su -c 'iptables -t nat -D POSTROUTING -j MULTIROUTE_DNS_SNAT 2>/dev/null; iptables -t nat -F MULTIROUTE_DNS_SNAT 2>/dev/null; iptables -t nat -X MULTIROUTE_DNS_SNAT 2>/dev/null'
 su -c 'iptables -t mangle -D POSTROUTING -j MULTIROUTE_STATS 2>/dev/null; iptables -t mangle -F MULTIROUTE_STATS 2>/dev/null; iptables -t mangle -X MULTIROUTE_STATS 2>/dev/null'
 su -c 'ip6tables -t mangle -D POSTROUTING -j MULTIROUTE_STATS 2>/dev/null; ip6tables -t mangle -F MULTIROUTE_STATS 2>/dev/null; ip6tables -t mangle -X MULTIROUTE_STATS 2>/dev/null'
+su -c 'for c in MULTIROUTE_TETHER_BLOCK MULTIROUTE_TETHER_ISO MULTIROUTE_TETHER_FWD; do for b in iptables ip6tables; do while $b -t filter -D FORWARD -j $c 2>/dev/null; do :; done; $b -t filter -F $c 2>/dev/null; $b -t filter -X $c 2>/dev/null; done; done'
+su -c 'iptables -t nat -D POSTROUTING -j MULTIROUTE_TETHER_NAT 2>/dev/null; iptables -t nat -F MULTIROUTE_TETHER_NAT 2>/dev/null; iptables -t nat -X MULTIROUTE_TETHER_NAT 2>/dev/null'
+su -c 'iptables -t nat -D PREROUTING -j MULTIROUTE_TETHER_DNS 2>/dev/null; iptables -t nat -F MULTIROUTE_TETHER_DNS 2>/dev/null; iptables -t nat -X MULTIROUTE_TETHER_DNS 2>/dev/null'
+su -c 'for c in MULTIROUTE_TETHER_STATS MULTIROUTE_TETHER_TTL; do for b in iptables ip6tables; do while $b -t mangle -D FORWARD -j $c 2>/dev/null; do :; done; $b -t mangle -F $c 2>/dev/null; $b -t mangle -X $c 2>/dev/null; done; done'
 ```
 
 ---

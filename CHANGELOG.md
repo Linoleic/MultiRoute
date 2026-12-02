@@ -5,6 +5,38 @@ Release notes are generated from the matching `## vX.Y.Z` section, verbatim. Kee
 bilingual, Chinese first: the release page is what most users read.
 -->
 
+## v1.13.0 - 2026-12-02
+
+**中文**
+
+### 新增
+
+- 新增**热点与共享管理**（`工具 → 热点与共享管理` 及网络通道页快捷入口）：
+  - 支持在应用内启停 Wi-Fi 个人热点与 USB 网络共享、查看/复制热点密码、编辑 SoftAP 配置（SSID、加密方式、密码、频段、隐藏广播、最大连接数、自定义 1–1440 分钟无连接自动关闭超时及「保存后立即重启热点使其生效」），并支持纯本地生成标准 Wi-Fi 二维码扫码连接。
+  - 自动发现 Wi-Fi 热点与 USB 共享（RNDIS/NCM）下的客户端，支持设置设备备注名、按 MAC 禁网（`MULTIROUTE_TETHER_BLOCK`）、按设备独立指定物理或 VPN 出口（`pref 14250/14300`、`MULTIROUTE_TETHER_FWD`/`NAT`）以及离线设备策略管理；启用策略时自动绕过对应下行接口的 eBPF 转发卸载以确保规则生效。
+  - 新增整网与单设备**热点 VPN 共享**（`pref 14350`，自动 `MULTIROUTE_TETHER_DNS` DNS 转发与非 VPN IPv6 泄漏防护，单设备仍可指定物理通道绕过 VPN）、共享总流量与分设备上下行统计（`MULTIROUTE_TETHER_STATS`，支持清零）、**AP 客户端隔离**（`MULTIROUTE_TETHER_ISO` 转发隔离与桥接端口 `isolated`），并在内核支持 `iptables TTL` 目标时提供固定转发 TTL（64）选项。
+  - 新增后台自动对账与联动恢复（`HotspotPolicyReconciler`、`HotspotBackgroundWatcher`、`BootRestoreWatchdog`、`BootCompletedReceiver` 与路由同步联动）；配置备份与恢复（v3 JSON）同步纳入热点设置与单设备策略（不导出热点密码）。
+
+### 修复
+
+- 为非 VPN 物理通道的应用分流规则补全 `ip -6 rule add unreachable uidrange <uid>-<uid> pref 14500` 防护，避免在 IPv4-only 或无 IPv6 默认路由的物理通道上泄漏回默认网络。
+- 在局域网直连网段放行与子网采集阶段过滤 IPv6 链路本地前缀（`fe80::/10`），修复 `ModuleDiagnosticsCollector` 将 `unreachable` 规则行误解析为活跃路由表的问题，并在公网出口检测响应解析中补充纯 IPv6 字面量兜底提取。
+
+**English**
+
+### Added
+
+- Added **Hotspot & Tethering Management** (`Tools → Hotspot & Tethering` and quick entry from Channels):
+  - Toggle Wi-Fi hotspot and USB tethering in-app, view/copy SoftAP passphrase, edit SoftAP settings (SSID, security, password, band, hidden SSID, max clients, custom 1–1440 min idle auto-shutdown timeout, and optional immediate restart after saving), and generate local standard Wi-Fi QR codes.
+  - Discover connected clients across Wi-Fi SoftAP and USB tethering (`RNDIS`/`NCM`), set device aliases, block clients by MAC (`MULTIROUTE_TETHER_BLOCK`), route individual clients to dedicated physical or VPN channels (`pref 14250/14300`, `MULTIROUTE_TETHER_FWD`/`NAT`), and manage saved offline policies; automatically bypasses downstream ingress eBPF offload when policies are active.
+  - Added whole-hotspot and per-client **VPN sharing** (`pref 14350`, automatic `MULTIROUTE_TETHER_DNS` DNS DNAT and IPv6 leak guard, with per-client physical-channel bypass), total tethered and per-client RX/TX accounting (`MULTIROUTE_TETHER_STATS` with reset), **AP Client Isolation** (`MULTIROUTE_TETHER_ISO` forwarding isolation and bridge port `isolated` sysfs), and a kernel-capability-gated fixed forwarded TTL (`64`) toggle.
+  - Added background policy reconciliation and wakeup recovery (`HotspotPolicyReconciler`, `HotspotBackgroundWatcher`, `BootRestoreWatchdog`, `BootCompletedReceiver`, and `RouteSyncCoordinator`), and included hotspot settings and per-client policies in v3 JSON backup/restore (excluding SoftAP passphrase).
+
+### Fixed
+
+- Added `ip -6 rule add unreachable uidrange <uid>-<uid> pref 14500` guards for non-VPN physical channel assignments to prevent IPv6 traffic from leaking back to the default network when the assigned interface lacks IPv6 default routing.
+- Filtered IPv6 link-local prefixes (`fe80::/10`) from LAN bypass and connected-subnet collection, fixed `ModuleDiagnosticsCollector` treating `unreachable` rules as active routing tables, and added IPv6 literal fallback parsing for public egress checks.
+
 ## v1.12.1 - 2026-12-02
 
 **中文**

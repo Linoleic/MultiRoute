@@ -61,8 +61,12 @@ APK 内包含 `META-INF/xposed/{module.prop, scope.list, java_init.list}`（入�
 
 每张网络接口在 Android `netd` 中均有独立路由表。MultiRoute 在内核层安装路由规则，不使用用户态 VPN 转发：
 
-- `ip rule add uidrange <uid>-<uid> lookup <iface> pref 14500`：为每个被指派的应用 UID 安装 IPv4 与 IPv6 策略路由规则。系统原生的按 UID 网络选择规则位于 `15040` 优先级附近，因此 `pref 14500` 会优先命中。
-- `ip rule add uidrange <uid>-<uid> to <直连网段> lookup <iface> pref 14400`：为显式分配到物理通道的应用保留局域网直连。直连前缀仅从物理通道收集。
+- `ip rule add uidrange <uid>-<uid> lookup <iface> pref 14500`：为每个被指派的应用 UID 安装 IPv4 与 IPv6 策略路由规则（无 IPv6 默认路由的非 VPN 物理通道额外安装 `ip -6 rule add unreachable uidrange <uid>-<uid> pref 14500` 防止泄漏）。系统原生的按 UID 网络选择规则位于 `15040` 优先级附近，因此 `pref 14500` 会优先命中。
+- `ip rule add uidrange <uid>-<uid> to <直连网段> lookup <iface> pref 14400`：为显式分配到物理通道的应用保留局域网直连。直连前缀仅从物理通道收集（已过滤 `fe80::/10`）。
+- 热点与共享转发策略路由（与本机规则优先级严格错开）：
+  - `pref 14250`：`iif <downstream> to <subnet> lookup <downstream>`，确保热点客户端访问网关、DHCP 与本地子网。
+  - `pref 14300`：`iif <downstream> from <clientIp>/32 lookup <targetIface>`，实现单设备独立物理或 VPN 出口（包括绕过整网热点 VPN）。
+  - `pref 14350`：`iif <downstream> lookup <vpnIface>`，实现整网热点流量经 VPN 出口转发，并配合 `MULTIROUTE_TETHER_DNS`（`nat PREROUTING` 53 端口 DNAT）、`MULTIROUTE_TETHER_FWD` / `NAT`、`MULTIROUTE_TETHER_BLOCK`（MAC 禁网）、`MULTIROUTE_TETHER_ISO`（客户端隔离及桥接端口 `isolated`）、`MULTIROUTE_TETHER_STATS` 与内核门控的 `MULTIROUTE_TETHER_TTL` 工作；启用策略时自动通过 `tc filter del dev <downstream> ingress` 绕过 eBPF 硬件卸载。
 
 ### 2. 分应用 DNS 改写（`iptables`）
 
@@ -89,17 +93,20 @@ MultiRoute 在 IPv4 `nat` 表中创建 `MULTIROUTE_DNS` 链（挂接于 `OUTPUT`
 
 正常卸载前请先在应用内将热点上游恢复为「系统默认」、断开由应用连接的副 Wi-Fi，并执行 **分流规则 → 清空所有应用分流规则**。若应用已无法打开，可手工执行以下命令：
 
-> 注意：以下命令会按优先级删除 `12800`、`14400` 与 `14500` 的全部 IPv4/IPv6 路由规则、清空 `MULTIROUTE_DNS` / `MULTIROUTE_DNS_MARK` / `MULTIROUTE_DNS_SNAT` 链并删除 MultiRoute 的开机脚本与运行状态缓存。执行前请检查是否与其他路由工具共用这些优先级；如使用过双 Wi-Fi，设备系统层面的设置与 Overlay 需另行恢复。
+> 注意：以下命令会按优先级删除 `12800`、`14250`、`14300`、`14350`、`14400` 与 `14500` 的全部 IPv4/IPv6 路由规则、清空 `MULTIROUTE_DNS*` / `MULTIROUTE_STATS` / `MULTIROUTE_TETHER_*` 链并删除 MultiRoute 的开机脚本与运行状态缓存。执行前请检查是否与其他路由工具共用这些优先级；如使用过双 Wi-Fi，设备系统层面的设置与 Overlay 需另行恢复。
 
 ```bash
 su -c 'rm -f /data/adb/service.d/00-multiroute-restore.sh /data/adb/service.d/01-multiroute-dualwifi.sh /data/system/multiroute_rules_cache /data/system/multiroute_scenario_plans /data/system/multiroute_configured_route_interfaces'
-su -c 'while ip rule del pref 14500 2>/dev/null; do :; done; while ip rule del pref 14400 2>/dev/null; do :; done; while ip rule del pref 12800 2>/dev/null; do :; done'
-su -c 'while ip -6 rule del pref 14500 2>/dev/null; do :; done; while ip -6 rule del pref 14400 2>/dev/null; do :; done; while ip -6 rule del pref 12800 2>/dev/null; do :; done'
+su -c 'for p in 14500 14400 14350 14300 14250 12800; do while ip rule del pref $p 2>/dev/null; do :; done; while ip -6 rule del pref $p 2>/dev/null; do :; done; done'
 su -c 'iptables -t nat -D OUTPUT -j MULTIROUTE_DNS 2>/dev/null; iptables -t nat -F MULTIROUTE_DNS 2>/dev/null; iptables -t nat -X MULTIROUTE_DNS 2>/dev/null'
 su -c 'iptables -t mangle -D OUTPUT -j MULTIROUTE_DNS_MARK 2>/dev/null; iptables -t mangle -F MULTIROUTE_DNS_MARK 2>/dev/null; iptables -t mangle -X MULTIROUTE_DNS_MARK 2>/dev/null'
 su -c 'iptables -t nat -D POSTROUTING -j MULTIROUTE_DNS_SNAT 2>/dev/null; iptables -t nat -F MULTIROUTE_DNS_SNAT 2>/dev/null; iptables -t nat -X MULTIROUTE_DNS_SNAT 2>/dev/null'
 su -c 'iptables -t mangle -D POSTROUTING -j MULTIROUTE_STATS 2>/dev/null; iptables -t mangle -F MULTIROUTE_STATS 2>/dev/null; iptables -t mangle -X MULTIROUTE_STATS 2>/dev/null'
 su -c 'ip6tables -t mangle -D POSTROUTING -j MULTIROUTE_STATS 2>/dev/null; ip6tables -t mangle -F MULTIROUTE_STATS 2>/dev/null; ip6tables -t mangle -X MULTIROUTE_STATS 2>/dev/null'
+su -c 'for c in MULTIROUTE_TETHER_BLOCK MULTIROUTE_TETHER_ISO MULTIROUTE_TETHER_FWD; do for b in iptables ip6tables; do while $b -t filter -D FORWARD -j $c 2>/dev/null; do :; done; $b -t filter -F $c 2>/dev/null; $b -t filter -X $c 2>/dev/null; done; done'
+su -c 'iptables -t nat -D POSTROUTING -j MULTIROUTE_TETHER_NAT 2>/dev/null; iptables -t nat -F MULTIROUTE_TETHER_NAT 2>/dev/null; iptables -t nat -X MULTIROUTE_TETHER_NAT 2>/dev/null'
+su -c 'iptables -t nat -D PREROUTING -j MULTIROUTE_TETHER_DNS 2>/dev/null; iptables -t nat -F MULTIROUTE_TETHER_DNS 2>/dev/null; iptables -t nat -X MULTIROUTE_TETHER_DNS 2>/dev/null'
+su -c 'for c in MULTIROUTE_TETHER_STATS MULTIROUTE_TETHER_TTL; do for b in iptables ip6tables; do while $b -t mangle -D FORWARD -j $c 2>/dev/null; do :; done; $b -t mangle -F $c 2>/dev/null; $b -t mangle -X $c 2>/dev/null; done; done'
 ```
 
 ---
