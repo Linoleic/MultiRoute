@@ -5,6 +5,34 @@ Release notes are generated from the matching `## vX.Y.Z` section, verbatim. Kee
 bilingual, Chinese first: the release page is what most users read.
 -->
 
+## v1.12.1 - 2026-12-02
+
+**中文**
+
+### 修复
+
+- 修复部分系统及 Connectivity Mainline 设备上 `VpnUidRoutingHook` 未能命中 `Vpn` 类的问题，并在 `VpnService` 构建 UID 范围时在线排除已显式指定到物理通道的应用；同步在模块信标与诊断信息中上报 `VpnUid` Hook 就绪状态，未就绪时在通道选择界面提示手动排除。
+- 将通道 DNS 标记策略路由优先级从 `14450` 提升至 `12800`（高于系统 `EXPLICIT_NETWORK` 的 `13000`），清理旧版 `14450` 规则并将 `MULTIROUTE_DNS_MARK` 固定置顶至 `mangle OUTPUT` 首位，避免开启 VPN 时非 VPN 通道应用的 DNS 查询仍落入 VPN。
+- 新增 Qualcomm / HyperOS `qcom_SLA` 旁路防护链 `MULTIROUTE_SLA_GUARD`：当存在活跃 VPN 且内核 `mangle OUTPUT` 存在 `qcom_SLM_wapper` 时（包括默认分流模式），自动在 `qcom_SLM_wapper` 之前放行 `-o <vpnIface>` 出站流量，并在 VPN 与链路拓扑变化时自动同步，避免双卡/多网加速将 VPN 流量劫持回物理蜂窝网；同步在诊断日志中输出防护状态。
+- 优化后台场景链路监听：仅将真正依赖链路变化的启用方案与动态目标计入后台唤醒标记，并过滤 `onCapabilitiesChanged` / `onLinkPropertiesChanged` 中的信号强度、带宽估算与路由通告刷新抖动，减少不必要的后台唤醒。
+
+### 变更
+
+- 检测到活跃 VPN 附带系统本地 HTTP 代理（`LinkProperties.httpProxy`）时，在通道选择与通道详情中提示热切换后若仍走 VPN 可强行停止应用重开，并在 README FAQ 中补充 VPN 访问控制、分流排除与本地代理热切换说明。
+
+**English**
+
+### Fixed
+
+- Fixed `VpnUidRoutingHook` class resolution on affected ROMs and Connectivity Mainline devices and excluded apps explicitly assigned to physical channels inline when `VpnService` builds UID ranges; added `VpnUid` hook readiness to module beacons/diagnostics with a manual-exclusion hint in channel pickers when inactive.
+- Raised channel DNS mark policy routing priority from `14450` to `12800` (above Android's `EXPLICIT_NETWORK` at `13000`), cleaned up legacy `14450` rules, and pinned `MULTIROUTE_DNS_MARK` at position 1 in `mangle OUTPUT` so DNS queries for non-VPN apps no longer fall into an active VPN.
+- Added the `MULTIROUTE_SLA_GUARD` bypass chain in `mangle OUTPUT` ahead of Qualcomm / HyperOS `qcom_SLM_wapper` when an active VPN is present (including default routing mode), keeping `-o <vpnIface>` egress out of `qcom_SLA` across VPN and link-topology changes and reporting guard status in diagnostic logs.
+- Scoped background scenario link-change wakeups to enabled link/VPN-reactive plans and dynamic targets, and deduplicated RSSI, bandwidth-estimate, and link-property churn in `BootRestoreWatchdog`.
+
+### Changed
+
+- Added an in-app hint in channel selection and channel details when an active VPN exposes a system HTTP proxy (`LinkProperties.httpProxy`), and documented VPN access-control / bypass behavior and proxy hot-switching in the README FAQ.
+
 ## v1.12.0 - 2026-11-29
 
 **中文**
