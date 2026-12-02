@@ -90,6 +90,13 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         refreshTransparentProxyDiagnostics(force = true)
     }
 
+    internal val hotspotController = com.multiroute.hotspot.HotspotController(
+        application = application,
+        scope = viewModelScope,
+        channelsProvider = { _uiState.value.channels },
+        onEnvironmentChanged = { envDelegate.refreshEnvironment() }
+    )
+
     private val envDelegate: EnvironmentAndChannelDelegate by lazy {
         EnvironmentAndChannelDelegate(
             application = getApplication(),

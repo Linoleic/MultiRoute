@@ -1,0 +1,103 @@
+package com.multiroute.hotspot
+
+import android.content.Context
+import org.json.JSONObject
+
+/**
+ * Persistence store for per-client hotspot policies keyed by normalized MAC address.
+ */
+internal object HotspotPolicyStore {
+
+    private const val PREF_NAME = "multiroute_hotspot_policies"
+    private const val KEY_POLICIES_JSON = "policies_json"
+
+    fun parseJson(raw: String?): Map<String, HotspotClientPolicy> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val root = JSONObject(raw)
+            val result = linkedMapOf<String, HotspotClientPolicy>()
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val rawMac = keys.next()
+                val mac = HotspotClientParser.normalizeMac(rawMac) ?: continue
+                val obj = root.optJSONObject(rawMac) ?: continue
+                val policy = HotspotClientPolicy(
+                    mac = mac,
+                    blocked = obj.optBoolean("blocked", false),
+                    routeTarget = obj.optString("routeTarget", "default").ifBlank { "default" },
+                    alias = obj.optString("alias", "")
+                )
+                if (policy.isMeaningful()) {
+                    result[mac] = policy
+                }
+            }
+            result
+        }.getOrDefault(emptyMap())
+    }
+
+    fun encodeJson(policies: Map<String, HotspotClientPolicy>): String {
+        val root = JSONObject()
+        for ((rawMac, policy) in policies.toSortedMap()) {
+            val mac = HotspotClientParser.normalizeMac(rawMac) ?: continue
+            if (!policy.isMeaningful()) continue
+            root.put(
+                mac,
+                JSONObject().apply {
+                    put("blocked", policy.blocked)
+                    put("routeTarget", policy.routeTarget.ifBlank { "default" })
+                    put("alias", policy.alias)
+                }
+            )
+        }
+        return root.toString()
+    }
+
+    fun loadPolicies(context: Context): Map<String, HotspotClientPolicy> {
+        val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        return parseJson(prefs.getString(KEY_POLICIES_JSON, null))
+    }
+
+    fun savePolicies(context: Context, policies: Map<String, HotspotClientPolicy>) {
+        val cleaned = policies.values
+            .mapNotNull { policy ->
+                val mac = HotspotClientParser.normalizeMac(policy.mac) ?: return@mapNotNull null
+                val normalized = policy.copy(mac = mac)
+                if (normalized.isMeaningful()) mac to normalized else null
+            }
+            .toMap()
+        val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putString(KEY_POLICIES_JSON, encodeJson(cleaned)).apply()
+    }
+
+    fun updatePolicy(
+        context: Context,
+        mac: String,
+        transform: (HotspotClientPolicy) -> HotspotClientPolicy
+    ): Map<String, HotspotClientPolicy> {
+        val normalizedMac = HotspotClientParser.normalizeMac(mac) ?: return loadPolicies(context)
+        val current = loadPolicies(context).toMutableMap()
+        val existing = current[normalizedMac] ?: HotspotClientPolicy(mac = normalizedMac)
+        val updated = transform(existing).copy(mac = normalizedMac)
+        if (updated.isMeaningful()) {
+            current[normalizedMac] = updated
+        } else {
+            current.remove(normalizedMac)
+        }
+        savePolicies(context, current)
+        return loadPolicies(context)
+    }
+
+    fun removePolicy(context: Context, mac: String): Map<String, HotspotClientPolicy> {
+        val normalizedMac = HotspotClientParser.normalizeMac(mac) ?: return loadPolicies(context)
+        val current = loadPolicies(context).toMutableMap()
+        current.remove(normalizedMac)
+        savePolicies(context, current)
+        return loadPolicies(context)
+    }
+
+    fun clearAll(context: Context): Map<String, HotspotClientPolicy> {
+        val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        prefs.edit().remove(KEY_POLICIES_JSON).apply()
+        return emptyMap()
+    }
+}

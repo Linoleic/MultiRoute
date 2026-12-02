@@ -251,8 +251,7 @@ fun ChannelsTab(
                     }
 
                     activationCandidateItems(candidates) { target ->
-                        if (target == NetworkTool.HOTSPOT) showHotspotPicker = true
-                        else viewModel.openNetworkTool(target)
+                        viewModel.openNetworkTool(target)
                     }
                 }
             }

@@ -1,0 +1,1075 @@
+package com.multiroute.ui.main
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import com.multiroute.R
+import com.multiroute.hotspot.HotspotClient
+import com.multiroute.hotspot.HotspotClientPolicy
+import com.multiroute.hotspot.HotspotManagementState
+import com.multiroute.hotspot.SoftApConfig
+import com.multiroute.hotspot.TetherType
+import com.multiroute.model.NetworkChannel
+import com.multiroute.util.HotspotHookState
+import com.multiroute.util.HotspotUpstreamPolicy
+import com.multiroute.util.NetworkUtils
+import com.multiroute.wifi.DualWifiManager
+import com.multiroute.wifi.DualWifiStatus
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun HotspotManagementPanel(
+    uiState: MainUiState,
+    viewModel: MainScreenViewModel
+) {
+    val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current
+    val coroutineScope = rememberCoroutineScope()
+    val controller = viewModel.hotspotController
+    val state by controller.state.collectAsState()
+    val wifiStatus by DualWifiManager.status.collectAsState()
+
+    var showConfigDialog by rememberSaveable { mutableStateOf(false) }
+    var showUpstreamDialog by rememberSaveable { mutableStateOf(false) }
+    var selectedClientMac by rememberSaveable { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(lifecycle, controller) {
+        lifecycle.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            controller.refreshInternal(includeConfig = true)
+            while (true) {
+                delay(3000)
+                controller.refreshInternal(includeConfig = false)
+            }
+        }
+    }
+
+    val selectedClient = remember(state.clients, selectedClientMac) {
+        selectedClientMac?.let { mac -> state.clients.firstOrNull { it.mac == mac } }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        state.errorMessage?.let { err ->
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.errorContainer,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        painterResource(R.drawable.ic_symbol_error),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                    Text(
+                        text = err,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = { controller.clearMessages() }, modifier = Modifier.size(28.dp)) {
+                        Icon(
+                            painterResource(R.drawable.ic_symbol_close),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                    }
+                }
+            }
+        }
+
+        state.statusMessage?.let { msg ->
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        painterResource(R.drawable.ic_symbol_check),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = { controller.clearMessages() }, modifier = Modifier.size(28.dp)) {
+                        Icon(
+                            painterResource(R.drawable.ic_symbol_close),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                }
+            }
+        }
+
+        TetheringControlCard(
+            state = state,
+            wifiStatus = wifiStatus,
+            onToggleWifi = { enabled -> controller.setTetheringEnabled(TetherType.WIFI, enabled) },
+            onToggleUsb = { enabled -> controller.setTetheringEnabled(TetherType.USB, enabled) },
+            onEditConfig = { showConfigDialog = true },
+            onCopyPassword = { pwd ->
+                val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                cb?.setPrimaryClip(ClipData.newPlainText("SoftAP Passphrase", pwd))
+                Toast.makeText(context, R.string.hotspot_passphrase_copied, Toast.LENGTH_SHORT).show()
+            }
+        )
+
+        HotspotUpstreamCard(
+            status = wifiStatus,
+            channels = uiState.channels,
+            onOpenPicker = { showUpstreamDialog = true }
+        )
+
+        ConnectedClientsCard(
+            state = state,
+            channels = uiState.channels,
+            onRefresh = { controller.refresh(includeConfig = true) },
+            onClientClick = { client -> selectedClientMac = client.mac }
+        )
+
+        val onlineMacs = remember(state.clients) { state.clients.mapTo(mutableSetOf()) { it.mac } }
+        val offlinePolicies = remember(state.savedPolicies, onlineMacs) {
+            state.savedPolicies.values.filter { it.mac !in onlineMacs }.sortedBy { it.mac }
+        }
+        if (offlinePolicies.isNotEmpty()) {
+            OfflinePoliciesCard(
+                policies = offlinePolicies,
+                channels = uiState.channels,
+                onRemove = { controller.removePolicy(it) },
+                onClearAll = { controller.clearAllPolicies() }
+            )
+        }
+    }
+
+    if (showConfigDialog && state.softApConfig != null) {
+        SoftApConfigDialog(
+            initial = state.softApConfig!!,
+            capabilities = state.softApCapabilities,
+            isSaving = state.isSavingConfig,
+            onDismiss = { showConfigDialog = false },
+            onSave = { updated ->
+                controller.saveSoftApConfig(updated)
+                showConfigDialog = false
+            }
+        )
+    }
+
+    if (showUpstreamDialog) {
+        HotspotUpstreamPickerDialog(
+            status = wifiStatus,
+            channels = uiState.channels,
+            supportsCellularData = uiState.env.supportsCellularData,
+            onSelect = { target ->
+                showUpstreamDialog = false
+                coroutineScope.launch { DualWifiManager.setHotspotUpstream(target) }
+            },
+            onDismiss = { showUpstreamDialog = false }
+        )
+    }
+
+    if (selectedClient != null) {
+        HotspotClientActionSheet(
+            client = selectedClient,
+            policy = state.savedPolicies[selectedClient.mac] ?: HotspotClientPolicy(mac = selectedClient.mac),
+            channels = uiState.channels,
+            onToggleBlock = { blocked -> controller.setClientBlocked(selectedClient.mac, blocked) },
+            onSelectRoute = { target -> controller.setClientRouteTarget(selectedClient.mac, target) },
+            onSaveAlias = { alias -> controller.setClientAlias(selectedClient.mac, alias) },
+            onDismiss = { selectedClientMac = null }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun TetheringControlCard(
+    state: HotspotManagementState,
+    wifiStatus: DualWifiStatus,
+    onToggleWifi: (Boolean) -> Unit,
+    onToggleUsb: (Boolean) -> Unit,
+    onEditConfig: () -> Unit,
+    onCopyPassword: (String) -> Unit
+) {
+    var showPassword by rememberSaveable { mutableStateOf(false) }
+    val wifiActive = state.wifiTetheringActive || wifiStatus.isHotspotEnabled
+
+    ElevatedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(
+                text = stringResource(R.string.hotspot_section_control),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+
+            // Wi-Fi Hotspot Switch
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Icon(
+                    painterResource(R.drawable.ic_symbol_wifi_tethering),
+                    contentDescription = null,
+                    tint = if (wifiActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(stringResource(R.string.hotspot_toggle_wifi_title), style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        text = stringResource(
+                            if (wifiActive) R.string.hotspot_toggle_wifi_on else R.string.hotspot_toggle_wifi_off
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (state.isTogglingWifi) {
+                    LoadingIndicator(modifier = Modifier.size(24.dp))
+                } else {
+                    Switch(checked = wifiActive, onCheckedChange = onToggleWifi)
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+            // USB Tethering Switch
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Icon(
+                    painterResource(R.drawable.ic_symbol_lan),
+                    contentDescription = null,
+                    tint = if (state.usbTetheringActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(stringResource(R.string.hotspot_toggle_usb_title), style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        text = stringResource(
+                            if (state.usbTetheringActive) R.string.hotspot_toggle_usb_on else R.string.hotspot_toggle_usb_off
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (state.isTogglingUsb) {
+                    LoadingIndicator(modifier = Modifier.size(24.dp))
+                } else {
+                    Switch(checked = state.usbTetheringActive, onCheckedChange = onToggleUsb)
+                }
+            }
+
+            if (state.tetheredInterfaces.isNotEmpty()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    state.tetheredInterfaces.forEach { entry ->
+                        val label = buildString {
+                            append(tetherTypeLabel(entry.type))
+                            append(" · ")
+                            append(entry.iface)
+                            if (entry.type == TetherType.WIFI && wifiStatus.hotspotBand != null) {
+                                append(" · ")
+                                append(wifiStatus.hotspotBand)
+                            }
+                            entry.ipv4Gateway?.let { append(" · $it") }
+                        }
+                        AssistChip(onClick = {}, label = { Text(label, style = MaterialTheme.typography.labelSmall) })
+                    }
+                }
+            }
+
+            if (state.bpfOffloadEnabled && state.activePolicyCount > 0) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f)
+                ) {
+                    Text(
+                        text = stringResource(R.string.hotspot_bpf_offload_active_note),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+            // SoftAP Config Summary
+            val config = state.softApConfig
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = stringResource(R.string.hotspot_config_summary_title),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                TextButton(onClick = onEditConfig, enabled = config != null && !state.isSavingConfig) {
+                    Text(stringResource(R.string.hotspot_config_edit_btn))
+                }
+            }
+
+            if (config == null) {
+                Text(
+                    text = stringResource(R.string.hotspot_config_loading),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "${config.ssid} · ${bandSummary(config.bands)} · ${securityLabel(config.securityType)}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium
+                    )
+                    if (config.securityType != SoftApConfig.SECURITY_OPEN && config.passphrase.isNotEmpty()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = if (showPassword) config.passphrase else "•".repeat(config.passphrase.length.coerceAtMost(12)),
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.clickable { showPassword = !showPassword }
+                            )
+                            TextButton(
+                                onClick = { showPassword = !showPassword },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                            ) {
+                                Text(
+                                    stringResource(
+                                        if (showPassword) R.string.hotspot_action_hide else R.string.hotspot_action_show
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+                            IconButton(
+                                onClick = { onCopyPassword(config.passphrase) },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    painterResource(R.drawable.ic_symbol_content_copy),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HotspotUpstreamCard(
+    status: DualWifiStatus,
+    channels: List<NetworkChannel>,
+    onOpenPicker: () -> Unit
+) {
+    val waitingMismatch = status.isHotspotEnabled &&
+        status.hotspotHookState == HotspotHookState.LOADED &&
+        isHotspotUpstreamWaiting(status.hotspotUpstreamTarget, status.hotspotUpstreamActive, channels)
+    val hookError = status.hotspotHookState != HotspotHookState.LOADED
+
+    ElevatedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.dual_wifi_hotspot_upstream_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = stringResource(R.string.ui_hotspot_configured_upstream) + ": " +
+                            hotspotUpstreamLabel(status.hotspotUpstreamTarget, channels),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (status.isHotspotEnabled && status.hotspotUpstreamActive != "none") {
+                        Text(
+                            text = stringResource(R.string.dual_wifi_hotspot_upstream_active, status.hotspotUpstreamActive),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+                FilledTonalButton(onClick = onOpenPicker, enabled = !status.isHotspotSwitching) {
+                    Text(stringResource(R.string.topology_action_hotspot_upstream))
+                }
+            }
+
+            if (hookError || waitingMismatch) {
+                val warnText = when {
+                    hookError -> stringResource(
+                        when (status.hotspotHookState) {
+                            HotspotHookState.VERSION_MISMATCH -> R.string.dual_wifi_hotspot_upstream_hook_old
+                            HotspotHookState.NOT_LOADED -> R.string.dual_wifi_hotspot_upstream_hook_warning
+                            else -> R.string.dual_wifi_hotspot_upstream_hook_unknown
+                        }
+                    )
+                    else -> stringResource(R.string.dual_wifi_hotspot_upstream_waiting)
+                }
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f)
+                ) {
+                    Text(
+                        text = warnText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun ConnectedClientsCard(
+    state: HotspotManagementState,
+    channels: List<NetworkChannel>,
+    onRefresh: () -> Unit,
+    onClientClick: (HotspotClient) -> Unit
+) {
+    ElevatedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = stringResource(R.string.hotspot_clients_title, state.clients.size),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                IconButton(onClick = onRefresh, enabled = !state.isRefreshing) {
+                    if (state.isRefreshing) {
+                        LoadingIndicator(modifier = Modifier.size(20.dp))
+                    } else {
+                        Icon(painterResource(R.drawable.ic_symbol_refresh), contentDescription = null)
+                    }
+                }
+            }
+
+            if (state.tetheredInterfaces.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.hotspot_clients_inactive_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else if (state.clients.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.hotspot_clients_empty),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                state.clients.forEachIndexed { idx, client ->
+                    if (idx > 0) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                    }
+                    HotspotClientRow(
+                        client = client,
+                        policy = state.savedPolicies[client.mac],
+                        channels = channels,
+                        onClick = { onClientClick(client) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HotspotClientRow(
+    client: HotspotClient,
+    policy: HotspotClientPolicy?,
+    channels: List<NetworkChannel>,
+    onClick: () -> Unit
+) {
+    val context = LocalContext.current
+    val title = policy?.alias?.takeIf { it.isNotBlank() }
+        ?: client.hostname?.takeIf { it.isNotBlank() }
+        ?: stringResource(R.string.hotspot_client_unknown_name)
+
+    val subtitle = buildString {
+        append(client.ipv4 ?: stringResource(R.string.hotspot_client_no_ipv4))
+        if (client.ipv6Addresses.isNotEmpty()) {
+            append(" (+${client.ipv6Addresses.size} IPv6)")
+        }
+        append(" · ")
+        append(client.mac)
+    }
+
+    val meta = buildString {
+        append(tetherTypeLabel(client.tetherType))
+        append(" (").append(client.iface).append(")")
+        client.signalDbm?.let { append(" · ${it} dBm") }
+        client.txBitrateMbps?.let { append(" · ${it.toInt()} Mbps") }
+        if (!client.isOnline) {
+            append(" · ").append(stringResource(R.string.hotspot_client_offline_tag))
+        }
+    }
+
+    val badgeLabel: String
+    val badgeContainer: androidx.compose.ui.graphics.Color
+    val badgeContent: androidx.compose.ui.graphics.Color
+    when {
+        policy?.blocked == true -> {
+            badgeLabel = stringResource(R.string.hotspot_client_badge_blocked)
+            badgeContainer = MaterialTheme.colorScheme.errorContainer
+            badgeContent = MaterialTheme.colorScheme.onErrorContainer
+        }
+        policy != null && policy.routeTarget.isNotBlank() && policy.routeTarget != "default" -> {
+            val ch = channels.firstOrNull {
+                it.interfaceName.equals(policy.routeTarget, true) || it.id.equals(policy.routeTarget, true)
+            }
+            val targetLabel = if (ch != null) NetworkUtils.channelLabel(context, ch) else policy.routeTarget
+            badgeLabel = stringResource(R.string.hotspot_client_badge_routed, targetLabel)
+            badgeContainer = MaterialTheme.colorScheme.primaryContainer
+            badgeContent = MaterialTheme.colorScheme.onPrimaryContainer
+        }
+        else -> {
+            badgeLabel = stringResource(R.string.hotspot_client_badge_default)
+            badgeContainer = MaterialTheme.colorScheme.surfaceContainerHighest
+            badgeContent = MaterialTheme.colorScheme.onSurfaceVariant
+        }
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = meta,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Surface(shape = RoundedCornerShape(10.dp), color = badgeContainer) {
+            Text(
+                text = badgeLabel,
+                style = MaterialTheme.typography.labelSmall,
+                color = badgeContent,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun OfflinePoliciesCard(
+    policies: List<HotspotClientPolicy>,
+    channels: List<NetworkChannel>,
+    onRemove: (String) -> Unit,
+    onClearAll: () -> Unit
+) {
+    val context = LocalContext.current
+    ElevatedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = stringResource(R.string.hotspot_offline_policies_title, policies.size),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold
+                )
+                TextButton(onClick = onClearAll) {
+                    Text(stringResource(R.string.hotspot_clear_all_policies))
+                }
+            }
+            policies.forEach { policy ->
+                val desc = buildList {
+                    if (policy.blocked) add(stringResource(R.string.hotspot_client_badge_blocked))
+                    if (policy.routeTarget.isNotBlank() && policy.routeTarget != "default") {
+                        val ch = channels.firstOrNull {
+                            it.interfaceName.equals(policy.routeTarget, true) || it.id.equals(policy.routeTarget, true)
+                        }
+                        val label = if (ch != null) NetworkUtils.channelLabel(context, ch) else policy.routeTarget
+                        add(stringResource(R.string.hotspot_client_badge_routed, label))
+                    }
+                }.joinToString(" · ")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = policy.alias.ifBlank { policy.mac },
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Text(
+                            text = "${policy.mac}${if (desc.isNotEmpty()) " · $desc" else ""}",
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(onClick = { onRemove(policy.mac) }) {
+                        Icon(painterResource(R.drawable.ic_symbol_delete), contentDescription = null)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SoftApConfigDialog(
+    initial: SoftApConfig,
+    capabilities: com.multiroute.hotspot.SoftApCapabilities,
+    isSaving: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (SoftApConfig) -> Unit
+) {
+    var ssid by rememberSaveable { mutableStateOf(initial.ssid) }
+    var passphrase by rememberSaveable { mutableStateOf(initial.passphrase) }
+    var securityType by rememberSaveable { mutableIntStateOf(initial.securityType) }
+    var bandSelection by rememberSaveable {
+        mutableIntStateOf(
+            when {
+                initial.bands.size > 1 -> 99
+                initial.bands.firstOrNull() == SoftApConfig.BAND_ANY_2_5 -> SoftApConfig.BAND_ANY_2_5
+                initial.bands.firstOrNull() == SoftApConfig.BAND_5GHZ -> SoftApConfig.BAND_5GHZ
+                else -> SoftApConfig.BAND_2GHZ
+            }
+        )
+    }
+    var hiddenSsid by rememberSaveable { mutableStateOf(initial.hiddenSsid) }
+    var autoShutdown by rememberSaveable { mutableStateOf(initial.autoShutdownEnabled) }
+    var maxClientsText by rememberSaveable { mutableStateOf(initial.maxNumberOfClients.toString()) }
+
+    val securityOptions = buildList {
+        add(SoftApConfig.SECURITY_OPEN to stringResource(R.string.hotspot_config_sec_open))
+        add(SoftApConfig.SECURITY_WPA2_PSK to stringResource(R.string.hotspot_config_sec_wpa2))
+        if (capabilities.wpa3Supported || initial.securityType == SoftApConfig.SECURITY_WPA3_SAE_TRANSITION) {
+            add(SoftApConfig.SECURITY_WPA3_SAE_TRANSITION to stringResource(R.string.hotspot_config_sec_wpa3_trans))
+        }
+        if (capabilities.wpa3Supported || initial.securityType == SoftApConfig.SECURITY_WPA3_SAE) {
+            add(SoftApConfig.SECURITY_WPA3_SAE to stringResource(R.string.hotspot_config_sec_wpa3))
+        }
+    }
+
+    val bandOptions = buildList {
+        add(SoftApConfig.BAND_2GHZ to stringResource(R.string.hotspot_config_band_24))
+        add(SoftApConfig.BAND_5GHZ to stringResource(R.string.hotspot_config_band_5))
+        add(SoftApConfig.BAND_ANY_2_5 to stringResource(R.string.hotspot_config_band_any_25))
+        if (capabilities.bridgedApSupported || initial.bands.size > 1) {
+            add(99 to stringResource(R.string.hotspot_config_band_bridged_25))
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.hotspot_config_dialog_title)) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = ssid,
+                    onValueChange = { ssid = it },
+                    label = { Text(stringResource(R.string.hotspot_config_ssid_label)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Text(stringResource(R.string.hotspot_config_security_label), style = MaterialTheme.typography.labelLarge)
+                securityOptions.forEach { (secVal, secLabel) ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .selectable(securityType == secVal, role = Role.RadioButton) { securityType = secVal }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(selected = securityType == secVal, onClick = null)
+                        Text(secLabel, modifier = Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+
+                if (securityType != SoftApConfig.SECURITY_OPEN) {
+                    OutlinedTextField(
+                        value = passphrase,
+                        onValueChange = { passphrase = it },
+                        label = { Text(stringResource(R.string.hotspot_config_passphrase_label)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                Text(stringResource(R.string.hotspot_config_band_label), style = MaterialTheme.typography.labelLarge)
+                bandOptions.forEach { (bVal, bLabel) ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .selectable(bandSelection == bVal, role = Role.RadioButton) { bandSelection = bVal }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(selected = bandSelection == bVal, onClick = null)
+                        Text(bLabel, modifier = Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+
+                OutlinedTextField(
+                    value = maxClientsText,
+                    onValueChange = { input -> maxClientsText = input.filter { it.isDigit() } },
+                    label = { Text(stringResource(R.string.hotspot_config_max_clients_label)) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(stringResource(R.string.hotspot_config_hidden_ssid), style = MaterialTheme.typography.bodyMedium)
+                    Switch(checked = hiddenSsid, onCheckedChange = { hiddenSsid = it })
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(stringResource(R.string.hotspot_config_auto_shutdown), style = MaterialTheme.typography.bodyMedium)
+                    Switch(checked = autoShutdown, onCheckedChange = { autoShutdown = it })
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = !isSaving,
+                onClick = {
+                    val bands = when (bandSelection) {
+                        99 -> if (initial.bands.size > 1) initial.bands else listOf(SoftApConfig.BAND_2GHZ, SoftApConfig.BAND_5GHZ)
+                        SoftApConfig.BAND_ANY_2_5 -> listOf(SoftApConfig.BAND_ANY_2_5)
+                        SoftApConfig.BAND_5GHZ -> listOf(SoftApConfig.BAND_5GHZ)
+                        else -> listOf(SoftApConfig.BAND_2GHZ)
+                    }
+                    onSave(
+                        initial.copy(
+                            ssid = ssid,
+                            passphrase = if (securityType == SoftApConfig.SECURITY_OPEN) "" else passphrase,
+                            securityType = securityType,
+                            bands = bands,
+                            hiddenSsid = hiddenSsid,
+                            autoShutdownEnabled = autoShutdown,
+                            maxNumberOfClients = maxClientsText.toIntOrNull()?.coerceIn(0, 64) ?: 0
+                        )
+                    )
+                }
+            ) {
+                Text(stringResource(android.R.string.ok))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(android.R.string.cancel)) }
+        }
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HotspotClientActionSheet(
+    client: HotspotClient,
+    policy: HotspotClientPolicy,
+    channels: List<NetworkChannel>,
+    onToggleBlock: (Boolean) -> Unit,
+    onSelectRoute: (String) -> Unit,
+    onSaveAlias: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    var aliasInput by remember(client.mac, policy.alias) { mutableStateOf(policy.alias) }
+    val physicalChannels = remember(channels) {
+        channels.filter { it.isHotspotUpstream() }.distinctBy { it.interfaceName }
+    }
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 8.dp)
+                .navigationBarsPadding(),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = "${stringResource(R.string.hotspot_client_action_title)} · ${client.ipv4 ?: client.mac}",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = "${client.hostname ?: stringResource(R.string.hotspot_client_unknown_name)} (${client.mac})",
+                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            OutlinedTextField(
+                value = aliasInput,
+                onValueChange = { aliasInput = it },
+                label = { Text(stringResource(R.string.hotspot_client_alias_label)) },
+                placeholder = { Text(stringResource(R.string.hotspot_client_alias_placeholder)) },
+                singleLine = true,
+                trailingIcon = {
+                    if (aliasInput != policy.alias) {
+                        TextButton(onClick = { onSaveAlias(aliasInput) }) {
+                            Text(stringResource(android.R.string.ok))
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(stringResource(R.string.hotspot_client_block_title), style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        stringResource(R.string.hotspot_client_block_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(checked = policy.blocked, onCheckedChange = onToggleBlock)
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+            Text(
+                text = stringResource(R.string.hotspot_client_route_title),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary
+            )
+
+            val isDefaultSelected = policy.routeTarget.isBlank() || policy.routeTarget == "default"
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .selectable(isDefaultSelected, role = Role.RadioButton) { onSelectRoute("default") }
+                    .padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                RadioButton(selected = isDefaultSelected, onClick = null)
+                Text(
+                    stringResource(R.string.hotspot_client_route_follow),
+                    modifier = Modifier.padding(start = 10.dp),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+
+            physicalChannels.forEach { channel ->
+                val targetValue = if (channel.subscriptionId > 0) {
+                    HotspotUpstreamPolicy.subscriptionTarget(channel.subscriptionId)
+                } else {
+                    channel.interfaceName
+                }
+                val selected = policy.routeTarget.equals(targetValue, ignoreCase = true) ||
+                    policy.routeTarget.equals(channel.interfaceName, ignoreCase = true)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .selectable(selected, role = Role.RadioButton) { onSelectRoute(targetValue) }
+                        .padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RadioButton(selected = selected, onClick = null)
+                    Text(
+                        text = NetworkUtils.channelLabel(context, channel),
+                        modifier = Modifier.padding(start = 10.dp),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+        }
+    }
+}
+
+@Composable
+private fun HotspotUpstreamPickerDialog(
+    status: DualWifiStatus,
+    channels: List<NetworkChannel>,
+    supportsCellularData: Boolean,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val primaryConnected = !status.primarySsid.isNullOrBlank()
+    val options = remember(
+        channels,
+        status.hotspotUpstreamTarget,
+        supportsCellularData,
+        primaryConnected,
+        status.secondaryConnected
+    ) {
+        buildHotspotUpstreamOptions(
+            channels = channels,
+            currentTarget = status.hotspotUpstreamTarget,
+            supportsCellularData = supportsCellularData,
+            primaryConnected = primaryConnected,
+            secondaryConnected = status.secondaryConnected
+        )
+    }
+    val hasSpecificCellular = options.count {
+        it.channel?.transportType.equals("cellular", ignoreCase = true)
+    } > 1
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.ui_hotspot_upstream_picker)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                options.forEach { opt ->
+                    val selected = isHotspotTargetSelected(opt.target, status.hotspotUpstreamTarget, hasSpecificCellular)
+                    val label = when {
+                        opt.isDefault -> stringResource(R.string.dual_wifi_hotspot_upstream_default)
+                        opt.channel != null -> NetworkUtils.channelLabel(context, opt.channel)
+                        opt.isStandbyCellular -> stringResource(R.string.ui_hotspot_upstream_standby_cellular)
+                        else -> hotspotUpstreamLabel(opt.target, channels)
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .selectable(selected, role = Role.RadioButton) { onSelect(opt.target) }
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(selected = selected, onClick = null)
+                        Text(label, modifier = Modifier.padding(start = 10.dp), style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(android.R.string.cancel)) }
+        }
+    )
+}
+
+@Composable
+private fun tetherTypeLabel(type: TetherType): String = when (type) {
+    TetherType.WIFI -> stringResource(R.string.hotspot_tether_type_wifi)
+    TetherType.USB -> stringResource(R.string.hotspot_tether_type_usb)
+    TetherType.BLUETOOTH -> stringResource(R.string.hotspot_tether_type_bt)
+    TetherType.ETHERNET -> stringResource(R.string.hotspot_tether_type_eth)
+}
+
+@Composable
+private fun securityLabel(securityType: Int): String = when (securityType) {
+    SoftApConfig.SECURITY_OPEN -> stringResource(R.string.hotspot_config_sec_open)
+    SoftApConfig.SECURITY_WPA3_SAE_TRANSITION -> stringResource(R.string.hotspot_config_sec_wpa3_trans)
+    SoftApConfig.SECURITY_WPA3_SAE -> stringResource(R.string.hotspot_config_sec_wpa3)
+    else -> stringResource(R.string.hotspot_config_sec_wpa2)
+}
+
+private fun bandSummary(bands: List<Int>): String = when {
+    bands.size > 1 -> "2.4 + 5 GHz"
+    bands.firstOrNull() == SoftApConfig.BAND_ANY_2_5 -> "2.4 / 5 GHz"
+    bands.firstOrNull() == SoftApConfig.BAND_5GHZ -> "5 GHz"
+    bands.firstOrNull() == SoftApConfig.BAND_6GHZ -> "6 GHz"
+    else -> "2.4 GHz"
+}
