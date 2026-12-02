@@ -596,4 +596,84 @@ class ScenarioEngineTest {
         )
         assertTrue(withVpn.hasVpn)
     }
+
+    @Test
+    fun testCountBackgroundReactivePlansFiltersInactiveAndManualProfiles() {
+        val disabledSsid = ScenarioProfile("d", "Disabled", enabled = false, trigger = ScenarioTrigger.SsidMatch(listOf("Home")))
+        val manualOnly = ScenarioProfile("m", "Manual", enabled = true, trigger = ScenarioTrigger.Manual)
+        val standingAlways = ScenarioProfile("a", "Always", enabled = true, trigger = ScenarioTrigger.Always, overrides = mapOf("app" to "wlan0"))
+        val vpnAlways = ScenarioProfile(
+            "va", "VpnAlways", enabled = true, trigger = ScenarioTrigger.Always,
+            vpnCondition = com.multiroute.model.ScenarioVpnCondition.CONNECTED
+        )
+        val symbolicAlways = ScenarioProfile(
+            "sa", "SymAlways", enabled = true, trigger = ScenarioTrigger.Always,
+            overrides = mapOf("app" to ScenarioEngine.symbolicSsid("Home"))
+        )
+        val ssidMatch = ScenarioProfile("s", "Ssid", enabled = true, trigger = ScenarioTrigger.SsidMatch(listOf("Home")))
+        val linkCount = ScenarioProfile("l", "Links", enabled = true, trigger = ScenarioTrigger.WifiLinkCount(min = 2))
+        val cellularOnly = ScenarioProfile("c", "Cell", enabled = true, trigger = ScenarioTrigger.CellularOnly)
+
+        val inactiveSet = listOf(disabledSsid, manualOnly, standingAlways)
+        assertEquals(
+            0,
+            ScenarioEngine.countBackgroundReactivePlans(
+                profiles = inactiveSet,
+                baseTargets = listOf("wlan0"),
+                mode = ScenarioEngine.SelectionMode.AUTOMATIC
+            )
+        )
+
+        val mixedSet = inactiveSet + listOf(vpnAlways, symbolicAlways, ssidMatch, linkCount, cellularOnly)
+        assertEquals(
+            5,
+            ScenarioEngine.countBackgroundReactivePlans(
+                profiles = mixedSet,
+                baseTargets = listOf("wlan0"),
+                mode = ScenarioEngine.SelectionMode.AUTOMATIC
+            )
+        )
+
+        // Paused routing suppresses all background wakeups even when reactive plans exist.
+        assertEquals(
+            0,
+            ScenarioEngine.countBackgroundReactivePlans(
+                profiles = mixedSet,
+                baseTargets = listOf("sim_1"),
+                mode = ScenarioEngine.SelectionMode.AUTOMATIC,
+                routingPaused = true,
+                isDynamicTarget = { it.startsWith("sim_") || ScenarioEngine.isSymbolicChannel(it) }
+            )
+        )
+
+        // Disabled scenario mode ignores profiles, but still counts dynamic SIM base targets.
+        assertEquals(
+            0,
+            ScenarioEngine.countBackgroundReactivePlans(
+                profiles = mixedSet,
+                baseTargets = listOf("wlan0"),
+                mode = ScenarioEngine.SelectionMode.DISABLED
+            )
+        )
+        assertEquals(
+            1,
+            ScenarioEngine.countBackgroundReactivePlans(
+                profiles = mixedSet,
+                baseTargets = listOf("sim_1", "wlan0"),
+                mode = ScenarioEngine.SelectionMode.DISABLED,
+                isDynamicTarget = { it.startsWith("sim_") || ScenarioEngine.isSymbolicChannel(it) }
+            )
+        )
+
+        // Manual mode counts only pinned, enabled profiles that carry dynamic targets.
+        assertEquals(
+            1,
+            ScenarioEngine.countBackgroundReactivePlans(
+                profiles = mixedSet,
+                baseTargets = emptyList(),
+                mode = ScenarioEngine.SelectionMode.MANUAL,
+                manualIds = setOf("a", "sa", "s")
+            )
+        )
+    }
 }

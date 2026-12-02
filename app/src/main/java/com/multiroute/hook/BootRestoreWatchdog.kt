@@ -86,6 +86,7 @@ internal class BootRestoreWatchdog(
     private var slaTopologyResync: (() -> Unit)? = null
 
     private val wifiAdbTracker = HookPolicyHelpers.WifiAdbTransitionTracker<Network>()
+    private val linkStateTracker = HookPolicyHelpers.LinkStateFingerprintTracker<Network>()
     private val adbTriggerConfig = HookPolicyHelpers.AdbTriggerConfigStore()
 
     fun schedule() {
@@ -301,12 +302,6 @@ internal class BootRestoreWatchdog(
             val context = SystemServerEnv.systemContext() ?: return
             val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
 
-            fun extractRawSsid(capabilities: NetworkCapabilities): String? {
-                val info = if (Build.VERSION.SDK_INT >= 29) capabilities.transportInfo as? WifiInfo else null
-                @Suppress("DEPRECATION")
-                return info?.ssid ?: (context.getSystemService(Context.WIFI_SERVICE) as? WifiManager)?.connectionInfo?.ssid
-            }
-
             fun onWifiCapabilities(network: Network, capabilities: NetworkCapabilities) {
                 val unlocked = runCatching { context.getSystemService(UserManager::class.java)?.isUserUnlocked == true }
                     .getOrDefault(false)
@@ -314,7 +309,7 @@ internal class BootRestoreWatchdog(
                 val config = adbTriggerConfig.snapshot()
                 val matchedSsid = wifiAdbTracker.onCapabilities(
                     network = network,
-                    rawSsid = extractRawSsid(capabilities),
+                    rawSsid = extractRawSsid(context, capabilities),
                     unlocked = unlocked,
                     nowMs = System.currentTimeMillis()
                 ) { ssid ->
@@ -372,15 +367,42 @@ internal class BootRestoreWatchdog(
         try {
             val context = SystemServerEnv.systemContext() ?: return
             val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
-            val callback = object : ConnectivityManager.NetworkCallback() {
-                override fun onAvailable(network: Network) = onLinkTopologyChanged()
-                override fun onLost(network: Network) = onLinkTopologyChanged()
-                override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) =
+            val onCaps: (Network, NetworkCapabilities) -> Unit = { network, capabilities ->
+                if (linkStateTracker.onCapabilities(network, buildCapabilityKey(context, capabilities))) {
                     onLinkChanged()
-                override fun onLinkPropertiesChanged(
-                    network: Network,
-                    linkProperties: LinkProperties
-                ) = onLinkChanged()
+                }
+            }
+            val onProps: (Network, LinkProperties) -> Unit = { network, linkProperties ->
+                if (linkStateTracker.onLinkProperties(network, linkProperties.interfaceName)) {
+                    onLinkChanged()
+                }
+            }
+            val onLoss: (Network) -> Unit = { network ->
+                linkStateTracker.onLost(network)
+                onLinkTopologyChanged()
+            }
+            val callback = if (Build.VERSION.SDK_INT >= 31) {
+                object : ConnectivityManager.NetworkCallback(FLAG_INCLUDE_LOCATION_INFO) {
+                    override fun onAvailable(network: Network) = onLinkTopologyChanged()
+                    override fun onLost(network: Network) = onLoss(network)
+                    override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) =
+                        onCaps(network, capabilities)
+                    override fun onLinkPropertiesChanged(
+                        network: Network,
+                        linkProperties: LinkProperties
+                    ) = onProps(network, linkProperties)
+                }
+            } else {
+                object : ConnectivityManager.NetworkCallback() {
+                    override fun onAvailable(network: Network) = onLinkTopologyChanged()
+                    override fun onLost(network: Network) = onLoss(network)
+                    override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) =
+                        onCaps(network, capabilities)
+                    override fun onLinkPropertiesChanged(
+                        network: Network,
+                        linkProperties: LinkProperties
+                    ) = onProps(network, linkProperties)
+                }
             }
             cm.registerNetworkCallback(
                 NetworkRequest.Builder()
@@ -520,6 +542,22 @@ internal class BootRestoreWatchdog(
      * depend on the current links, so there is nothing to re-evaluate and the app may stay asleep. The
      * debounce is needed because one transition produces several callbacks.
      */
+    private fun extractRawSsid(context: Context, capabilities: NetworkCapabilities): String? {
+        val info = if (Build.VERSION.SDK_INT >= 29) capabilities.transportInfo as? WifiInfo else null
+        @Suppress("DEPRECATION")
+        return info?.ssid ?: (context.getSystemService(Context.WIFI_SERVICE) as? WifiManager)?.connectionInfo?.ssid
+    }
+
+    private fun buildCapabilityKey(context: Context, capabilities: NetworkCapabilities): String {
+        val wifi = capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+        val cell = capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+        val vpn = capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+        val inet = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        val validated = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        val ssid = if (wifi) extractRawSsid(context, capabilities).orEmpty() else ""
+        return "$wifi|$cell|$vpn|$inet|$validated|$ssid"
+    }
+
     private fun hasQcomSlaActive(): Boolean =
         SystemServerEnv.readSystemProperty("vendor.sla.enabled") == "1" ||
             SystemServerEnv.readSystemProperty("init.svc.slad") == "running"

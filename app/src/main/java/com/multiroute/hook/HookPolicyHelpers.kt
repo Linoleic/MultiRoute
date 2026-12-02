@@ -218,4 +218,33 @@ internal object HookPolicyHelpers {
         @Synchronized
         fun snapshot(): AdbTriggerConfig = config
     }
+
+    /**
+     * Tracks per-network coarse topology/capability fingerprints so RSSI, bandwidth-estimate, and
+     * IPv6 RA lifetime refreshes do not trigger spurious scenario wakeups.
+     */
+    class LinkStateFingerprintTracker<K> {
+        private val capKeys = HashMap<K, String>()
+        private val ifaces = HashMap<K, String?>()
+
+        @Synchronized
+        fun onCapabilities(network: K, capabilityKey: String): Boolean {
+            val previous = capKeys.put(network, capabilityKey)
+            return previous != capabilityKey
+        }
+
+        @Synchronized
+        fun onLinkProperties(network: K, interfaceName: String?): Boolean {
+            if (ifaces.containsKey(network) && ifaces[network] == interfaceName) return false
+            ifaces[network] = interfaceName
+            return true
+        }
+
+        @Synchronized
+        fun onLost(network: K): Boolean {
+            val hadCap = capKeys.remove(network) != null
+            val hadIface = ifaces.remove(network) != null
+            return hadCap || hadIface
+        }
+    }
 }

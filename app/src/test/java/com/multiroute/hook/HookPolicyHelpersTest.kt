@@ -256,6 +256,25 @@ class HookPolicyHelpersTest {
         assertTrue(HookPolicyHelpers.shouldTriggerVpnSync(setOf("tun0"), emptySet(), hasScenarioPlans = false, hasQcomSla = true))
     }
 
+    @Test
+    fun linkStateFingerprintTrackerSuppressesDuplicateCapabilitiesAndLinkProperties() {
+        val tracker = HookPolicyHelpers.LinkStateFingerprintTracker<Int>()
+
+        assertTrue(tracker.onCapabilities(100, "true|false|false|true|true|Home"))
+        assertFalse(tracker.onCapabilities(100, "true|false|false|true|true|Home"))
+        assertTrue(tracker.onCapabilities(100, "true|false|false|true|false|Home"))
+        assertTrue(tracker.onCapabilities(100, "true|false|false|true|false|Work"))
+
+        assertTrue(tracker.onLinkProperties(100, "wlan0"))
+        assertFalse(tracker.onLinkProperties(100, "wlan0"))
+        assertTrue(tracker.onLinkProperties(100, "wlan1"))
+
+        assertTrue(tracker.onLost(100))
+        assertFalse(tracker.onLost(100))
+        assertTrue(tracker.onCapabilities(100, "true|false|false|true|false|Work"))
+        assertTrue(tracker.onLinkProperties(100, "wlan1"))
+    }
+
     private class Vpn
 
     private class StubVpnManagerService {

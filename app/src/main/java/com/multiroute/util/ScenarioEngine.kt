@@ -269,4 +269,35 @@ object ScenarioEngine {
             profile.copy(priority = (index + 1) * 10)
         }
     }
+
+    /**
+     * Counts configured targets/profiles that genuinely depend on background link transitions.
+     * Disabled profiles, unpinned manual profiles, or standing Always profiles with no VPN or
+     * dynamic-target dependency do not need background wakeups on link changes.
+     */
+    fun countBackgroundReactivePlans(
+        profiles: List<ScenarioProfile>,
+        baseTargets: Collection<String>,
+        mode: SelectionMode,
+        manualIds: Set<String> = emptySet(),
+        routingPaused: Boolean = false,
+        isDynamicTarget: (String) -> Boolean = ::isSymbolicChannel
+    ): Int {
+        if (routingPaused) return 0
+        val dynamicBaseCount = baseTargets.count(isDynamicTarget)
+        val reactiveProfileCount = when (mode) {
+            SelectionMode.DISABLED -> 0
+            SelectionMode.MANUAL -> profiles.count { profile ->
+                profile.enabled && profile.id in manualIds && profile.overrides.values.any(isDynamicTarget)
+            }
+            SelectionMode.AUTOMATIC -> profiles.count { profile ->
+                if (!profile.enabled) return@count false
+                val linkDependentTrigger = profile.trigger !is ScenarioTrigger.Manual &&
+                    profile.trigger !is ScenarioTrigger.Always
+                val vpnDependent = profile.vpnCondition != ScenarioVpnCondition.ANY
+                linkDependentTrigger || vpnDependent || profile.overrides.values.any(isDynamicTarget)
+            }
+        }
+        return dynamicBaseCount + reactiveProfileCount
+    }
 }

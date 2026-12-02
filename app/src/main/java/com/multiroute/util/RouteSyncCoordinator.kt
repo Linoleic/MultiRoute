@@ -428,8 +428,14 @@ internal class RouteSyncCoordinator(
                 "] scenario=${scenario.activeNames.ifEmpty { listOf("-") }.joinToString("+")}"
         )
 
-        val scenarioPlanCount = profiles.size +
-            baseUidRules.values.count { CellularTargets.isSim(it) }
+        val scenarioPlanCount = ScenarioEngine.countBackgroundReactivePlans(
+            profiles = profiles,
+            baseTargets = baseUidRules.values,
+            mode = ScenarioStore.getMode(context),
+            manualIds = ScenarioStore.getManualIds(context),
+            routingPaused = ScenarioStore.isRoutingPaused(context),
+            isDynamicTarget = { CellularTargets.isSim(it) || ScenarioEngine.isSymbolicChannel(it) }
+        )
         shell.executeCommand(
             if (scenarioPlanCount > 0) {
                 "printf '%s\\n' '$scenarioPlanCount' > ${RouteRuleBuilder.SCENARIO_PLAN_MARKER}.tmp && " +
