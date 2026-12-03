@@ -38,6 +38,12 @@ fun CellularControlCard(uiState: MainUiState, viewModel: MainScreenViewModel, ob
         }
     }
     val secondary = controlState.subscriptions.singleOrNull { !it.isDefault }
+    val secondaryPresent = secondary != null && (
+        secondary.networks.isNotEmpty() || uiState.channels.any { channel ->
+            channel.transportType == "cellular" && !channel.isHotspot &&
+                secondary.key != null && secondary.key == channel.subscriptionKey
+        }
+    )
     val secondaryOnline = secondary?.networks?.values?.any { iface -> uiState.channels.any {
         it.interfaceName == iface && it.transportType == "cellular" && it.isValidated
     } } == true
@@ -112,8 +118,11 @@ fun CellularControlCard(uiState: MainUiState, viewModel: MainScreenViewModel, ob
                                 secondary.slot,
                                 secondary.carrier,
                                 stringResource(
-                                    if (controlState.mode != 0) R.string.cellular_state_enabled
-                                    else R.string.cellular_state_disabled
+                                    when {
+                                        controlState.mode == 0 -> R.string.cellular_state_disabled
+                                        secondaryPresent -> R.string.cellular_state_enabled
+                                        else -> R.string.cellular_state_waiting
+                                    }
                                 )
                             ),
                             style = MaterialTheme.typography.bodySmall,

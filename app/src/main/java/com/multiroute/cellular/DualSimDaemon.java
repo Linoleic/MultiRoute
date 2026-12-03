@@ -22,6 +22,15 @@ public final class DualSimDaemon {
     // TelephonyIntents hidden framework broadcast; verified against this device's framework DEX.
     private static final String DEFAULT_DATA_CHANGED =
             "android.intent.action.ACTION_DEFAULT_DATA_SUBSCRIPTION_CHANGED";
+    private static final String CARRIER_CONFIG_CHANGED =
+            "android.telephony.action.CARRIER_CONFIG_CHANGED";
+    private static final String EXTRA_SUBSCRIPTION_INDEX =
+            "android.telephony.extra.SUBSCRIPTION_INDEX";
+    private static final int CMD_STOP = 1;
+    private static final int CMD_REARM = 2;
+    private static final int REPLY_OK = 1;
+    private static final int REPLY_ALREADY_ONLINE = 2;
+    static final String REARM_PREFIX = "MULTIROUTE_DUALSIM_REARM=";
 
     private static final class Session {
         final Context context;
@@ -30,19 +39,31 @@ public final class DualSimDaemon {
         final Runnable prepareRequest;
         final Handler handler = new Handler(Looper.getMainLooper());
         final java.util.ArrayList<ConnectivityManager.NetworkCallback> callbacks = new java.util.ArrayList<>();
+        final java.util.Set<Network> availableNetworks = new java.util.HashSet<>();
         int primary = -1, secondary = -1;
+        int requestGeneration = 0;
+        int refreshRetryAttempt = 0;
+        int rearmAttempt = 0;
+        boolean refreshRetryScheduled = false;
+        boolean rearmScheduled = false;
         volatile boolean closed;
         final SubscriptionManager subscriptions;
         boolean subscriptionListenerRegistered, receiverRegistered;
-        final Runnable refreshTask = this::refreshSubscriptions;
+        final Runnable refreshTask = () -> refreshSubscriptions(false);
+        final Runnable rearmTask = this::checkAndRearmIfOffline;
+        final Runnable carrierConfigRearmTask = this::onCarrierConfigSettle;
         final SubscriptionManager.OnSubscriptionsChangedListener subscriptionListener =
                 new SubscriptionManager.OnSubscriptionsChangedListener() {
                     @Override public void onSubscriptionsChanged() { scheduleRefresh(); }
                 };
         final BroadcastReceiver defaultDataReceiver = new BroadcastReceiver() {
             @Override public void onReceive(Context ignored, Intent intent) {
-                if (DEFAULT_DATA_CHANGED.equals(intent.getAction())) {
+                if (intent == null) return;
+                String action = intent.getAction();
+                if (DEFAULT_DATA_CHANGED.equals(action)) {
                     scheduleRefresh();
+                } else if (CARRIER_CONFIG_CHANGED.equals(action)) {
+                    onCarrierConfigChanged(intent);
                 }
             }
         };
@@ -55,6 +76,8 @@ public final class DualSimDaemon {
             // Block delayed refreshes and network callbacks before releasing any resources.
             synchronized (callbacks) {
                 closed = true;
+                refreshRetryScheduled = false;
+                rearmScheduled = false;
                 handler.removeCallbacksAndMessages(null);
             }
             if (subscriptionListenerRegistered) {
@@ -71,14 +94,49 @@ public final class DualSimDaemon {
         }
         void releaseRequests() {
             synchronized (callbacks) {
+                requestGeneration++;
+                availableNetworks.clear();
+                handler.removeCallbacks(rearmTask);
+                handler.removeCallbacks(carrierConfigRearmTask);
+                rearmScheduled = false;
                 for (ConnectivityManager.NetworkCallback callback : callbacks) {
                     try { cm.unregisterNetworkCallback(callback); } catch (Exception ignored) { }
                 }
                 callbacks.clear();
             }
         }
+        boolean hasSecondaryNetworkOnline(int targetSub) {
+            return targetSub >= 0 && (!availableNetworks.isEmpty() ||
+                    CellularInventory.hasActiveCellularInternetNetwork(cm, targetSub));
+        }
+        void onRequestAvailable(int generation, int targetSub, Network n) {
+            if (closed || generation != requestGeneration || targetSub != secondary) return;
+            availableNetworks.add(n);
+            rearmAttempt = 0;
+            handler.removeCallbacks(rearmTask);
+            handler.removeCallbacks(carrierConfigRearmTask);
+            rearmScheduled = false;
+        }
+        void onRequestLost(int generation, int targetSub, Network n) {
+            if (closed || generation != requestGeneration || targetSub != secondary) return;
+            availableNetworks.remove(n);
+            if (availableNetworks.isEmpty() && !hasSecondaryNetworkOnline(targetSub)) {
+                scheduleRearmIfNeeded();
+            }
+        }
+        void onRequestUnavailable(int generation, int targetSub) {
+            if (closed || generation != requestGeneration || targetSub != secondary) return;
+            if (availableNetworks.isEmpty() && !hasSecondaryNetworkOnline(targetSub)) {
+                scheduleRearmIfNeeded();
+            }
+        }
         void request(boolean mms) {
             final int targetSub = secondary;
+            final int generation;
+            synchronized (callbacks) {
+                if (closed) return;
+                generation = requestGeneration;
+            }
             final String kind = mms ? "INTERNET+MMS" : "INTERNET";
             NetworkRequest.Builder builder = new NetworkRequest.Builder()
                     .addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
@@ -89,16 +147,19 @@ public final class DualSimDaemon {
             ConnectivityManager.NetworkCallback callback = new ConnectivityManager.NetworkCallback() {
                 @Override public void onAvailable(Network n) {
                     android.util.Log.i("MultiRouteDualSim", kind + " sub=" + targetSub + " available " + n);
+                    handler.post(() -> onRequestAvailable(generation, targetSub, n));
                 }
                 @Override public void onLost(Network n) {
                     android.util.Log.i("MultiRouteDualSim", kind + " sub=" + targetSub + " lost " + n);
+                    handler.post(() -> onRequestLost(generation, targetSub, n));
                 }
                 @Override public void onUnavailable() {
                     android.util.Log.w("MultiRouteDualSim", kind + " unavailable sub=" + targetSub);
+                    handler.post(() -> onRequestUnavailable(generation, targetSub));
                 }
             };
             synchronized (callbacks) {
-                if (closed) return;
+                if (closed || generation != requestGeneration) return;
                 android.util.Log.i("MultiRouteDualSim", "request " + kind + " sub=" + targetSub);
                 cm.requestNetwork(builder.build(), callback);
                 callbacks.add(callback);
@@ -108,15 +169,36 @@ public final class DualSimDaemon {
             // Both event sources run on our handler; coalesce bursts during a SIM transition.
             synchronized (callbacks) {
                 if (closed) return;
+                refreshRetryScheduled = false;
                 handler.removeCallbacks(refreshTask);
                 handler.postDelayed(refreshTask, 300);
             }
+        }
+        void scheduleRefreshRetry() {
+            if (closed || refreshRetryScheduled) return;
+            Long delayMs = DualSimRetryPolicy.INSTANCE.refreshRetryDelayMs(refreshRetryAttempt);
+            if (delayMs == null) return;
+            refreshRetryAttempt++;
+            refreshRetryScheduled = true;
+            android.util.Log.i("MultiRouteDualSim",
+                    "Scheduling subscription refresh retry #" + refreshRetryAttempt + " in " + delayMs + "ms");
+            handler.postDelayed(refreshTask, delayMs);
+        }
+        void scheduleRearmIfNeeded() {
+            if (closed || secondary < 0 || rearmScheduled) return;
+            Long delayMs = DualSimRetryPolicy.INSTANCE.rearmDelayMs(rearmAttempt);
+            if (delayMs == null) return;
+            rearmScheduled = true;
+            android.util.Log.i("MultiRouteDualSim",
+                    "Scheduling offline rearm check for sub=" + secondary + " in " + delayMs + "ms");
+            handler.postDelayed(rearmTask, delayMs);
         }
         void start() {
             // Register before the initial read so a concurrent default-data change cannot be missed.
             subscriptions.addOnSubscriptionsChangedListener(command -> handler.post(command), subscriptionListener);
             subscriptionListenerRegistered = true;
             IntentFilter filter = new IntentFilter(DEFAULT_DATA_CHANGED);
+            filter.addAction(CARRIER_CONFIG_CHANGED);
             if (Build.VERSION.SDK_INT >= 33) {
                 context.registerReceiver(defaultDataReceiver, filter, null, handler, Context.RECEIVER_EXPORTED);
             } else {
@@ -125,18 +207,26 @@ public final class DualSimDaemon {
             receiverRegistered = true;
             scheduleRefresh();
         }
-        void refreshSubscriptions() {
+        void refreshSubscriptions(boolean forceRearm) {
             if (closed) return;
+            refreshRetryScheduled = false;
             try {
                 int nextPrimary = SubscriptionManager.getDefaultDataSubscriptionId();
                 List<SubscriptionInfo> subs = CellularInventory.activeSubscriptions(subscriptions);
                 java.util.ArrayList<Integer> ids = new java.util.ArrayList<>();
                 for (SubscriptionInfo sub : subs) ids.add(sub.getSubscriptionId());
                 int nextSecondary = SubscriptionSelection.INSTANCE.secondary(nextPrimary, ids);
-                if (primary == nextPrimary && secondary == nextSecondary) return;
+                if (!forceRearm && primary == nextPrimary && secondary == nextSecondary) {
+                    if (secondary < 0) {
+                        scheduleRefreshRetry();
+                        return;
+                    }
+                    if (!callbacks.isEmpty()) return;
+                }
                 releaseRequests();
                 primary = nextPrimary; secondary = nextSecondary;
-                android.util.Log.i("MultiRouteDualSim", "retarget primary=" + primary + " secondary=" + secondary);
+                android.util.Log.i("MultiRouteDualSim",
+                        (forceRearm ? "rearm " : "retarget ") + "primary=" + primary + " secondary=" + secondary);
                 if (secondary >= 0) {
                     prepareRequest.run();
                     // Submit independent requests immediately. A carrier may satisfy one or both
@@ -154,11 +244,67 @@ public final class DualSimDaemon {
                         }
                     }
                     if (!registered) throw new IllegalStateException("Both network requests failed", failure);
+                    refreshRetryAttempt = 0;
+                    if (!forceRearm) {
+                        rearmAttempt = 0;
+                    }
+                    if (!hasSecondaryNetworkOnline(secondary)) {
+                        scheduleRearmIfNeeded();
+                    }
+                } else {
+                    scheduleRefreshRetry();
                 }
             } catch (Exception e) {
                 android.util.Log.e("MultiRouteDualSim", "Subscription refresh failed", e);
                 releaseRequests(); primary = -1; secondary = -1;
+                scheduleRefreshRetry();
             }
+        }
+        void checkAndRearmIfOffline() {
+            rearmScheduled = false;
+            if (closed || secondary < 0) return;
+            if (hasSecondaryNetworkOnline(secondary)) {
+                rearmAttempt = 0;
+                return;
+            }
+            rearmAttempt++;
+            android.util.Log.i("MultiRouteDualSim",
+                    "Secondary sub=" + secondary + " still offline; re-arming requests (attempt " + rearmAttempt + ")");
+            refreshSubscriptions(true);
+        }
+        void onCarrierConfigChanged(Intent intent) {
+            if (closed) return;
+            int changedSubId = intent.getIntExtra(
+                    EXTRA_SUBSCRIPTION_INDEX, SubscriptionManager.INVALID_SUBSCRIPTION_ID);
+            boolean online = hasSecondaryNetworkOnline(secondary);
+            if (!DualSimRetryPolicy.INSTANCE.shouldReactToCarrierConfig(secondary, changedSubId, online)) return;
+            if (secondary < 0) {
+                refreshRetryAttempt = 0;
+                scheduleRefresh();
+            } else {
+                handler.removeCallbacks(carrierConfigRearmTask);
+                handler.postDelayed(carrierConfigRearmTask, DualSimRetryPolicy.CARRIER_CONFIG_DEBOUNCE_MS);
+            }
+        }
+        void onCarrierConfigSettle() {
+            if (closed || secondary < 0 || hasSecondaryNetworkOnline(secondary)) return;
+            android.util.Log.i("MultiRouteDualSim",
+                    "Carrier config updated while secondary sub=" + secondary + " is offline; re-arming requests");
+            rearmAttempt = 0;
+            refreshSubscriptions(true);
+        }
+        boolean rearmIfOffline() {
+            if (closed) return false;
+            if (secondary >= 0 && !callbacks.isEmpty() && hasSecondaryNetworkOnline(secondary)) {
+                rearmAttempt = 0;
+                return false;
+            }
+            android.util.Log.i("MultiRouteDualSim",
+                    "Control rearm requested (primary=" + primary + ", secondary=" + secondary + ")");
+            refreshRetryAttempt = 0;
+            rearmAttempt = 0;
+            refreshSubscriptions(true);
+            return true;
         }
 
     }
@@ -171,10 +317,30 @@ public final class DualSimDaemon {
                 client.connect(new android.net.LocalSocketAddress("multiroute.dualsim." + pid));
                 client.setSoTimeout(5000);
                 if (client.getPeerCredentials().getUid() != 0) throw new SecurityException("Not our root daemon");
-                client.getOutputStream().write(1);
-                if (client.getInputStream().read() != 1) throw new IllegalStateException("Cleanup not acknowledged");
+                client.getOutputStream().write(CMD_STOP);
+                if (client.getInputStream().read() != REPLY_OK) throw new IllegalStateException("Cleanup not acknowledged");
             }
             return;
+        }
+        if (args.length == 2 && args[0].equals("rearm")) {
+            int pid = Integer.parseInt(args[1]);
+            if (pid <= 0) throw new IllegalArgumentException("Invalid daemon PID");
+            try (android.net.LocalSocket client = new android.net.LocalSocket()) {
+                client.connect(new android.net.LocalSocketAddress("multiroute.dualsim." + pid));
+                client.setSoTimeout(5000);
+                if (client.getPeerCredentials().getUid() != 0) throw new SecurityException("Not our root daemon");
+                client.getOutputStream().write(CMD_REARM);
+                int reply = client.getInputStream().read();
+                if (reply == REPLY_OK) {
+                    System.out.println(REARM_PREFIX + "REARMED");
+                    return;
+                }
+                if (reply == REPLY_ALREADY_ONLINE) {
+                    System.out.println(REARM_PREFIX + "ALREADY_ONLINE");
+                    return;
+                }
+                throw new IllegalStateException("Rearm not acknowledged: " + reply);
+            }
         }
         if (args.length != 1 || !(args[0].equals("1") || args[0].equals("2"))) {
             throw new IllegalArgumentException("Expected mode 1 or 2");
@@ -214,22 +380,37 @@ public final class DualSimDaemon {
                         // The controller invokes the stop command as root. Reject other apps before reading.
                         if (client.getPeerCredentials().getUid() != 0) continue;
                         client.setSoTimeout(2000);
-                        if (client.getInputStream().read() != 1) continue;
-                        java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
-                        session.handler.post(() -> {
-                            try {
-                                // Serialize cleanup with subscription retargeting to prevent property re-enablement.
-                                cleanup.run();
-                                client.getOutputStream().write(1);
-                            } catch (Exception e) {
-                                android.util.Log.e("MultiRouteDualSim", "Controlled cleanup failed", e);
-                            } finally {
-                                done.countDown();
-                                session.handler.getLooper().quitSafely();
-                            }
-                        });
-                        done.await(5, java.util.concurrent.TimeUnit.SECONDS);
-                        return;
+                        int command = client.getInputStream().read();
+                        if (command == CMD_STOP) {
+                            java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+                            session.handler.post(() -> {
+                                try {
+                                    // Serialize cleanup with subscription retargeting to prevent property re-enablement.
+                                    cleanup.run();
+                                    client.getOutputStream().write(REPLY_OK);
+                                } catch (Exception e) {
+                                    android.util.Log.e("MultiRouteDualSim", "Controlled cleanup failed", e);
+                                } finally {
+                                    done.countDown();
+                                    session.handler.getLooper().quitSafely();
+                                }
+                            });
+                            done.await(5, java.util.concurrent.TimeUnit.SECONDS);
+                            return;
+                        } else if (command == CMD_REARM) {
+                            java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+                            session.handler.post(() -> {
+                                try {
+                                    boolean rearmed = session.rearmIfOffline();
+                                    client.getOutputStream().write(rearmed ? REPLY_OK : REPLY_ALREADY_ONLINE);
+                                } catch (Exception e) {
+                                    android.util.Log.e("MultiRouteDualSim", "Controlled rearm failed", e);
+                                } finally {
+                                    done.countDown();
+                                }
+                            });
+                            done.await(5, java.util.concurrent.TimeUnit.SECONDS);
+                        }
                     } catch (Exception e) {
                         if (!session.closed) android.util.Log.w("MultiRouteDualSim", "Control request failed", e);
                     }

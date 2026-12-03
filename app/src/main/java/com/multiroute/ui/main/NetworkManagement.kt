@@ -135,13 +135,17 @@ internal fun networkToolSummary(tool: NetworkTool, viewModel: MainScreenViewMode
     val cellular by viewModel.cellularControlState.collectAsState()
     val wifi by DualWifiManager.status.collectAsState()
     return when (tool) {
-        NetworkTool.CELLULAR -> stringResource(when {
-            !cellular.isLoaded -> R.string.tools_inventory_loading
-            cellular.isBusy -> R.string.channels_starting
-            cellular.subscriptions.singleOrNull { !it.isDefault } == null -> R.string.tools_no_secondary_sim
-            cellular.mode == 0 -> R.string.tools_not_enabled
-            else -> R.string.tools_enabled
-        })
+        NetworkTool.CELLULAR -> {
+            val secondary = cellular.subscriptions.singleOrNull { !it.isDefault }
+            stringResource(when {
+                !cellular.isLoaded -> R.string.tools_inventory_loading
+                cellular.isBusy -> R.string.channels_starting
+                secondary == null -> R.string.tools_no_secondary_sim
+                cellular.mode == 0 -> R.string.tools_not_enabled
+                secondary.networks.isEmpty() -> R.string.channels_waiting
+                else -> R.string.tools_enabled
+            })
+        }
         NetworkTool.DUAL_WIFI -> if (wifi.secondaryConnected) stringResource(R.string.tools_connected_network, wifi.secondarySsid.orEmpty())
             else stringResource(if (wifi.isConnecting) R.string.channels_starting else R.string.tools_secondary_disconnected)
         NetworkTool.HOTSPOT -> stringResource(if (wifi.isHotspotEnabled) R.string.tools_enabled else R.string.tools_not_enabled)

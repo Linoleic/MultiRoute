@@ -116,6 +116,41 @@ public final class CellularInventory {
         });
         return result;
     }
+
+    static boolean isCellularInternetNetworkForSub(
+            android.net.ConnectivityManager cm,
+            android.net.Network network,
+            int subId) {
+        if (cm == null || network == null || subId < 0) return false;
+        try {
+            android.net.NetworkCapabilities caps = cm.getNetworkCapabilities(network);
+            android.net.LinkProperties lp = cm.getLinkProperties(network);
+            if (caps == null || lp == null || lp.getInterfaceName() == null ||
+                    !caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) ||
+                    !caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+                return false;
+            }
+            Object spec = android.net.NetworkCapabilities.class.getMethod("getNetworkSpecifier").invoke(caps);
+            return spec instanceof android.net.TelephonyNetworkSpecifier &&
+                    ((android.net.TelephonyNetworkSpecifier) spec).getSubscriptionId() == subId;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    static boolean hasActiveCellularInternetNetwork(android.net.ConnectivityManager cm, int subId) {
+        if (cm == null || subId < 0) return false;
+        try {
+            for (android.net.Network network : cm.getAllNetworks()) {
+                if (isCellularInternetNetworkForSub(cm, network, subId)) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) { }
+        return false;
+    }
+
     public static void main(String[] args) throws Exception {
         android.os.Looper.prepareMainLooper();
         initializeTelephony();
@@ -139,15 +174,11 @@ public final class CellularInventory {
             JSONArray networks = new JSONArray();
             android.net.ConnectivityManager cm = context.getSystemService(android.net.ConnectivityManager.class);
             for (android.net.Network network : cm.getAllNetworks()) {
-                android.net.NetworkCapabilities caps = cm.getNetworkCapabilities(network);
-                android.net.LinkProperties lp = cm.getLinkProperties(network);
-                if (caps == null || lp == null || lp.getInterfaceName() == null ||
-                        !caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) ||
-                        !caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)) continue;
-                Object spec = android.net.NetworkCapabilities.class.getMethod("getNetworkSpecifier").invoke(caps);
-                if (spec instanceof android.net.TelephonyNetworkSpecifier &&
-                        ((android.net.TelephonyNetworkSpecifier) spec).getSubscriptionId() == sub.getSubscriptionId()) {
-                    networks.put(new JSONObject().put("netId", network.toString()).put("iface", lp.getInterfaceName()));
+                if (isCellularInternetNetworkForSub(cm, network, sub.getSubscriptionId())) {
+                    android.net.LinkProperties lp = cm.getLinkProperties(network);
+                    if (lp != null && lp.getInterfaceName() != null) {
+                        networks.put(new JSONObject().put("netId", network.toString()).put("iface", lp.getInterfaceName()));
+                    }
                 }
             }
             item.put("networks", networks);

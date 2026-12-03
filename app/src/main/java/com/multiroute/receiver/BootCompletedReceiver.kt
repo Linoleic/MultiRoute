@@ -109,7 +109,7 @@ class BootCompletedReceiver : BroadcastReceiver() {
                         Log.w(TAG, "Secondary cellular boot auto-start failed: ${it.message}", it)
                     }.getOrDefault(false)
                     if (simAutoStarted) {
-                        delay(1500L)
+                        delay(300L)
                         val resynced = SuHelper.syncAllRouteRules(appContext)
                         Log.i(TAG, "Post secondary-SIM boot route resync completed. Result: $resynced")
                     }

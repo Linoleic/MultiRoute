@@ -5,6 +5,7 @@
     <string name="cellular_control_title">Secondary cellular channel</string>
     <string name="cellular_secondary_sim_summary">SIM %1$d · %2$s · %3$s</string>
     <string name="cellular_state_enabled">Enabled</string>
+    <string name="cellular_state_waiting">Waiting for network…</string>
     <string name="cellular_state_disabled">Not enabled</string>
     <string name="cellular_control_summary">Concurrent use depends on the device, system and carrier. Using the secondary SIM network consumes its data allowance and may increase battery use.</string>
     <string name="cellular_loading">Reading SIM status…</string>
