@@ -5,6 +5,24 @@ Release notes are generated from the matching `## vX.Y.Z` section, verbatim. Kee
 bilingual, Chinese first: the release page is what most users read.
 -->
 
+## v1.13.1-beta.1 - 2026-12-03
+
+**中文**
+
+### 修复
+
+- 修复开启「开机自动开启副卡数据通道」重启后，副卡守护进程虽已启动但分流通道列表未能识别副卡网络的问题：`DualSimDaemon` 新增订阅识别失败退避重试、离线自动重拉起（`rearm`）、`CARRIER_CONFIG_CHANGED` 离线补拉及 `rearm` 控制命令（副卡已在线时保持零打扰）。
+- `DualSimController.autoStartIfEnabled()` 在开机/解锁重试阶段会检测运行中的副卡守护进程是否实际拉起副卡网络，离线时自动触发原地重拉起并等待接口就绪后再触发 `BootCompletedReceiver` 路由规则重同步。
+- 优化副卡数据通道卡片与网络工具列表状态显示：守护进程已运行但系统尚未拉起副卡网络接口时显示「等待网络…」，避免误显示为「已启用」。
+
+**English**
+
+### Fixed
+
+- Fixed secondary SIM boot auto-start sometimes leaving `DualSimDaemon` running without bringing up a usable cellular routing channel after reboot: added bounded subscription refresh retries, offline request re-arming, `CARRIER_CONFIG_CHANGED` offline recovery, and a `rearm` control command (no-op when the secondary network is already online).
+- Updated `DualSimController.autoStartIfEnabled()` to verify whether an already-running daemon has an active secondary cellular network during boot/unlock retries, re-arming offline daemons and waiting briefly for the interface before `BootCompletedReceiver` resyncs routing rules.
+- Updated the secondary cellular card and network tools summary to show "Waiting for network…" instead of "Enabled" while the daemon is running without an active secondary cellular interface.
+
 ## v1.13.0 - 2026-12-02
 
 **中文**
