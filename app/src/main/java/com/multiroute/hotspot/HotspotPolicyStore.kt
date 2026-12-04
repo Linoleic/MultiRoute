@@ -18,6 +18,7 @@ internal object HotspotPolicyStore {
             val obj = JSONObject(raw)
             HotspotSettings(
                 vpnShareTarget = obj.optString("vpnShareTarget", "").trim(),
+                vpnKillSwitchEnabled = obj.optBoolean("vpnKillSwitchEnabled", false),
                 clientStatsEnabled = obj.optBoolean("clientStatsEnabled", false),
                 fixedTtlEnabled = obj.optBoolean("fixedTtlEnabled", false),
                 fixedTtlValue = obj.optInt("fixedTtlValue", 64).coerceIn(1, 255),
@@ -28,6 +29,7 @@ internal object HotspotPolicyStore {
 
     fun encodeSettingsJson(settings: HotspotSettings): String = JSONObject().apply {
         put("vpnShareTarget", settings.vpnShareTarget.trim())
+        put("vpnKillSwitchEnabled", settings.vpnKillSwitchEnabled)
         put("clientStatsEnabled", settings.clientStatsEnabled)
         put("fixedTtlEnabled", settings.fixedTtlEnabled)
         put("fixedTtlValue", settings.fixedTtlValue.coerceIn(1, 255))

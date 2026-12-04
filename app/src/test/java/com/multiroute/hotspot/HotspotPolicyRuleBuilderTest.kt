@@ -25,8 +25,10 @@ class HotspotPolicyRuleBuilderTest {
         assertTrue(script.contains("rule del pref 14250"))
         assertTrue(script.contains("rule del pref 14300"))
         assertTrue(script.contains("MULTIROUTE_TETHER_BLOCK"))
+        assertTrue(script.contains("MULTIROUTE_TETHER_KILL"))
         assertTrue(script.contains("MULTIROUTE_TETHER_FWD"))
         assertTrue(script.contains("MULTIROUTE_TETHER_NAT"))
+        assertTrue(script.contains("-D INPUT -j MULTIROUTE_TETHER_DNS6"))
         assertFalse(script.contains("/system/bin/tc filter del"))
         assertFalse(script.contains("rule add"))
     }
@@ -167,6 +169,12 @@ class HotspotPolicyRuleBuilderTest {
         assertTrue(script.contains("/system/bin/iptables -t nat -I PREROUTING 1 -j MULTIROUTE_TETHER_DNS;"))
         assertTrue(script.contains("/system/bin/ip6tables -t filter -A MULTIROUTE_TETHER_FWD -i ap_br_wlan2 -m mac --mac-source aa:bb:cc:dd:ee:02 -j RETURN;"))
         assertTrue(script.contains("/system/bin/ip6tables -t filter -A MULTIROUTE_TETHER_FWD -i ap_br_wlan2 -j REJECT --reject-with icmp6-adm-prohibited;"))
+        assertTrue(script.contains("/system/bin/ip6tables -t filter -A MULTIROUTE_TETHER_DNS6 -i ap_br_wlan2 -m mac --mac-source aa:bb:cc:dd:ee:02 -j RETURN;"))
+        assertTrue(script.contains("/system/bin/ip6tables -t filter -A MULTIROUTE_TETHER_DNS6 -i ap_br_wlan2 -p udp --dport 53 -j REJECT --reject-with icmp6-port-unreachable;"))
+        assertTrue(script.contains("/system/bin/ip6tables -t filter -A MULTIROUTE_TETHER_DNS6 -i ap_br_wlan2 -p tcp --dport 53 -j REJECT --reject-with tcp-reset;"))
+        assertTrue(script.contains("/system/bin/ip6tables -t filter -A MULTIROUTE_TETHER_DNS6 -i ap_br_wlan2 -p udp --dport 853 -j REJECT --reject-with icmp6-port-unreachable;"))
+        assertTrue(script.contains("/system/bin/ip6tables -t filter -A MULTIROUTE_TETHER_DNS6 -i ap_br_wlan2 -p tcp --dport 853 -j REJECT --reject-with tcp-reset;"))
+        assertTrue(script.contains("/system/bin/ip6tables -t filter -I INPUT 1 -j MULTIROUTE_TETHER_DNS6;"))
     }
 
     @Test
@@ -191,6 +199,11 @@ class HotspotPolicyRuleBuilderTest {
         assertTrue(script.contains("/system/bin/iptables -t nat -A MULTIROUTE_TETHER_DNS -i ap_br_wlan2 -s 192.168.183.30/32 -p udp --dport 53 -j DNAT --to-destination 198.18.0.2:53;"))
         assertTrue(script.contains("/system/bin/iptables -t mangle -A MULTIROUTE_TETHER_TTL -i ap_br_wlan2 -j TTL --ttl-set 64;"))
         assertTrue(script.contains("/system/bin/iptables -t mangle -I FORWARD 1 -j MULTIROUTE_TETHER_TTL;"))
+        assertTrue(script.contains("/system/bin/ip6tables -t filter -A MULTIROUTE_TETHER_DNS6 -i ap_br_wlan2 -m mac --mac-source aa:bb:cc:dd:ee:03 -p udp --dport 53 -j REJECT --reject-with icmp6-port-unreachable;"))
+        assertTrue(script.contains("/system/bin/ip6tables -t filter -A MULTIROUTE_TETHER_DNS6 -i ap_br_wlan2 -m mac --mac-source aa:bb:cc:dd:ee:03 -p tcp --dport 53 -j REJECT --reject-with tcp-reset;"))
+        assertTrue(script.contains("/system/bin/ip6tables -t filter -A MULTIROUTE_TETHER_DNS6 -i ap_br_wlan2 -m mac --mac-source aa:bb:cc:dd:ee:03 -p udp --dport 853 -j REJECT --reject-with icmp6-port-unreachable;"))
+        assertTrue(script.contains("/system/bin/ip6tables -t filter -A MULTIROUTE_TETHER_DNS6 -i ap_br_wlan2 -m mac --mac-source aa:bb:cc:dd:ee:03 -p tcp --dport 853 -j REJECT --reject-with tcp-reset;"))
+        assertTrue(script.contains("/system/bin/ip6tables -t filter -I INPUT 1 -j MULTIROUTE_TETHER_DNS6;"))
     }
 
     @Test
@@ -235,6 +248,48 @@ class HotspotPolicyRuleBuilderTest {
 
         val cleanup = HotspotPolicyRuleBuilder.buildCleanupCommands().joinToString(" ")
         assertTrue(cleanup.contains("-D FORWARD -j MULTIROUTE_TETHER_ISO"))
+        assertTrue(cleanup.contains("-D FORWARD -j MULTIROUTE_TETHER_KILL"))
         assertTrue(cleanup.contains("echo 0 >"))
+    }
+
+    @Test
+    fun vpnKillSwitchBlocksIpv4AndIpv6AndAllowsPhysicalBypassClient() {
+        val script = HotspotPolicyRuleBuilder.buildClientPolicyScript(
+            tetheredInterfaces = tethered,
+            blocks = emptyList(),
+            routes = listOf(
+                HotspotPolicyRuleBuilder.ClientRouteSpec(
+                    mac = "aa:bb:cc:dd:ee:02",
+                    ipv4 = "192.168.183.20",
+                    downstreamIface = "ap_br_wlan2",
+                    targetIface = "wlan0",
+                    blockIpv6Leak = false,
+                    isVpnTarget = false
+                )
+            ),
+            vpnShare = null,
+            vpnKillSwitchActive = true
+        )
+        assertTrue(script.contains("/system/bin/tc filter del dev ap_br_wlan2 ingress"))
+        assertTrue(script.contains("/system/bin/iptables -t filter -A MULTIROUTE_TETHER_KILL -i ap_br_wlan2 -m mac --mac-source aa:bb:cc:dd:ee:02 -j RETURN;"))
+        assertTrue(script.contains("/system/bin/ip6tables -t filter -A MULTIROUTE_TETHER_KILL -i ap_br_wlan2 -m mac --mac-source aa:bb:cc:dd:ee:02 -j RETURN;"))
+        assertTrue(script.contains("/system/bin/iptables -t filter -A MULTIROUTE_TETHER_KILL -i ap_br_wlan2 -j REJECT --reject-with icmp-admin-prohibited;"))
+        assertTrue(script.contains("/system/bin/ip6tables -t filter -A MULTIROUTE_TETHER_KILL -i ap_br_wlan2 -j REJECT --reject-with icmp6-adm-prohibited;"))
+        assertTrue(script.contains("/system/bin/iptables -t filter -I FORWARD 1 -j MULTIROUTE_TETHER_KILL;"))
+        assertTrue(script.contains("/system/bin/ip6tables -t filter -I FORWARD 1 -j MULTIROUTE_TETHER_KILL;"))
+        assertTrue(script.contains("/system/bin/iptables -t filter -I FORWARD 2 -j MULTIROUTE_TETHER_FWD;"))
+    }
+
+    @Test
+    fun vpnKillSwitchInactiveWhenVpnShareIsOnline() {
+        val script = HotspotPolicyRuleBuilder.buildClientPolicyScript(
+            tetheredInterfaces = tethered,
+            blocks = emptyList(),
+            routes = emptyList(),
+            vpnShare = HotspotPolicyRuleBuilder.VpnShareSpec(vpnIface = "tun0", vpnDnsIpv4 = "198.18.0.2"),
+            vpnKillSwitchActive = true
+        )
+        assertFalse(script.contains("-I FORWARD 1 -j MULTIROUTE_TETHER_KILL"))
+        assertFalse(script.contains("-A MULTIROUTE_TETHER_KILL"))
     }
 }

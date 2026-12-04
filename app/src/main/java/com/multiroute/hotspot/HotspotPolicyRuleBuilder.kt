@@ -13,9 +13,11 @@ internal object HotspotPolicyRuleBuilder {
     const val TETHER_VPN_SHARE_PREF = 14350
     const val BLOCK_FORWARD_CHAIN = "MULTIROUTE_TETHER_BLOCK"
     const val ISOLATION_FORWARD_CHAIN = "MULTIROUTE_TETHER_ISO"
+    const val KILLSWITCH_FORWARD_CHAIN = "MULTIROUTE_TETHER_KILL"
     const val ROUTE_FORWARD_CHAIN = "MULTIROUTE_TETHER_FWD"
     const val ROUTE_NAT_CHAIN = "MULTIROUTE_TETHER_NAT"
     const val DNS_NAT_CHAIN = "MULTIROUTE_TETHER_DNS"
+    const val DNS6_INPUT_CHAIN = "MULTIROUTE_TETHER_DNS6"
     const val STATS_MANGLE_CHAIN = "MULTIROUTE_TETHER_STATS"
     const val TTL_MANGLE_CHAIN = "MULTIROUTE_TETHER_TTL"
     const val V6_STATS_SEPARATOR = "---MULTIROUTE_TETHER_V6---"
@@ -48,7 +50,7 @@ internal object HotspotPolicyRuleBuilder {
             commands.add("while ${RouteRuleBuilder.IP_BIN} -6 rule del pref $pref 2>/dev/null; do :; done;")
         }
         for (bin in listOf(RouteRuleBuilder.IPTABLES_BIN, RouteRuleBuilder.IP6TABLES_BIN)) {
-            for (chain in listOf(BLOCK_FORWARD_CHAIN, ISOLATION_FORWARD_CHAIN, ROUTE_FORWARD_CHAIN)) {
+            for (chain in listOf(BLOCK_FORWARD_CHAIN, ISOLATION_FORWARD_CHAIN, KILLSWITCH_FORWARD_CHAIN, ROUTE_FORWARD_CHAIN)) {
                 commands.add("while $bin -t filter -D FORWARD -j $chain 2>/dev/null; do :; done;")
                 commands.add("$bin -t filter -F $chain 2>/dev/null || true;")
                 commands.add("$bin -t filter -X $chain 2>/dev/null || true;")
@@ -64,6 +66,9 @@ internal object HotspotPolicyRuleBuilder {
         commands.add("while ${RouteRuleBuilder.IPTABLES_BIN} -t nat -D PREROUTING -j $DNS_NAT_CHAIN 2>/dev/null; do :; done;")
         commands.add("${RouteRuleBuilder.IPTABLES_BIN} -t nat -F $DNS_NAT_CHAIN 2>/dev/null || true;")
         commands.add("${RouteRuleBuilder.IPTABLES_BIN} -t nat -X $DNS_NAT_CHAIN 2>/dev/null || true;")
+        commands.add("while ${RouteRuleBuilder.IP6TABLES_BIN} -t filter -D INPUT -j $DNS6_INPUT_CHAIN 2>/dev/null; do :; done;")
+        commands.add("${RouteRuleBuilder.IP6TABLES_BIN} -t filter -F $DNS6_INPUT_CHAIN 2>/dev/null || true;")
+        commands.add("${RouteRuleBuilder.IP6TABLES_BIN} -t filter -X $DNS6_INPUT_CHAIN 2>/dev/null || true;")
         commands.add("while ${RouteRuleBuilder.IPTABLES_BIN} -t mangle -D FORWARD -j $TTL_MANGLE_CHAIN 2>/dev/null; do :; done;")
         commands.add("${RouteRuleBuilder.IPTABLES_BIN} -t mangle -F $TTL_MANGLE_CHAIN 2>/dev/null || true;")
         commands.add("${RouteRuleBuilder.IPTABLES_BIN} -t mangle -X $TTL_MANGLE_CHAIN 2>/dev/null || true;")
@@ -78,7 +83,8 @@ internal object HotspotPolicyRuleBuilder {
         vpnShare: VpnShareSpec? = null,
         fixedTtlValue: Int? = null,
         keepBpfOffloadDisabled: Boolean = false,
-        clientIsolationEnabled: Boolean = false
+        clientIsolationEnabled: Boolean = false,
+        vpnKillSwitchActive: Boolean = false
     ): String {
         val commands = mutableListOf<String>()
         commands.addAll(buildCleanupCommands())
@@ -112,8 +118,9 @@ internal object HotspotPolicyRuleBuilder {
 
         val validTtl = fixedTtlValue?.takeIf { it in 1..255 && validTethered.isNotEmpty() }
         val effectiveIsolation = clientIsolationEnabled && validTethered.isNotEmpty()
+        val effectiveKillSwitch = vpnKillSwitchActive && validVpnShare == null && validTethered.isNotEmpty()
 
-        val affectedDownstreams = if (validVpnShare != null || keepBpfOffloadDisabled || validTtl != null || effectiveIsolation) {
+        val affectedDownstreams = if (validVpnShare != null || keepBpfOffloadDisabled || validTtl != null || effectiveIsolation || effectiveKillSwitch) {
             validTethered.map { it.iface }.distinct().sorted()
         } else {
             (validBlocks.map { it.downstreamIface } + validRoutes.map { it.downstreamIface })
@@ -121,7 +128,7 @@ internal object HotspotPolicyRuleBuilder {
                 .sorted()
         }
 
-        if (validBlocks.isEmpty() && validRoutes.isEmpty() && validVpnShare == null && validTtl == null && !effectiveIsolation) {
+        if (validBlocks.isEmpty() && validRoutes.isEmpty() && validVpnShare == null && validTtl == null && !effectiveIsolation && !effectiveKillSwitch) {
             if (keepBpfOffloadDisabled && affectedDownstreams.isNotEmpty() && disableBpfOffloadOnDownstreams) {
                 for (iface in affectedDownstreams) {
                     commands.add("$TC_BIN filter del dev $iface ingress 2>/dev/null || true;")
@@ -171,6 +178,36 @@ internal object HotspotPolicyRuleBuilder {
                     "for p in /sys/class/net/$iface/brif/*/isolated; do " +
                         "[ -w \"\$p\" ] && echo 1 > \"\$p\" 2>/dev/null; done || true;"
                 )
+            }
+            nextForwardPos++
+        }
+
+        if (effectiveKillSwitch) {
+            val tetheredIfaces = validTethered.map { it.iface }.distinct().sorted()
+            for (bin in listOf(RouteRuleBuilder.IPTABLES_BIN, RouteRuleBuilder.IP6TABLES_BIN)) {
+                commands.add("$bin -t filter -N $KILLSWITCH_FORWARD_CHAIN 2>/dev/null || true;")
+                commands.add("$bin -t filter -F $KILLSWITCH_FORWARD_CHAIN;")
+                for (spec in validRoutes) {
+                    if (!spec.isVpnTarget) {
+                        commands.add(
+                            "$bin -t filter -A $KILLSWITCH_FORWARD_CHAIN -i ${spec.downstreamIface} " +
+                                "-m mac --mac-source ${spec.mac} -j RETURN;"
+                        )
+                    }
+                }
+            }
+            for (iface in tetheredIfaces) {
+                commands.add(
+                    "${RouteRuleBuilder.IPTABLES_BIN} -t filter -A $KILLSWITCH_FORWARD_CHAIN " +
+                        "-i $iface -j REJECT --reject-with icmp-admin-prohibited;"
+                )
+                commands.add(
+                    "${RouteRuleBuilder.IP6TABLES_BIN} -t filter -A $KILLSWITCH_FORWARD_CHAIN " +
+                        "-i $iface -j REJECT --reject-with icmp6-adm-prohibited;"
+                )
+            }
+            for (bin in listOf(RouteRuleBuilder.IPTABLES_BIN, RouteRuleBuilder.IP6TABLES_BIN)) {
+                commands.add("$bin -t filter -I FORWARD $nextForwardPos -j $KILLSWITCH_FORWARD_CHAIN;")
             }
             nextForwardPos++
         }
@@ -306,6 +343,49 @@ internal object HotspotPolicyRuleBuilder {
                 }
             }
             commands.add("${RouteRuleBuilder.IPTABLES_BIN} -t nat -I PREROUTING 1 -j $DNS_NAT_CHAIN;")
+
+            // Fast-reject IPv6 DNS (53/853) on hotspot INPUT so dual-stack clients fall back
+            // immediately to IPv4 DNS and hit MULTIROUTE_TETHER_DNS instead of leaking to dnsmasq.
+            commands.add("${RouteRuleBuilder.IP6TABLES_BIN} -t filter -N $DNS6_INPUT_CHAIN 2>/dev/null || true;")
+            commands.add("${RouteRuleBuilder.IP6TABLES_BIN} -t filter -F $DNS6_INPUT_CHAIN;")
+            for (spec in validRoutes) {
+                if (!spec.isVpnTarget) {
+                    commands.add(
+                        "${RouteRuleBuilder.IP6TABLES_BIN} -t filter -A $DNS6_INPUT_CHAIN " +
+                            "-i ${spec.downstreamIface} -m mac --mac-source ${spec.mac} -j RETURN;"
+                    )
+                } else if (spec.vpnDnsIpv4 != null) {
+                    for (port in listOf(53, 853)) {
+                        commands.add(
+                            "${RouteRuleBuilder.IP6TABLES_BIN} -t filter -A $DNS6_INPUT_CHAIN " +
+                                "-i ${spec.downstreamIface} -m mac --mac-source ${spec.mac} " +
+                                "-p udp --dport $port -j REJECT --reject-with icmp6-port-unreachable;"
+                        )
+                        commands.add(
+                            "${RouteRuleBuilder.IP6TABLES_BIN} -t filter -A $DNS6_INPUT_CHAIN " +
+                                "-i ${spec.downstreamIface} -m mac --mac-source ${spec.mac} " +
+                                "-p tcp --dport $port -j REJECT --reject-with tcp-reset;"
+                        )
+                    }
+                }
+            }
+            if (wholeDns != null) {
+                for (entry in validTethered.sortedBy { it.iface }) {
+                    for (port in listOf(53, 853)) {
+                        commands.add(
+                            "${RouteRuleBuilder.IP6TABLES_BIN} -t filter -A $DNS6_INPUT_CHAIN " +
+                                "-i ${entry.iface} -p udp --dport $port " +
+                                "-j REJECT --reject-with icmp6-port-unreachable;"
+                        )
+                        commands.add(
+                            "${RouteRuleBuilder.IP6TABLES_BIN} -t filter -A $DNS6_INPUT_CHAIN " +
+                                "-i ${entry.iface} -p tcp --dport $port " +
+                                "-j REJECT --reject-with tcp-reset;"
+                        )
+                    }
+                }
+            }
+            commands.add("${RouteRuleBuilder.IP6TABLES_BIN} -t filter -I INPUT 1 -j $DNS6_INPUT_CHAIN;")
         }
 
         if (validTtl != null) {

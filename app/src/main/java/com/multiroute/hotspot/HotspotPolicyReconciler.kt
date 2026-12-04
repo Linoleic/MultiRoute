@@ -33,7 +33,8 @@ internal object HotspotPolicyReconciler {
         val ok: Boolean,
         val activePolicyCount: Int,
         val vpnShareActiveIface: String?,
-        val ttlSupported: Boolean
+        val ttlSupported: Boolean,
+        val vpnKillSwitchActive: Boolean = false
     )
 
     data class ResolvedTarget(
@@ -126,11 +127,16 @@ internal object HotspotPolicyReconciler {
             null
         }
         val effectiveIsolation = settings.clientIsolationEnabled && tetheredInterfaces.isNotEmpty()
+        val vpnKillSwitchActive = tetheredInterfaces.isNotEmpty() &&
+            settings.vpnShareTarget.isNotBlank() &&
+            settings.vpnKillSwitchEnabled &&
+            vpnShareSpec == null
 
         val signature = buildString {
             append(tetheredInterfaces.joinToString(",") { "${it.iface}:${it.ipv4Subnet.orEmpty()}" })
             append("|V:")
             append(vpnShareSpec?.let { "${it.vpnIface}:${it.vpnDnsIpv4.orEmpty()}" }.orEmpty())
+            append("|K:").append(vpnKillSwitchActive)
             append("|S:").append(settings.clientStatsEnabled)
             append("|T:").append(effectiveTtl ?: 0)
             append("|I:").append(effectiveIsolation)
@@ -141,6 +147,7 @@ internal object HotspotPolicyReconciler {
         }
         val activeCount = blocks.size + routes.size +
             (if (vpnShareSpec != null) 1 else 0) +
+            (if (vpnKillSwitchActive) 1 else 0) +
             (if (effectiveTtl != null) 1 else 0) +
             (if (effectiveIsolation) 1 else 0)
 
@@ -149,7 +156,8 @@ internal object HotspotPolicyReconciler {
                 ok = true,
                 activePolicyCount = activeCount,
                 vpnShareActiveIface = vpnShareSpec?.vpnIface,
-                ttlSupported = ttlSupportedCache
+                ttlSupported = ttlSupportedCache,
+                vpnKillSwitchActive = vpnKillSwitchActive
             )
         }
 
@@ -160,7 +168,8 @@ internal object HotspotPolicyReconciler {
             vpnShare = vpnShareSpec,
             fixedTtlValue = effectiveTtl,
             keepBpfOffloadDisabled = settings.clientStatsEnabled,
-            clientIsolationEnabled = effectiveIsolation
+            clientIsolationEnabled = effectiveIsolation,
+            vpnKillSwitchActive = vpnKillSwitchActive
         )
         val ok = withContext(Dispatchers.IO) {
             SuHelper.executeCommand(script)
@@ -174,7 +183,8 @@ internal object HotspotPolicyReconciler {
             ok = ok,
             activePolicyCount = activeCount,
             vpnShareActiveIface = vpnShareSpec?.vpnIface,
-            ttlSupported = ttlSupportedCache
+            ttlSupported = ttlSupportedCache,
+            vpnKillSwitchActive = vpnKillSwitchActive
         )
     }
 

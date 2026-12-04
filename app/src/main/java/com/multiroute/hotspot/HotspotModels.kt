@@ -105,6 +105,7 @@ data class HotspotClientTraffic(
  */
 data class HotspotSettings(
     val vpnShareTarget: String = "",
+    val vpnKillSwitchEnabled: Boolean = false,
     val clientStatsEnabled: Boolean = false,
     val fixedTtlEnabled: Boolean = false,
     val fixedTtlValue: Int = 64,
@@ -134,6 +135,7 @@ data class HotspotManagementState(
     val totalRxSpeedBps: Long = 0L,
     val totalTxSpeedBps: Long = 0L,
     val vpnShareActiveIface: String? = null,
+    val vpnKillSwitchActive: Boolean = false,
     val isRefreshing: Boolean = false,
     val isTogglingWifi: Boolean = false,
     val isTogglingUsb: Boolean = false,

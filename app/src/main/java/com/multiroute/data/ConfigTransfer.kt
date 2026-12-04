@@ -238,12 +238,14 @@ object ConfigTransfer {
                     val hs = h.obj("settings")
                     val vpnTarget = hs.string("vpnShareTarget").trim()
                     require(vpnTarget.isEmpty() || RouteRuleBuilder.isValidInterfaceName(vpnTarget))
+                    val vpnKillSwitchEnabled = if (hs.has("vpnKillSwitchEnabled")) hs.boolean("vpnKillSwitchEnabled") else false
                     val statsEnabled = hs.boolean("clientStatsEnabled")
                     val ttlEnabled = hs.boolean("fixedTtlEnabled")
                     val ttlValue = hs.integer("fixedTtlValue").also { require(it in 1..255) }
                     val isolationEnabled = if (hs.has("clientIsolationEnabled")) hs.boolean("clientIsolationEnabled") else false
                     hotspotSettings = HotspotSettings(
                         vpnShareTarget = vpnTarget,
+                        vpnKillSwitchEnabled = vpnKillSwitchEnabled,
                         clientStatsEnabled = statsEnabled,
                         fixedTtlEnabled = ttlEnabled,
                         fixedTtlValue = ttlValue,

@@ -321,6 +321,7 @@ class ConfigTransferTest {
                     "settings",
                     JSONObject()
                         .put("vpnShareTarget", "tun0")
+                        .put("vpnKillSwitchEnabled", true)
                         .put("clientStatsEnabled", true)
                         .put("fixedTtlEnabled", false)
                         .put("fixedTtlValue", 64)
@@ -340,6 +341,7 @@ class ConfigTransferTest {
         val parsed = ConfigTransfer.parse(valid.toString())!!
         assertEquals(setOf(ConfigTransfer.Section.HOTSPOT), parsed.sections)
         assertEquals("tun0", parsed.hotspotSettings?.vpnShareTarget)
+        assertTrue(parsed.hotspotSettings?.vpnKillSwitchEnabled == true)
         assertTrue(parsed.hotspotSettings?.clientStatsEnabled == true)
         assertTrue(parsed.hotspotSettings?.clientIsolationEnabled == true)
         val policy = parsed.hotspotClientPolicies?.get("aa:bb:cc:dd:ee:ff")

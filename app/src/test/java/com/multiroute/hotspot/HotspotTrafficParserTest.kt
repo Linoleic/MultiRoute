@@ -49,9 +49,10 @@ class HotspotTrafficParserTest {
     }
 
     @Test
-    fun hotspotPolicyStorePersistsClientIsolation() {
+    fun hotspotPolicyStorePersistsClientIsolationAndVpnKillSwitch() {
         val original = HotspotSettings(
             vpnShareTarget = "tun0",
+            vpnKillSwitchEnabled = true,
             clientStatsEnabled = true,
             fixedTtlEnabled = false,
             fixedTtlValue = 64,
@@ -60,5 +61,6 @@ class HotspotTrafficParserTest {
         val encoded = HotspotPolicyStore.encodeSettingsJson(original)
         val decoded = HotspotPolicyStore.parseSettingsJson(encoded)
         assertEquals(original, decoded)
+        assertFalse(HotspotPolicyStore.parseSettingsJson("""{"vpnShareTarget":"tun0"}""").vpnKillSwitchEnabled)
     }
 }
