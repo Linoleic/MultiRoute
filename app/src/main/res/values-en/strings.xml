@@ -188,6 +188,7 @@
     <string name="transport_cellular">Cellular (%1$s)</string>
     <string name="transport_ethernet">Ethernet (%1$s)</string>
     <string name="transport_vpn">VPN (%1$s)</string>
+    <string name="transport_vpn_named">VPN · %1$s (%2$s)</string>
     <string name="transport_bluetooth">Bluetooth (%1$s)</string>
     <string name="transport_hotspot">Hotspot (%1$s)</string>
     <string name="transport_other">Channel (%1$s)</string>
@@ -1285,4 +1286,15 @@
     <string name="hotspot_config_saved_restarted_hint">SoftAP config saved and hotspot restarted</string>
     <string name="hotspot_isolation_toggle_title">AP Client Isolation</string>
     <string name="hotspot_isolation_toggle_desc">Block forwarded traffic between tethered clients (same-band L2 depends on driver)</string>
+    <string name="settings_multi_vpn_section">Multi-VPN Coexistence (Experimental)</string>
+    <string name="settings_multi_vpn_title">Enable secondary VPN slots</string>
+    <string name="settings_multi_vpn_desc_ready">Hooks ready · selected apps run in isolated secondary VPN slots without revoking primary VPN</string>
+    <string name="settings_multi_vpn_desc_needs_reboot">Reboot required for hooks · applies only to selected secondary VPN apps</string>
+    <string name="settings_multi_vpn_apps_title">Secondary VPN apps</string>
+    <string name="settings_multi_vpn_apps_none">None selected (native single-VPN behavior)</string>
+    <string name="settings_multi_vpn_apps_selected">%1$d selected: %2$s</string>
+    <string name="settings_multi_vpn_picker_title">Select Secondary VPN Apps</string>
+    <string name="settings_multi_vpn_picker_empty">No installed apps declaring VpnService found</string>
+    <string name="settings_multi_vpn_picker_hint">Secondary VPNs never capture global traffic; they only handle apps explicitly assigned to them in MultiRoute. Disabled automatically while VPN Lockdown is active.</string>
+    <string name="settings_multi_vpn_uninstalled_suffix"> (not installed)</string>
 </resources>

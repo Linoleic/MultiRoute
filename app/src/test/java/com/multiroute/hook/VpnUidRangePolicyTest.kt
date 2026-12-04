@@ -261,4 +261,77 @@ class VpnUidRangePolicyTest {
         assertFalse(result.hasOverride)
         assertEquals(native, result.desiredRanges)
     }
+
+    @Test
+    fun secondaryVpnStartsEmptyAndOnlyIncludesExplicitlyRoutedUids() {
+        val native = setOf(0..99999)
+
+        val empty = VpnUidRangePolicy.evaluate(
+            routeUids = emptySet(),
+            excludedUids = setOf(10365),
+            hostUserId = 0,
+            ownerUid = 10400,
+            allowedPackages = null,
+            deniedPackages = emptySet(),
+            nativeRanges = native,
+            oldRanges = native,
+            wasOverridden = false,
+            isCloneUser = { it == 10 },
+            packagesForUid = { emptyList() },
+            isSecondaryVpn = true,
+            otherActiveVpnOwnerUids = setOf(10294)
+        )
+        assertTrue(empty.desiredRanges.isEmpty())
+        assertTrue(empty.hasOverride)
+        assertTrue(empty.shouldPublish)
+
+        val assigned = VpnUidRangePolicy.evaluate(
+            routeUids = setOf(10365, 1010358, 10400, 10294, 1110500),
+            excludedUids = emptySet(),
+            hostUserId = 0,
+            ownerUid = 10400,
+            allowedPackages = null,
+            deniedPackages = setOf("com.denied.app"),
+            nativeRanges = native,
+            oldRanges = emptySet(),
+            wasOverridden = true,
+            isCloneUser = { it == 10 },
+            packagesForUid = { uid ->
+                when (uid) {
+                    10365 -> listOf("com.twitter.android")
+                    1010358 -> listOf("com.ss.android.ugc.trill")
+                    1110500 -> listOf("com.example.work")
+                    else -> emptyList()
+                }
+            },
+            isSecondaryVpn = true,
+            otherActiveVpnOwnerUids = setOf(10294)
+        )
+        assertEquals(setOf(10365..10365, 1010358..1010358), assigned.desiredRanges)
+        assertEquals(setOf(10365, 1010358), assigned.injectedUids)
+        assertTrue(assigned.shouldPublish)
+    }
+
+    @Test
+    fun primaryVpnAutomaticallyExcludesActiveSecondaryOwnerUids() {
+        val native = setOf(0..99999)
+        val result = VpnUidRangePolicy.evaluate(
+            routeUids = emptySet(),
+            excludedUids = emptySet(),
+            hostUserId = 0,
+            ownerUid = 10294,
+            allowedPackages = null,
+            deniedPackages = emptySet(),
+            nativeRanges = native,
+            oldRanges = native,
+            wasOverridden = false,
+            isCloneUser = { false },
+            packagesForUid = { emptyList() },
+            isSecondaryVpn = false,
+            otherActiveVpnOwnerUids = setOf(10400)
+        )
+        assertEquals(setOf(10400), result.excludedUids)
+        assertEquals(setOf(0..10399, 10401..99999), result.desiredRanges)
+        assertTrue(result.shouldPublish)
+    }
 }

@@ -27,6 +27,7 @@ data class NetworkChannel(
     val isHotspot: Boolean = false,
     val isVpn: Boolean = false,
     val vpnOwnerUid: Int = -1,
+    val vpnAppLabel: String? = null,
     val underlyingIface: String? = null,
     val vpnHttpProxy: String? = null,
     val cellularLabel: String? = null,

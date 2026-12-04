@@ -44,6 +44,7 @@ object ModuleStateParser {
      */
     const val ACTION_KEEPALIVE_CHANGED = "com.multiroute.ACTION_KEEPALIVE_CHANGED"
     const val ACTION_ROUTES_CHANGED = "com.multiroute.ACTION_ROUTES_CHANGED"
+    const val ACTION_MULTI_VPN_CHANGED = "com.multiroute.ACTION_MULTI_VPN_CHANGED"
 
     /** Broadcast dispatched to system_server to initiate secondary Wi-Fi connection via SlaveWifiService. */
     const val ACTION_CONNECT_SLAVE_WIFI = "com.multiroute.ACTION_CONNECT_SLAVE_WIFI"
@@ -106,7 +107,8 @@ object ModuleStateParser {
             slaveWifiHooks = (fields["slave"] ?: fields["s"])?.toIntOrNull() ?: 0,
             dualStaHooks = (fields["dual"] ?: fields["d"])?.toIntOrNull() ?: 0,
             stage = fields["stage"] ?: fields["st"] ?: "unknown",
-            vpnUidHooks = (fields["vpnuid"] ?: fields["vu"])?.toIntOrNull() ?: -1
+            vpnUidHooks = (fields["vpnuid"] ?: fields["vu"])?.toIntOrNull() ?: -1,
+            multiVpnHooks = (fields["mvpn"] ?: fields["mv"])?.toIntOrNull() ?: -1
         )
     }
 
@@ -132,7 +134,8 @@ object ModuleStateParser {
         slaveWifiHooks: Int,
         dualStaHooks: Int,
         stage: String,
-        vpnUidHooks: Int = -1
+        vpnUidHooks: Int = -1,
+        multiVpnHooks: Int = -1
     ): String = "v=$FORMAT_VERSION" +
             ";pid=$pid" +
             ";ver=$moduleVersionCode" +
@@ -143,7 +146,8 @@ object ModuleStateParser {
             ";slave=$slaveWifiHooks" +
             ";dual=$dualStaHooks" +
             ";stage=$stage" +
-            if (vpnUidHooks >= 0) ";vpnuid=$vpnUidHooks" else ""
+            (if (vpnUidHooks >= 0) ";vpnuid=$vpnUidHooks" else "") +
+            (if (multiVpnHooks >= 0) ";mvpn=$multiVpnHooks" else "")
 
     internal fun noProcessSentinel(): String = NO_PROC_SENTINEL
 
@@ -160,7 +164,8 @@ object ModuleStateParser {
         slaveWifiHooks: Int,
         dualStaHooks: Int,
         stage: String,
-        vpnUidHooks: Int = -1
+        vpnUidHooks: Int = -1,
+        multiVpnHooks: Int = -1
     ): String = "v=$FORMAT_VERSION" +
             ";p=$pid" +
             ";ver=$moduleVersionCode" +
@@ -170,7 +175,8 @@ object ModuleStateParser {
             ";s=$slaveWifiHooks" +
             ";d=$dualStaHooks" +
             ";st=$stage" +
-            if (vpnUidHooks >= 0) ";vu=$vpnUidHooks" else ""
+            (if (vpnUidHooks >= 0) ";vu=$vpnUidHooks" else "") +
+            (if (multiVpnHooks >= 0) ";mv=$multiVpnHooks" else "")
 }
 
 /** Structured state published by the module running inside system_server. */
@@ -190,7 +196,9 @@ data class ModuleBeacon(
     /** `loaded` while starting up, `hooks` after hook installation, `ready` for the final state. */
     val stage: String,
     /** Number of hooks installed by `VpnUidRoutingHook`, or -1 when omitted by older beacons. */
-    val vpnUidHooks: Int = -1
+    val vpnUidHooks: Int = -1,
+    /** Number of hooks installed by `MultiVpnHook`, or -1 when omitted by older beacons. */
+    val multiVpnHooks: Int = -1
 ) {
     val totalHooks: Int get() = connectivityHooks + slaveWifiHooks + dualStaHooks
 }

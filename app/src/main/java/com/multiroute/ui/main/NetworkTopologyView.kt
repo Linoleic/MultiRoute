@@ -599,7 +599,13 @@ internal fun topologyChannelTitle(channel: NetworkChannel): String = when (chann
         channel.cellularLabel,
         stringResource(R.string.cellular_default_suffix)
     ) ?: channel.shortName
-    else -> if (channel.isVpn) stringResource(R.string.topology_vpn_iface_title, channel.interfaceName) else channel.shortName
+    else -> if (channel.isVpn) {
+        channel.vpnAppLabel?.takeIf(String::isNotBlank)?.let {
+            stringResource(R.string.transport_vpn_named, it, channel.interfaceName)
+        } ?: stringResource(R.string.topology_vpn_iface_title, channel.interfaceName)
+    } else {
+        channel.shortName
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)

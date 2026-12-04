@@ -540,6 +540,8 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     fun toggleFailoverProbeInternet() = envDelegate.toggleFailoverProbeInternet()
     fun toggleKeepSlaveWifiScreenOff() = envDelegate.toggleKeepSlaveWifiScreenOff()
     fun toggleMobileDataAlwaysOn() = envDelegate.toggleMobileDataAlwaysOn()
+    fun setMultiVpnEnabled(enabled: Boolean) = envDelegate.setMultiVpnEnabled(enabled)
+    fun setMultiVpnSecondaryPackages(packages: Set<String>) = envDelegate.setMultiVpnSecondaryPackages(packages)
 
     fun setHotspotUpstream(target: String) {
         viewModelScope.launch {

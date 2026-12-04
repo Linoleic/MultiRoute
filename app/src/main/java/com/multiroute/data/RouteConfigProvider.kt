@@ -96,6 +96,36 @@ class RouteConfigProvider : ContentProvider() {
         const val KEY_CHANNEL_BACKUP_MAP = "channel_backup_map"
         const val KEY_CHANNEL_HEALTH_AUTO_PROBE = "channel_health_auto_probe"
         const val KEY_TRAFFIC_BG_SNAPSHOT = "traffic_bg_snapshot_enabled"
+        const val KEY_MULTI_VPN_ENABLED = "multi_vpn_enabled"
+        const val KEY_MULTI_VPN_SECONDARY_PACKAGES = "multi_vpn_secondary_packages"
+
+        fun isMultiVpnEnabled(context: Context): Boolean =
+            context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                .getBoolean(KEY_MULTI_VPN_ENABLED, false)
+
+        fun setMultiVpnEnabled(context: Context, enabled: Boolean) {
+            context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit()
+                .putBoolean(KEY_MULTI_VPN_ENABLED, enabled)
+                .apply()
+        }
+
+        fun getMultiVpnSecondaryPackages(context: Context): Set<String> {
+            val raw = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                .getStringSet(KEY_MULTI_VPN_SECONDARY_PACKAGES, emptySet())
+                .orEmpty()
+            return raw.map { it.trim() }
+                .filter(com.multiroute.hook.MultiVpnPolicy::isValidPackageName)
+                .toSortedSet()
+        }
+
+        fun setMultiVpnSecondaryPackages(context: Context, packages: Set<String>) {
+            val sanitized = packages.map { it.trim() }
+                .filter(com.multiroute.hook.MultiVpnPolicy::isValidPackageName)
+                .toSortedSet()
+            context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit()
+                .putStringSet(KEY_MULTI_VPN_SECONDARY_PACKAGES, sanitized)
+                .apply()
+        }
 
         fun isTrafficBackgroundSnapshotEnabled(context: Context): Boolean =
             context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)

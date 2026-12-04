@@ -1254,6 +1254,11 @@ fun ChannelDetailCard(
                     ) {
                         val context = LocalContext.current
                         val channelName = NetworkUtils.channelLabel(context, channel)
+                        val typeLabel = if (channel.isVpn) {
+                            NetworkUtils.channelLabel(context, channel.transportType, channel.interfaceName, channel.ssid)
+                        } else {
+                            channelName
+                        }
                         Text(
                             text = channelName,
                             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
@@ -1262,10 +1267,10 @@ fun ChannelDetailCard(
                         )
                         Text(
                             text = if (channel.isVpn && channel.underlyingIface != null && vpnUpstreamAction == null) {
-                                stringResource(R.string.channel_iface_type, channel.interfaceName, channelName) +
+                                stringResource(R.string.channel_iface_type, channel.interfaceName, typeLabel) +
                                     " · " + stringResource(R.string.channel_vpn_underlying, channel.underlyingIface)
                             } else {
-                                stringResource(R.string.channel_iface_type, channel.interfaceName, channelName) +
+                                stringResource(R.string.channel_iface_type, channel.interfaceName, typeLabel) +
                                     if (channel.ssid != null) " · SSID: ${channel.ssid}" else ""
                             },
                             style = MaterialTheme.typography.labelSmall,

@@ -146,6 +146,8 @@ data class SystemEnvUiState(
     val isFailoverProbeInternet: Boolean = true,
     val isChannelHealthAutoProbeEnabled: Boolean = false,
     val isTrafficBackgroundSnapshotEnabled: Boolean = true,
+    val isMultiVpnEnabled: Boolean = false,
+    val multiVpnSecondaryPackages: Set<String> = emptySet(),
     val diagnosticInfo: DiagnosticInfo? = null,
     val transparentProxyDiagnostics: TransparentProxyDiagnostics? = null,
     val isEnvironmentRefreshing: Boolean = false,
@@ -245,6 +247,8 @@ data class MainUiState(
     val isFailoverProbeInternet: Boolean get() = env.isFailoverProbeInternet
     val isChannelHealthAutoProbeEnabled: Boolean get() = env.isChannelHealthAutoProbeEnabled
     val isTrafficBackgroundSnapshotEnabled: Boolean get() = env.isTrafficBackgroundSnapshotEnabled
+    val isMultiVpnEnabled: Boolean get() = env.isMultiVpnEnabled
+    val multiVpnSecondaryPackages: Set<String> get() = env.multiVpnSecondaryPackages
     val diagnosticInfo: DiagnosticInfo? get() = env.diagnosticInfo
 
     internal fun mayBypassTransparentProxy(channel: NetworkChannel): Boolean =

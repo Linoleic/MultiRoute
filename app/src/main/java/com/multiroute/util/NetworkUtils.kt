@@ -239,34 +239,70 @@ object NetworkUtils {
      */
     data class VpnConnectionDetails(
         val ownerUid: Int = -1,
-        val underlyingIface: String? = null
+        val underlyingIface: String? = null,
+        val ownerPackage: String? = null
     )
 
+    private val NET_ID_TO_IFACE_REGEX =
+        Regex("""NetworkAgentInfo\{network\{(\d+)\}.*?InterfaceName:\s*([a-zA-Z0-9_.-]+)""")
+    private val VPN_TRANSPORT_REGEX =
+        Regex("""Transports:\s*[A-Z0-9_|]*VPN\b""")
+    private val IFACE_NAME_REGEX =
+        Regex("""InterfaceName:\s*([a-zA-Z0-9_.-]+)""")
+    private val OWNER_UID_REGEX =
+        Regex("""OwnerUid:\s*(\d+)""")
+    private val ADMIN_UID_REGEX =
+        Regex("""AdminUids:\s*\[(\d+)""")
+    private val VPN_EXTRA_PKG_REGEX =
+        Regex("""extra:\s*VPN:([a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z0-9_]+)+)""")
+    private val UNDERLYING_NET_REGEX =
+        Regex("""UnderlyingNetworks:\s*\[(\d+)""")
+
     /**
-     * Resolves active VPN connection details (ownerUid, underlying network interface) from dumpsys connectivity.
+     * Parses VPN connection details line-by-line from `dumpsys connectivity` output so multiple
+     * concurrent VPNs never match across adjacent `NetworkAgentInfo` entries.
+     */
+    internal fun parseVpnDetailsFromDumpsys(text: String): Map<String, VpnConnectionDetails> {
+        val result = mutableMapOf<String, VpnConnectionDetails>()
+        val agentLines = text.lineSequence()
+            .filter { it.contains("NetworkAgentInfo{") }
+            .toList()
+        val netIdToIface = mutableMapOf<String, String>()
+        for (line in agentLines) {
+            val m = NET_ID_TO_IFACE_REGEX.find(line) ?: continue
+            netIdToIface[m.groupValues[1]] = m.groupValues[2]
+        }
+        for (line in agentLines) {
+            val isVpnLine = line.contains("ni{VPN") || VPN_TRANSPORT_REGEX.containsMatchIn(line)
+            if (!isVpnLine) continue
+            val vpnIface = IFACE_NAME_REGEX.find(line)?.groupValues?.get(1) ?: continue
+            val ownerUid = OWNER_UID_REGEX.find(line)?.groupValues?.get(1)?.toIntOrNull()
+                ?: ADMIN_UID_REGEX.find(line)?.groupValues?.get(1)?.toIntOrNull()
+                ?: -1
+            val ownerPackage = VPN_EXTRA_PKG_REGEX.find(line)?.groupValues?.get(1)
+            val underlyingNetId = UNDERLYING_NET_REGEX.find(line)?.groupValues?.get(1)
+            val underlyingIface = underlyingNetId?.let { netIdToIface[it] }
+            result[vpnIface] = VpnConnectionDetails(
+                ownerUid = ownerUid,
+                underlyingIface = underlyingIface,
+                ownerPackage = ownerPackage
+            )
+        }
+        return result
+    }
+
+    /**
+     * Resolves active VPN connection details (ownerUid, underlying network interface, owner package)
+     * from dumpsys connectivity.
      */
     fun getVpnDetailsFromDumpsys(): Map<String, VpnConnectionDetails> {
-        val result = mutableMapOf<String, VpnConnectionDetails>()
-        try {
+        return try {
             val text = SuHelper.executeShellWithOutput("dumpsys connectivity 2>/dev/null", timeoutSeconds = 6)
                 .joinToString("\n")
-
-            val netIdToIface = mutableMapOf<String, String>()
-            val netRegex = Regex("""NetworkAgentInfo\{network\{(\d+)\}.*?lp\{\{InterfaceName:\s*([a-zA-Z0-9_.-]+)""", RegexOption.DOT_MATCHES_ALL)
-            netRegex.findAll(text).forEach { m ->
-                netIdToIface[m.groupValues[1]] = m.groupValues[2]
-            }
-
-            val vpnRegex = Regex("""NetworkAgentInfo\{network\{(\d+)\}.*?ni\{VPN.*?lp\{\{InterfaceName:\s*([a-zA-Z0-9_.-]+).*?nc\{.*?OwnerUid:\s*(\d+).*?UnderlyingNetworks:\s*(?:\[(\d+)\]|Null)""", RegexOption.DOT_MATCHES_ALL)
-            vpnRegex.findAll(text).forEach { m ->
-                val vpnIface = m.groupValues[2]
-                val ownerUid = m.groupValues[3].toIntOrNull() ?: -1
-                val underlyingNetId = m.groupValues.getOrNull(4)
-                val underlyingIface = if (!underlyingNetId.isNullOrEmpty()) netIdToIface[underlyingNetId] else null
-                result[vpnIface] = VpnConnectionDetails(ownerUid = ownerUid, underlyingIface = underlyingIface)
-            }
-        } catch (_: Exception) {}
-        return result
+            parseVpnDetailsFromDumpsys(text)
+        } catch (_: Exception) {
+            emptyMap()
+        }
     }
 
     /**
@@ -444,8 +480,9 @@ object NetworkUtils {
         }
 
         // Fill missing VPN details (ownerUid and underlyingIface) from dumpsys connectivity if needed
+        var vpnMap: Map<String, VpnConnectionDetails> = emptyMap()
         if (result.any { it.isVpn && (it.vpnOwnerUid <= 0 || it.underlyingIface == null) }) {
-            val vpnMap = getVpnDetailsFromDumpsys()
+            vpnMap = getVpnDetailsFromDumpsys()
             for (i in result.indices) {
                 val ch = result[i]
                 if (ch.isVpn) {
@@ -456,6 +493,25 @@ object NetworkUtils {
                     )
                 }
             }
+        }
+
+        // Disambiguate multiple concurrent VPNs by including the owning app's label.
+        val pm = context.packageManager
+        for (i in result.indices) {
+            val ch = result[i]
+            if (!ch.isVpn) continue
+            val ownerPkg = if (ch.vpnOwnerUid > 0) {
+                runCatching { pm.getPackagesForUid(ch.vpnOwnerUid)?.singleOrNull() }.getOrNull()
+            } else {
+                null
+            } ?: vpnMap[ch.interfaceName]?.ownerPackage ?: continue
+            val label = runCatching {
+                pm.getApplicationLabel(pm.getApplicationInfo(ownerPkg, 0)).toString().trim()
+            }.getOrNull()?.takeIf { it.isNotEmpty() } ?: continue
+            result[i] = ch.copy(
+                vpnAppLabel = label,
+                shortName = context.getString(com.multiroute.R.string.transport_vpn_named, label, ch.interfaceName)
+            )
         }
 
         val synced = ensureHotspotChannel(result, hotspotInfo) { info ->
@@ -1081,6 +1137,9 @@ object NetworkUtils {
      * they stay language-neutral and the label is built here instead, following the app language.
      */
     fun channelLabel(context: Context, channel: NetworkChannel): String = channel.cellularLabel
+        ?: channel.vpnAppLabel?.takeIf { channel.isVpn && it.isNotBlank() }?.let { appLabel ->
+            context.getString(com.multiroute.R.string.transport_vpn_named, appLabel, channel.interfaceName)
+        }
         ?: channelLabel(context, channel.transportType, channel.interfaceName, channel.ssid)
 
     fun savedTargetLabel(context: Context, target: String): String =

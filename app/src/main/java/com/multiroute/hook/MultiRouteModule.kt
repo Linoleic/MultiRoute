@@ -25,7 +25,8 @@ class MultiRouteModule : XposedModule() {
             connectivityHookCount = { connectivityHandler.hookCount },
             slaveWifiHookCount = { dualWifiHandler.slaveWifiHookCount },
             dualStaHookCount = { dualWifiHandler.dualStaHookCount },
-            vpnUidHookCount = { vpnUidHook.hookCount }
+            vpnUidHookCount = { vpnUidHook.hookCount },
+            multiVpnHookCount = { multiVpnHook.hookCount }
         )
     }
 
@@ -33,14 +34,27 @@ class MultiRouteModule : XposedModule() {
         ConnectivityRoutingHookHandler(
             xposed = this,
             onHooksInstalled = { source -> beaconPublisher.publish(source, "hooks") },
-            onConnectivityClassResolved = { loader -> vpnUidHook.install(loader) }
+            onConnectivityClassResolved = { loader ->
+                vpnUidHook.install(loader)
+                multiVpnHook.install(loader)
+            }
         )
     }
 
-    private val vpnUidHook by lazy {
+    private val multiVpnHook: MultiVpnHook by lazy {
+        MultiVpnHook(
+            xposed = this,
+            onHooksInstalled = { source -> beaconPublisher.publish(source, "hooks") },
+            onSecondaryVpnChanged = { vpnUidHook.refresh() }
+        )
+    }
+
+    private val vpnUidHook: VpnUidRoutingHook by lazy {
         VpnUidRoutingHook(
             xposed = this,
-            onHooksInstalled = { source -> beaconPublisher.publish(source, "hooks") }
+            onHooksInstalled = { source -> beaconPublisher.publish(source, "hooks") },
+            isSecondaryVpn = { multiVpnHook.isSecondaryVpn(it) },
+            otherActiveVpnOwnerUids = { multiVpnHook.activeOtherOwnerUids(it) }
         )
     }
 
@@ -63,7 +77,11 @@ class MultiRouteModule : XposedModule() {
             onRefreshVpnUids = { vpnUidHook.refresh() },
             onKeepAliveChanged = { dualWifiHandler.onKeepAliveChanged() },
             onConnectSlaveWifi = { netId, bssid -> dualWifiHandler.connectSlaveWifi(netId, bssid) },
-            onDisconnectSlaveWifi = { dualWifiHandler.disconnectSlaveWifi() }
+            onDisconnectSlaveWifi = { dualWifiHandler.disconnectSlaveWifi() },
+            onMultiVpnConfigChanged = {
+                multiVpnHook.reloadConfig()
+                vpnUidHook.refresh()
+            }
         )
     }
 
@@ -105,6 +123,7 @@ class MultiRouteModule : XposedModule() {
 
         // 3. Resolve and hook ConnectivityService directly or via SystemServiceManager interception
         vpnUidHook.install(classLoader)
+        multiVpnHook.install(classLoader)
         connectivityHandler.resolveDirectOrServiceManager(classLoader)
         if (!connectivityHandler.isHooked || !dualWifiHandler.isFullyHooked) {
             installSystemServiceStartHook(classLoader)

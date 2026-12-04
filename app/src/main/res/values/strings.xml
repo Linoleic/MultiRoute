@@ -188,6 +188,7 @@
     <string name="transport_cellular">蜂窝网络 (%1$s)</string>
     <string name="transport_ethernet">有线以太网 (%1$s)</string>
     <string name="transport_vpn">VPN通道 (%1$s)</string>
+    <string name="transport_vpn_named">VPN · %1$s (%2$s)</string>
     <string name="transport_bluetooth">蓝牙网络 (%1$s)</string>
     <string name="transport_hotspot">个人热点 (%1$s)</string>
     <string name="transport_other">通道 (%1$s)</string>
@@ -1280,4 +1281,15 @@
     <string name="hotspot_config_saved_restarted_hint">热点配置已保存并已重启热点生效</string>
     <string name="hotspot_isolation_toggle_title">AP 客户端隔离</string>
     <string name="hotspot_isolation_toggle_desc">阻断热点与 USB 共享设备间的转发互访（同频段二层隔离取决于驱动）</string>
+    <string name="settings_multi_vpn_section">同用户多 VPN 共存（实验性）</string>
+    <string name="settings_multi_vpn_title">允许副槽位 VPN 共存</string>
+    <string name="settings_multi_vpn_desc_ready">Hook 已就绪 · 选中的副槽位 VPN 将在独立通道运行，不抢占主 VPN</string>
+    <string name="settings_multi_vpn_desc_needs_reboot">需重启系统生效 · 仅对选中的副槽位 VPN 应用生效</string>
+    <string name="settings_multi_vpn_apps_title">副槽位 VPN 应用</string>
+    <string name="settings_multi_vpn_apps_none">未选择（将沿用系统单 VPN 互踢）</string>
+    <string name="settings_multi_vpn_apps_selected">已选 %1$d 个：%2$s</string>
+    <string name="settings_multi_vpn_picker_title">选择副槽位 VPN 应用</string>
+    <string name="settings_multi_vpn_picker_empty">未检测到声明 VpnService 的已安装应用</string>
+    <string name="settings_multi_vpn_picker_hint">副槽位 VPN 默认不接管全局流量，仅处理在 MultiRoute 中显式分流给它的应用；系统「始终开启/锁死」开启时副槽位会自动停用。</string>
+    <string name="settings_multi_vpn_uninstalled_suffix">（未安装）</string>
 </resources>

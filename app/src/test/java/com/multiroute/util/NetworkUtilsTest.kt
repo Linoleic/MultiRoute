@@ -176,4 +176,32 @@ class NetworkUtilsTest {
         val resolved = com.multiroute.wifi.HotspotDetector.parseHotspotFromDumpsysTethering(tetheringLines)
         assertEquals(setOf("ap_br_wlan2", "wlan2"), resolved)
     }
+
+    @Test
+    fun testParseVpnDetailsFromDumpsysHandlesConcurrentVpnsAndEdgeCases() {
+        val sample = """
+              NetworkAgentInfo{network{104}  handle{450082295821}  ni{WIFI CONNECTED extra: } lp{{InterfaceName: wlan1 LinkAddresses: [ 192.168.1.240/24 ]}}  nc{[ Transports: WIFI Capabilities: INTERNET OwnerUid: 1000 AdminUids: [1000] UnderlyingNetworks: Null]}  factorySerialNumber=7}
+              NetworkAgentInfo{network{105}  handle{454377263117}  ni{VPN CONNECTED extra: VPN:com.follow.clash} lp{{InterfaceName: tun0 LinkAddresses: [ 198.18.0.1/30 ]}}  nc{[ Transports: WIFI|VPN Capabilities: INTERNET OwnerUid: 10294 AdminUids: [10294] UnderlyingNetworks: [104, 100]]}  factorySerialNumber=13}
+              NetworkAgentInfo{network{106}  handle{454377263118}  ni{VPN CONNECTED extra: VPN:com.github.metacubex.clash.meta} lp{{InterfaceName: tun1 LinkAddresses: [ 172.19.0.1/30 ]}}  nc{[ Transports: WIFI|VPN Capabilities: INTERNET OwnerUid: 10348 AdminUids: [10348] UnderlyingNetworks: Null]}  factorySerialNumber=14}
+              NetworkAgentInfo{network{107}  handle{454377263119}  ni{VPN CONNECTED extra: [Legacy VPN]} lp{{InterfaceName: ipsec0 LinkAddresses: [ 10.0.0.2/32 ]}}  nc{[ Transports: VPN Capabilities: INTERNET AdminUids: [10187] UnderlyingNetworks: [104]]}  factorySerialNumber=15}
+        """.trimIndent()
+
+        val parsed = NetworkUtils.parseVpnDetailsFromDumpsys(sample)
+        assertEquals(3, parsed.size)
+
+        val tun0 = parsed.getValue("tun0")
+        assertEquals(10294, tun0.ownerUid)
+        assertEquals("wlan1", tun0.underlyingIface)
+        assertEquals("com.follow.clash", tun0.ownerPackage)
+
+        val tun1 = parsed.getValue("tun1")
+        assertEquals(10348, tun1.ownerUid)
+        assertEquals(null, tun1.underlyingIface)
+        assertEquals("com.github.metacubex.clash.meta", tun1.ownerPackage)
+
+        val ipsec0 = parsed.getValue("ipsec0")
+        assertEquals(10187, ipsec0.ownerUid)
+        assertEquals("wlan1", ipsec0.underlyingIface)
+        assertEquals(null, ipsec0.ownerPackage)
+    }
 }

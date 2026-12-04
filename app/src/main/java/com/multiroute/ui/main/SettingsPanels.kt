@@ -22,6 +22,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.multiroute.R
@@ -527,8 +528,205 @@ internal fun NetworkSettingsPanel(uiState: MainUiState, viewModel: MainScreenVie
                     onCheckedChange = { viewModel.toggleChannelHealthAutoProbe() }
                 )
             }
+
+            HorizontalDivider()
+            SettingsSectionLabel(com.multiroute.R.string.settings_multi_vpn_section)
+            val multiVpnHookReady = uiState.diagnosticInfo?.multiVpnHookReady == true
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(com.multiroute.R.string.settings_multi_vpn_title),
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
+                    )
+                    Text(
+                        text = stringResource(
+                            if (multiVpnHookReady) com.multiroute.R.string.settings_multi_vpn_desc_ready
+                            else com.multiroute.R.string.settings_multi_vpn_desc_needs_reboot
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.outline
+                    )
+                }
+                Switch(
+                    checked = uiState.isMultiVpnEnabled,
+                    onCheckedChange = { viewModel.setMultiVpnEnabled(it) }
+                )
+            }
+
+            var showMultiVpnPicker by remember { mutableStateOf(false) }
+            val ctx = LocalContext.current
+            val selectedPkgs = uiState.multiVpnSecondaryPackages
+            val selectedSummary = remember(selectedPkgs, ctx) {
+                if (selectedPkgs.isEmpty()) null
+                else selectedPkgs.sorted().joinToString(", ") { pkg ->
+                    runCatching {
+                        val pm = ctx.packageManager
+                        pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+                    }.getOrDefault(pkg)
+                }
+            }
+            AnimatedVisibility(visible = uiState.isMultiVpnEnabled, enter = AppMotion.expand(), exit = AppMotion.collapse()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showMultiVpnPicker = true },
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(com.multiroute.R.string.settings_multi_vpn_apps_title),
+                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
+                                )
+                                Text(
+                                    text = if (selectedSummary == null) {
+                                        stringResource(com.multiroute.R.string.settings_multi_vpn_apps_none)
+                                    } else {
+                                        stringResource(
+                                            com.multiroute.R.string.settings_multi_vpn_apps_selected,
+                                            selectedPkgs.size,
+                                            selectedSummary
+                                        )
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.outline,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Icon(
+                                painter = painterResource(R.drawable.ic_symbol_chevron_right),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.outline
+                            )
+                        }
+                    }
+                    Text(
+                        text = stringResource(com.multiroute.R.string.settings_multi_vpn_picker_hint),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.outline
+                    )
+                }
+            }
+
+            if (showMultiVpnPicker) {
+                SecondaryVpnAppsPickerDialog(
+                    selectedPackages = selectedPkgs,
+                    onDismiss = { showMultiVpnPicker = false },
+                    onConfirm = { chosen ->
+                        showMultiVpnPicker = false
+                        viewModel.setMultiVpnSecondaryPackages(chosen)
+                    }
+                )
+            }
         }
     }
+}
+
+@Composable
+private fun SecondaryVpnAppsPickerDialog(
+    selectedPackages: Set<String>,
+    onDismiss: () -> Unit,
+    onConfirm: (Set<String>) -> Unit
+) {
+    val context = LocalContext.current
+    val uninstalledSuffix = stringResource(R.string.settings_multi_vpn_uninstalled_suffix)
+    val candidates = remember(context, selectedPackages, uninstalledSuffix) {
+        val pm = context.packageManager
+        val intent = Intent("android.net.VpnService")
+        val resolved = runCatching {
+            pm.queryIntentServices(intent, android.content.pm.PackageManager.MATCH_ALL)
+        }.getOrDefault(emptyList())
+        val byPkg = linkedMapOf<String, String>()
+        for (ri in resolved) {
+            val pkg = ri.serviceInfo?.packageName ?: continue
+            if (pkg in byPkg) continue
+            val label = runCatching {
+                pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+            }.getOrDefault(pkg)
+            byPkg[pkg] = label
+        }
+        for (savedPkg in selectedPackages) {
+            if (savedPkg !in byPkg) {
+                byPkg[savedPkg] = "$savedPkg$uninstalledSuffix"
+            }
+        }
+        byPkg.entries
+            .map { it.key to it.value }
+            .sortedBy { it.second.lowercase() }
+    }
+    var draft by remember(selectedPackages) { mutableStateOf(selectedPackages) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.settings_multi_vpn_picker_title)) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                if (candidates.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.settings_multi_vpn_picker_empty),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.outline
+                    )
+                } else {
+                    candidates.forEach { (pkg, label) ->
+                        val checked = pkg in draft
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    draft = if (checked) draft - pkg else draft + pkg
+                                }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = checked,
+                                onCheckedChange = { isChecked ->
+                                    draft = if (isChecked) draft + pkg else draft - pkg
+                                }
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(text = label, style = MaterialTheme.typography.bodyMedium)
+                                if (label != pkg) {
+                                    Text(
+                                        text = pkg,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.outline
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(draft) }) {
+                Text(stringResource(R.string.ui_save_apply))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.ui_cancel))
+            }
+        }
+    )
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)

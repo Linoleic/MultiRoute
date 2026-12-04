@@ -20,7 +20,9 @@ import java.util.WeakHashMap
  */
 internal class VpnUidRoutingHook(
     private val xposed: XposedModule,
-    private val onHooksInstalled: (source: String) -> Unit = {}
+    private val onHooksInstalled: (source: String) -> Unit = {},
+    private val isSecondaryVpn: (Any) -> Boolean = { false },
+    private val otherActiveVpnOwnerUids: (Any) -> Set<Int> = { emptySet() }
 ) {
     private class TrackedVpn(val handler: Handler) {
         var overridden = false
@@ -101,6 +103,17 @@ internal class VpnUidRoutingHook(
             }
             installedHooks++
 
+            for (disconnect in type.declaredMethods.filter { it.name == "agentDisconnect" }) {
+                disconnect.isAccessible = true
+                xposed.deoptimize(disconnect)
+                xposed.hook(disconnect).intercept { chain ->
+                    val result = chain.proceed()
+                    runCatching { refresh() }.onFailure { logFailure(it) }
+                    result
+                }
+                installedHooks++
+            }
+
             platform = api
             hookCount = installedHooks
             isInstalled = true
@@ -121,8 +134,10 @@ internal class VpnUidRoutingHook(
         state.handler.post {
             runCatching {
                 val file = File(RouteRuleBuilder.RULE_CACHE_PATH)
-                if (!file.isFile) return@runCatching
-                val published = file.readText()
+                val secondary = isSecondaryVpn(vpn)
+                val otherOwners = otherActiveVpnOwnerUids(vpn)
+                if (!file.isFile && !secondary && otherOwners.isEmpty() && !state.overridden) return@runCatching
+                val published = if (file.isFile) file.readText() else ""
                 synchronized(vpn) { update(vpn, state, api, published) }
             }.onFailure { logFailure(it) }
         }
@@ -140,9 +155,11 @@ internal class VpnUidRoutingHook(
         if (api.lockdown.getBoolean(vpn) || api.runner.get(vpn) != null) return nativeRanges
         val ownerUid = api.ownerUid.getInt(vpn)
         if (ownerUid < 0) return nativeRanges
+        val secondary = isSecondaryVpn(vpn)
+        val otherOwners = otherActiveVpnOwnerUids(vpn)
         val file = File(RouteRuleBuilder.RULE_CACHE_PATH)
-        if (!file.isFile) return nativeRanges
-        val published = file.readText()
+        if (!file.isFile && !secondary && otherOwners.isEmpty()) return nativeRanges
+        val published = if (file.isFile) file.readText() else ""
         val context = api.context.get(vpn) as Context
         val boot = Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
         val allRoutes = EffectiveRouteSnapshot.resolve(published, emptyMap(), boot)
@@ -157,7 +174,9 @@ internal class VpnUidRoutingHook(
         } else {
             allRoutes.filterValues { !RouteRuleBuilder.isTunnelInterface(it) }.keys
         }
-        if (vpnRouteUids.isEmpty() && excludedUids.isEmpty() && !state.overridden) return nativeRanges
+        if (vpnRouteUids.isEmpty() && excludedUids.isEmpty() && !state.overridden && !secondary && otherOwners.isEmpty()) {
+            return nativeRanges
+        }
 
         val users = context.getSystemService(UserManager::class.java) ?: return nativeRanges
         val nativeIntRanges = nativeRanges.map { it.lower..it.upper }
@@ -185,7 +204,9 @@ internal class VpnUidRoutingHook(
             },
             packagesForUid = { uid ->
                 context.packageManager.getPackagesForUid(uid)?.toList().orEmpty()
-            }
+            },
+            isSecondaryVpn = secondary,
+            otherActiveVpnOwnerUids = otherOwners
         )
         state.overridden = decision.hasOverride
         if (!decision.hasOverride) return nativeRanges
@@ -216,7 +237,9 @@ internal class VpnUidRoutingHook(
         val allRoutes = EffectiveRouteSnapshot.resolve(published, emptyMap(), boot)
         val vpnRouteUids = allRoutes.filterValues { it == iface }.keys
         val excludedUids = allRoutes.filterValues { it != iface }.keys
-        if (vpnRouteUids.isEmpty() && excludedUids.isEmpty() && !state.overridden) return
+        val secondary = isSecondaryVpn(vpn)
+        val otherOwners = otherActiveVpnOwnerUids(vpn)
+        if (vpnRouteUids.isEmpty() && excludedUids.isEmpty() && !state.overridden && !secondary && otherOwners.isEmpty()) return
 
         @Suppress("UNCHECKED_CAST")
         val oldRanges = api.getUids.invoke(oldCaps) as? Set<Range<Int>> ?: return
@@ -252,7 +275,9 @@ internal class VpnUidRoutingHook(
             },
             packagesForUid = { uid ->
                 context.packageManager.getPackagesForUid(uid)?.toList().orEmpty()
-            }
+            },
+            isSecondaryVpn = secondary,
+            otherActiveVpnOwnerUids = otherOwners
         )
         if (!decision.shouldPublish) {
             state.overridden = decision.hasOverride

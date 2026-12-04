@@ -74,7 +74,9 @@ internal object VpnUidRangePolicy {
         oldRanges: Collection<IntRange>,
         wasOverridden: Boolean,
         isCloneUser: (Int) -> Boolean,
-        packagesForUid: (Int) -> List<String>
+        packagesForUid: (Int) -> List<String>,
+        isSecondaryVpn: Boolean = false,
+        otherActiveVpnOwnerUids: Set<Int> = emptySet()
     ): SelectionResult {
         val nativeSet = nativeRanges.toSet()
         if (ownerUid < 0) {
@@ -86,8 +88,42 @@ internal object VpnUidRangePolicy {
                 shouldPublish = false
             )
         }
-        val injected = linkedSetOf<Int>()
+
         val cloneUsers = mutableMapOf<Int, Boolean>()
+        if (isSecondaryVpn) {
+            val otherOwnerAppIds = otherActiveVpnOwnerUids
+                .filter { it >= 10000 }
+                .map { it % PER_USER_RANGE }
+                .toSet()
+            val allowedExplicitUids = linkedSetOf<Int>()
+            for (uid in routeUids.sorted()) {
+                if (uid < 10000 || uid % PER_USER_RANGE < 10000) continue
+                val appId = uid % PER_USER_RANGE
+                if (appId == ownerUid % PER_USER_RANGE) continue
+                if (uid in otherActiveVpnOwnerUids || appId in otherOwnerAppIds) continue
+                val targetUser = uid / PER_USER_RANGE
+                if (targetUser != hostUserId) {
+                    val clone = cloneUsers.getOrPut(targetUser) { isCloneUser(targetUser) }
+                    if (!clone) continue
+                }
+                val packages = packagesForUid(uid)
+                if (packages.isEmpty() || packages.any { it in deniedPackages }) continue
+                if (allowedPackages != null && packages.any { it !in allowedPackages }) continue
+                allowedExplicitUids.add(uid)
+            }
+            val desiredRanges = allowedExplicitUids.mapTo(linkedSetOf()) { it..it }
+            val hasOverride = desiredRanges != nativeSet
+            val shouldPublish = desiredRanges != oldRanges.toSet()
+            return SelectionResult(
+                desiredRanges = desiredRanges,
+                injectedUids = allowedExplicitUids,
+                excludedUids = emptySet(),
+                hasOverride = hasOverride,
+                shouldPublish = shouldPublish
+            )
+        }
+
+        val injected = linkedSetOf<Int>()
         for (uid in routeUids.sorted()) {
             if (uid < 10000 || uid % PER_USER_RANGE < 10000) continue
             val targetUser = uid / PER_USER_RANGE
@@ -102,7 +138,8 @@ internal object VpnUidRangePolicy {
             injected.add(uid)
         }
 
-        val excluded = excludedUids
+        val effectiveExcludedUids = excludedUids + otherActiveVpnOwnerUids.filter { it != ownerUid }
+        val excluded = effectiveExcludedUids
             .asSequence()
             .filter { uid ->
                 uid >= 10000 &&

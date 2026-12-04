@@ -137,6 +137,24 @@ object SuHelper {
     suspend fun publishConfiguredRouteInterfaces(context: Context) =
         routeSync.publishConfiguredRouteInterfaces(context)
 
+    suspend fun syncMultiVpnConfig(context: Context): Boolean = withContext(Dispatchers.IO) {
+        val config = com.multiroute.hook.MultiVpnPolicy.MultiVpnConfig(
+            enabled = RouteConfigProvider.isMultiVpnEnabled(context),
+            secondaryPackages = RouteConfigProvider.getMultiVpnSecondaryPackages(context)
+        )
+        val encoded = com.multiroute.hook.MultiVpnPolicy.encodeConfig(config)
+        val path = com.multiroute.hook.MultiVpnPolicy.CONFIG_PATH
+        val cmd = "(cat > $path.tmp << 'MCROUTE_MVPN_EOF'\n" + encoded +
+            "MCROUTE_MVPN_EOF\n) && chmod 644 $path.tmp && mv -f $path.tmp $path"
+        val written = shell.executeCommand(cmd, timeoutSeconds = 5)
+        if (written) {
+            runCatching {
+                context.sendBroadcast(Intent(ModuleStateParser.ACTION_MULTI_VPN_CHANGED).setPackage("android"))
+            }
+        }
+        written
+    }
+
     suspend fun readAppTrafficStats(expectedInterfacesByUid: Map<Int, String>): Map<Int, AppTrafficSnapshot> =
         withContext(Dispatchers.IO) {
             val lines = executeShellWithOutput(RouteRuleBuilder.buildStatsReadCommand(), timeoutSeconds = 4)

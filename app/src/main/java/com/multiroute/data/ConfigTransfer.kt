@@ -68,7 +68,8 @@ object ConfigTransfer {
         "autoFailoverEnabled" to RouteConfigProvider.KEY_AUTO_FAILOVER_ENABLED,
         "failoverProbeInternet" to RouteConfigProvider.KEY_FAILOVER_PROBE_INTERNET,
         "secondaryCellularAutoStart" to RouteConfigProvider.KEY_SECONDARY_CELLULAR_AUTO_START,
-        "channelHealthAutoProbe" to RouteConfigProvider.KEY_CHANNEL_HEALTH_AUTO_PROBE
+        "channelHealthAutoProbe" to RouteConfigProvider.KEY_CHANNEL_HEALTH_AUTO_PROBE,
+        "multiVpnEnabled" to RouteConfigProvider.KEY_MULTI_VPN_ENABLED
     )
     private val schemes = setOf("auto", "aosp_overlay", "xiaomi_slave", "root_direct")
 
@@ -94,6 +95,7 @@ object ConfigTransfer {
         }
         root.put("scenarios", scenariosJson)
         val channelBackups = RouteConfigProvider.getChannelBackupMap(context)
+        val multiVpnPackages = RouteConfigProvider.getMultiVpnSecondaryPackages(context)
         val settingsObj = JSONObject()
             .put("dnsFollowsChannel", RouteConfigProvider.isDnsFollowsChannel(context))
             .put("keepSlaveWifiScreenOff", RouteConfigProvider.isKeepSlaveWifiScreenOff(context))
@@ -103,6 +105,10 @@ object ConfigTransfer {
             .put("secondaryCellularAutoStart", RouteConfigProvider.isSecondaryCellularAutoStartEnabled(context))
             .put("secondaryCellularPreferredMode", RouteConfigProvider.getSecondaryCellularPreferredMode(context))
             .put("channelHealthAutoProbe", RouteConfigProvider.isChannelHealthAutoProbeEnabled(context))
+            .put("multiVpnEnabled", RouteConfigProvider.isMultiVpnEnabled(context))
+        if (multiVpnPackages.isNotEmpty()) {
+            settingsObj.put("multiVpnSecondaryPackages", JSONArray(multiVpnPackages.sorted()))
+        }
         if (channelBackups.isNotEmpty()) {
             settingsObj.put("channelBackups", JSONObject(channelBackups.toSortedMap()))
         }
@@ -183,6 +189,13 @@ object ConfigTransfer {
                 require(sanitized.size == rawBackups.size)
                 values[RouteConfigProvider.KEY_CHANNEL_BACKUP_MAP] =
                     RouteConfigProvider.encodeChannelBackupMapJson(sanitized)
+            }
+            if (s.has("multiVpnSecondaryPackages")) {
+                val pkgs = s.stringArray("multiVpnSecondaryPackages")
+                    .map { it.trim() }
+                    .filter(com.multiroute.hook.MultiVpnPolicy::isValidPackageName)
+                    .toSortedSet()
+                values[RouteConfigProvider.KEY_MULTI_VPN_SECONDARY_PACKAGES] = pkgs
             }
             ruleSettings[Section.ROUTING] = values; sections += Section.ROUTING
             if (version == 1 && s.has("manualScenarioId")) {

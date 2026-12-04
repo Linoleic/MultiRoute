@@ -265,11 +265,13 @@ class ModuleStateTest {
             slaveWifiHooks = 3,
             dualStaHooks = 1,
             stage = "ready",
-            vpnUidHooks = 3
+            vpnUidHooks = 3,
+            multiVpnHooks = 12
         )
         val parsedFull = ModuleStateParser.parseBeacon(fullWithVpnUid)
         assertNotNull(parsedFull)
         assertEquals(3, parsedFull!!.vpnUidHooks)
+        assertEquals(12, parsedFull.multiVpnHooks)
         assertEquals(8, parsedFull.totalHooks)
 
         val compactWithVpnUid = ModuleStateParser.buildCompactBeacon(
@@ -281,12 +283,14 @@ class ModuleStateTest {
             slaveWifiHooks = 3,
             dualStaHooks = 1,
             stage = "ready",
-            vpnUidHooks = 3
+            vpnUidHooks = 3,
+            multiVpnHooks = 12
         )
         assertTrue("compact beacon is ${compactWithVpnUid.length} bytes", compactWithVpnUid.length <= 92)
         val parsedCompact = ModuleStateParser.parseBeacon(compactWithVpnUid)
         assertNotNull(parsedCompact)
         assertEquals(3, parsedCompact!!.vpnUidHooks)
+        assertEquals(12, parsedCompact.multiVpnHooks)
     }
 
     @Test

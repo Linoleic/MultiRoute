@@ -72,6 +72,7 @@ class BootCompletedReceiver : BroadcastReceiver() {
                 // back to system_server; Wi-Fi wakeups originate from system_server itself and
                 // echoing ACTION_ADB_TRIGGER_CHANGED there would risk churning trigger state.
                 WirelessAdbController.publishTriggerSync(appContext)
+                runCatching { SuHelper.syncMultiVpnConfig(appContext) }
 
                 coroutineScope {
                     val routesDeferred = async {

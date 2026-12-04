@@ -333,6 +333,8 @@ internal class EnvironmentAndChannelDelegate(
                             failoverHoldOffSeconds = RouteConfigProvider.getFailoverHoldOffSeconds(application),
                             isFailoverProbeInternet = RouteConfigProvider.isFailoverProbeInternet(application),
                             isChannelHealthAutoProbeEnabled = RouteConfigProvider.isChannelHealthAutoProbeEnabled(application),
+                            isMultiVpnEnabled = RouteConfigProvider.isMultiVpnEnabled(application),
+                            multiVpnSecondaryPackages = RouteConfigProvider.getMultiVpnSecondaryPackages(application),
                             diagnosticInfo = diag,
                             environmentRefreshFailed = false
                         )
@@ -602,6 +604,25 @@ internal class EnvironmentAndChannelDelegate(
         RouteConfigProvider.setChannelHealthAutoProbeEnabled(application, next)
         uiStateFlow.update {
             it.copy(env = it.env.copy(isChannelHealthAutoProbeEnabled = next))
+        }
+    }
+
+    fun setMultiVpnEnabled(enabled: Boolean) {
+        scope.launch {
+            RouteConfigProvider.setMultiVpnEnabled(application, enabled)
+            uiStateFlow.update { it.copy(env = it.env.copy(isMultiVpnEnabled = enabled)) }
+            withContext(Dispatchers.IO) { SuHelper.syncMultiVpnConfig(application) }
+            refreshEnvironment()
+        }
+    }
+
+    fun setMultiVpnSecondaryPackages(packages: Set<String>) {
+        scope.launch {
+            RouteConfigProvider.setMultiVpnSecondaryPackages(application, packages)
+            val saved = RouteConfigProvider.getMultiVpnSecondaryPackages(application)
+            uiStateFlow.update { it.copy(env = it.env.copy(multiVpnSecondaryPackages = saved)) }
+            withContext(Dispatchers.IO) { SuHelper.syncMultiVpnConfig(application) }
+            refreshEnvironment()
         }
     }
 
