@@ -5,6 +5,42 @@ Release notes are generated from the matching `## vX.Y.Z` section, verbatim. Kee
 bilingual, Chinese first: the release page is what most users read.
 -->
 
+## v1.13.2 - 2026-12-04
+
+**中文**
+
+### 新增
+
+- 新增 **同用户多 VPN 共存（实验性，默认关闭）**：在 **设置 → 网络设置** 中开启并勾选副槽位 `VpnService` 应用（如 FlClash、ClashMeta、WireGuard 等）后，选中的应用将在独立副槽位（`VpnManagerService` / `Vpn`）运行而不抢占或踢掉主 VPN；副 VPN 初始不接管任何应用流量（仅处理 MultiRoute 显式分流给它的应用），主 VPN 会自动排除活跃副 VPN 的自身 UID（同时保留分身 / XSpace 范围），系统开启「始终开启 / 锁死 VPN」时副槽位会自动停用；配置已纳入 v3 JSON 备份/恢复，并在模块状态信标中上报 `mv`/`mvpn` 就绪状态。
+- 支持 **多 VPN 通道应用名称标注**：在网络通道列表、分流选择器、详情弹窗与拓扑视图中按 `VPN · <应用名> (<接口>)` 区分多个并发 VPN 通道。
+
+### 修复
+
+- 修复主/副 Wi-Fi 接口识别依赖 `wlan0` / `wlan1` 硬编码的问题：改为优先依据系统 `ClientModeManager` 角色（`ROLE_CLIENT_PRIMARY` / `IsPrimary: 1`，并过滤 `ROLE_CLIENT_LOCAL_ONLY`）与当前默认 `wlan*` 链路动态判定，修复 Pixel 等多接口设备上主 Wi-Fi 位于 `wlan1` 时的识别异常与热点上游列表中多出幽灵 `主 Wi-Fi (wlan0)` 选项的问题。
+- 修复 `dumpsys connectivity` 多 VPN 解析在并发 VPN 场景下的跨行误匹配问题，改用按 `NetworkAgentInfo` 单行解析并支持多 ID `UnderlyingNetworks` 与 `extra: VPN:<pkg>` 包名回退。
+
+### 优化
+
+- 统一 **热点上游选择器**：热点管理页复用网络通道页的底部 `HotspotUpstreamPicker`，并将已保存但当前离线的上游目标对齐为置灰选中态展示（同步为 `VpnUpstreamPicker` 补齐离线已保存上游显示）。
+- 将热点通道详情页、热点上游弹窗及拓扑快捷栏中的 **「热点设置」** 按钮改为直接跳转至 MultiRoute 自身的 **「热点与共享管理」** 页面（返回时自动回到「网络通道」页）。
+
+**English**
+
+### Added
+
+- Added experimental **Same-User Multi-VPN Coexistence** (opt-in, off by default under **Settings → Network Settings**): allowlisted `VpnService` apps (such as FlClash, ClashMeta, or WireGuard) run in dedicated secondary `VpnManagerService`/`Vpn` slots without revoking the primary VPN; secondary VPNs start with empty UID ranges (routing only apps explicitly assigned to them), the primary VPN automatically excludes active secondary VPN owner UIDs (preserving clone/XSpace ranges), and secondary slots automatically yield when Always-On / Lockdown VPN is active; included in v3 JSON backup/restore and the module readiness beacon (`mv`/`mvpn`).
+- Added **app-labeled concurrent VPN channels** (`VPN · <App> (<iface>)`) across channel lists, pickers, detail sheets, and the network topology view.
+
+### Fixed
+
+- Fixed primary/secondary Wi-Fi interface detection relying on hardcoded `wlan0`/`wlan1` assumptions: now resolves interfaces from authoritative platform `ClientModeManager` roles (`ROLE_CLIENT_PRIMARY` / `IsPrimary: 1`, filtering `ROLE_CLIENT_LOCAL_ONLY`) and the active default `wlan*` link, fixing Pixel / multi-interface HAL devices where `wlan1` is primary and eliminating phantom `wlan0` hotspot upstream entries.
+- Fixed `dumpsys connectivity` multi-VPN parsing across adjacent `NetworkAgentInfo` lines by switching to line-by-line parsing with multi-ID `UnderlyingNetworks` and `extra: VPN:<pkg>` fallback support.
+
+### Improved
+
+- Unified Hotspot Management's upstream picker to reuse the bottom-sheet `HotspotUpstreamPicker` with disabled-selected offline channel presentation (and added offline saved target display to `VpnUpstreamPicker`).
+- Updated "Hotspot Settings" shortcuts in Hotspot Channel Details, the upstream picker, and the topology action bar to navigate directly to MultiRoute's in-app **Hotspot & Tethering Management** screen (returning to Channels on Back).
+
 ## v1.13.1 - 2026-12-04
 
 **中文**

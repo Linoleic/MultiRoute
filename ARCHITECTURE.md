@@ -122,6 +122,7 @@ Kernel `ip rule` steers socket packets, while apps also query `ConnectivityManag
 - `ConnectivityService.getActiveNetworkForUidInternal`
 - `ConnectivityService.getMobileDataPreferredUids` (used for SIM-based cellular routing on ROMs that honor it)
 - `Vpn.agentConnect` (`VpnUidRoutingHook`) to automatically exclude apps explicitly routed to physical channels from non-lockdown VPN UID ranges
+- `VpnManagerService` / `Vpn` (`MultiVpnHook`, opt-in / off by default): routes allowlisted `VpnService` apps configured in `/data/system/multiroute_multi_vpn` to dedicated secondary `Vpn` slots for same-user multi-VPN coexistence (secondary slots start with empty UID ranges, the primary slot excludes active secondary owner UIDs, and secondary slots yield to Always-On / Lockdown)
 - Link-change, VPN transition, unlock, and Wi-Fi SSID transition triggers (`BootRestoreWatchdog`) so Scenario Plans re-evaluate and Wireless ADB automation executes on boot/unlock/trusted Wi-Fi without polling.
 
 ### 2. Personal Hotspot Upstream Steering (`NetworkStack / Tethering APEX`)
