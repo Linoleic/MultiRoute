@@ -134,6 +134,9 @@ object SuHelper {
     suspend fun syncAllRouteRules(context: Context): Boolean =
         routeSync.syncAllRouteRules(context)
 
+    suspend fun publishConfiguredRouteInterfaces(context: Context) =
+        routeSync.publishConfiguredRouteInterfaces(context)
+
     suspend fun readAppTrafficStats(expectedInterfacesByUid: Map<Int, String>): Map<Int, AppTrafficSnapshot> =
         withContext(Dispatchers.IO) {
             val lines = executeShellWithOutput(RouteRuleBuilder.buildStatsReadCommand(), timeoutSeconds = 4)

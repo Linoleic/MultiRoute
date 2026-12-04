@@ -391,6 +391,44 @@ internal class RouteSyncCoordinator(
         return fresh
     }
 
+    private fun collectConfiguredRouteInterfaces(
+        context: Context,
+        baseUidRules: Map<Int, String>,
+        profiles: List<com.multiroute.model.ScenarioProfile>,
+        backupMap: Map<String, String>
+    ): java.util.SortedSet<String> {
+        val scenarioTargets = profiles.filter { it.enabled }.flatMap { it.overrides.values }
+        val hotspotSettings = com.multiroute.hotspot.HotspotPolicyStore.loadSettings(context)
+        val hotspotClientTargets = com.multiroute.hotspot.HotspotPolicyStore.loadPolicies(context)
+            .values
+            .filter { !it.blocked }
+            .map { it.routeTarget }
+        return (baseUidRules.filterKeys(RouteRuleBuilder::isValidUid).values +
+            scenarioTargets +
+            backupMap.values +
+            listOf(hotspotSettings.vpnShareTarget) +
+            hotspotClientTargets)
+            .filter(RouteRuleBuilder::isValidInterfaceName)
+            .toSortedSet()
+    }
+
+    private fun writeConfiguredRouteInterfaces(configuredInterfaces: java.util.SortedSet<String>) {
+        val targetsPath = RouteRuleBuilder.CONFIGURED_ROUTE_INTERFACES
+        if (!shell.executeCommand(
+                "printf '%s\\n' '${configuredInterfaces.joinToString(" ")}' > $targetsPath.tmp && " +
+                    "chmod 644 $targetsPath.tmp && mv -f $targetsPath.tmp $targetsPath"
+            )
+        ) Log.w(TAG, "Could not publish configured route interfaces")
+    }
+
+    suspend fun publishConfiguredRouteInterfaces(context: Context) = withContext(Dispatchers.IO) {
+        val baseUidRules = reconcileAndGetBaseUidRules(context)
+        val profiles = ScenarioStore.load(context)
+        val backupMap = RouteConfigProvider.getChannelBackupMap(context)
+        val configuredInterfaces = collectConfiguredRouteInterfaces(context, baseUidRules, profiles, backupMap)
+        writeConfiguredRouteInterfaces(configuredInterfaces)
+    }
+
     suspend fun syncAllRouteRules(context: Context): Boolean = withContext(Dispatchers.IO) {
         syncMutex.withLock { syncAllRouteRulesInternal(context) }
     }
@@ -404,16 +442,8 @@ internal class RouteSyncCoordinator(
         val baseUidRules = reconcileAndGetBaseUidRules(context)
         val profiles = ScenarioStore.load(context)
         val backupMap = RouteConfigProvider.getChannelBackupMap(context)
-        val scenarioTargets = profiles.filter { it.enabled }.flatMap { it.overrides.values }
-        val configuredInterfaces = (baseUidRules.filterKeys(RouteRuleBuilder::isValidUid).values +
-            scenarioTargets + backupMap.values)
-            .filter(RouteRuleBuilder::isValidInterfaceName).toSortedSet()
-        val targetsPath = RouteRuleBuilder.CONFIGURED_ROUTE_INTERFACES
-        if (!shell.executeCommand(
-                "printf '%s\\n' '${configuredInterfaces.joinToString(" ")}' > $targetsPath.tmp && " +
-                    "chmod 644 $targetsPath.tmp && mv -f $targetsPath.tmp $targetsPath"
-            )
-        ) Log.w(TAG, "Could not publish configured route interfaces")
+        val configuredInterfaces = collectConfiguredRouteInterfaces(context, baseUidRules, profiles, backupMap)
+        writeConfiguredRouteInterfaces(configuredInterfaces)
         val scenario = resolveScenarioProfile(context, baseUidRules, profiles)
         val runtimeChannels = NetworkUtils.getActiveChannels(context)
         val vpnChannels = runtimeChannels.filter { it.isVpn }.associateBy { it.interfaceName }
