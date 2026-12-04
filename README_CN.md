@@ -12,7 +12,7 @@
 [![LSPosed](https://img.shields.io/badge/LSPosed-module%20page-orange.svg)](https://modules.lsposed.org/module/io.github.linoleic.multiroute)
 [![LibXposed API](https://img.shields.io/badge/LibXposed-min%20101%20%C2%B7%20target%20102-orange.svg)](https://github.com/libxposed)
 
-MultiRoute 是一个 Android LSPosed 模块，提供分应用策略路由（含副卡通道控制与按 SIM 分流）、副 Wi-Fi 连接管理、个人热点上游选择、通道速率监控及无线调试辅助。不同功能对设备与 ROM 的支持情况有所差异。
+MultiRoute 是一个 Android LSPosed 模块，提供分应用策略路由（含副卡通道控制与按 SIM 分流）、副 Wi-Fi 连接管理、个人热点与共享管理、通道速率监控及无线调试辅助。不同功能对设备与 ROM 的支持情况有所差异。
 
 > **运行前提**：需要 **Root**（`KernelSU` / `Magisk` / `APatch`）与 **LSPosed**（LibXposed API 101+），作用域需包含**系统框架**（`system`）及 **NetworkStack Tethering** 组件。
 
@@ -23,7 +23,7 @@ MultiRoute 是一个 Android LSPosed 模块，提供分应用策略路由（含�
 - **分应用策略路由**：通过 Linux 内核策略路由为应用分别指定 **主 Wi-Fi**、**副 Wi-Fi**、**移动蜂窝**（双卡支持按 SIM 指定）、**以太网**或**系统默认网络**，不使用用户态 VPN；各网卡直连网段保留放行，局域网设备（如 NAS、打印机、投屏）可正常访问。
 - **分身独立指派与场景方案**：应用分身（如小米 XSpace `(999)`）与工作资料会作为独立条目列出。可将当前分配保存为带主条件（指定 Wi-Fi、双 Wi-Fi 在线、仅蜂窝、始终、仅手动）与可选 **VPN 状态条件**（不限 / VPN 开启时 / VPN 关闭时）的场景方案，支持**暂停全部基础分流**、**停用场景 / 全局暂停分流**、拖拽排序与独立全屏方案应用编辑器；命中方案按优先级叠加，网络或 VPN 变化时由系统唤醒自动重新评估。
 - **双 Wi-Fi 管理 (`STA + STA`)**：在主 Wi-Fi 之外建立并切换第二路 Wi-Fi 连接，按 BSSID 与频段区分同名接入点，并显示频段并发提示标签。
-- **个人热点上游选择与共享管理**：直接在网络通道中选择个人热点上游（**系统默认**、当前在线物理通道如 **主/副 Wi-Fi**、**以太网**、具体 **SIM 蜂窝**，或按需启用 **默认数据卡**），并在 **工具 → 热点与共享管理** 中启停 Wi-Fi/USB 共享、编辑 SoftAP 配置（含自定义无连接自动关闭超时、保存后重启与本地扫码二维码）、查看已连设备与分设备流量、按 MAC 禁网/独立分流、共享 VPN 出口（含 DNS 转发与 IPv6 防泄漏）以及开启 AP 客户端隔离与可选固定 TTL。
+- **个人热点上游选择与共享管理**：直接在网络通道中选择个人热点上游（**系统默认**、当前在线物理通道如 **主/副 Wi-Fi**、**以太网**、具体 **SIM 蜂窝**，或按需启用 **默认数据卡**），并在 **工具 → 热点与共享管理** 中启停 Wi-Fi/USB 共享、编辑 SoftAP 配置（含自定义无连接自动关闭超时、保存后重启与本地扫码二维码）、查看已连设备与分设备流量、按 MAC 禁网/独立分流、共享 VPN 出口（含 DNS 转发、IPv6 防泄漏与可选断线阻断开关）以及开启 AP 客户端隔离与可选固定 TTL。
 - **通道监控、拓扑、统计核验与出口探测**：支持列表、拓扑与本地 30 天流量统计视图，查看各网卡实时速率、近 7 天按日趋势与累计流量，通过 `MULTIROUTE_STATS` 核验应用分流出口，并支持配置通道备用故障转移链、TCP RTT 延迟检测及多通道公网出口测试。
 - **无线调试辅助与快捷磁贴**：支持 Android 11+ 原生 TLS 模式与传统 TCP 自定义端口模式（`1024..65535`），查看当前活跃调试连接与对端 IP、生成 `adb connect` 连接命令，支持按信任 Wi-Fi 列表自动启停/恢复，并提供系统快捷设置磁贴开关全局分流暂停与无线调试。
 
@@ -41,7 +41,7 @@ MultiRoute 是一个 Android LSPosed 模块，提供分应用策略路由（含�
 | 已验证环境 | 状态 |
 | :--- | :--- |
 | **Android 17 / Pixel（Google Mainline）** | 已验证热点上行 Hook（`TetheringGoogle` Connectivity APEX）、热点共享管理（Wi-Fi 启停、配置/自定义超时、按设备禁网/分流、VPN 共享、客户端隔离）、场景 VPN 状态条件、应用分流与规则恢复 |
-| **Android 17 / HyperOS（手机）** | 已验证双 Wi-Fi、副卡启停与按 SIM 分流、热点共享管理（Wi-Fi/USB `rndis0` 共享、按设备禁网/分流、VPN 共享、流量统计、客户端隔离）、应用与分身分流及规则恢复 |
+| **Android 17 / HyperOS（手机）** | 已验证双 Wi-Fi、副卡启停与按 SIM 分流、热点共享管理（Wi-Fi/USB `rndis0` 共享、按设备禁网/分流、VPN 共享与断线阻断、流量统计、客户端隔离）、应用与分身分流及规则恢复 |
 | **Android 16 / HyperOS（平板）** | 已验证双 Wi-Fi、应用与分身分流、IPv4/IPv6 路由、DNS 改写及规则恢复（无蜂窝硬件） |
 | **Android 16 / AOSP** | 已验证已保存副 Wi-Fi 的连接、断开与 IPv4 联网；其余功能未作全面验证 |
 | **Android 11 – 15** | ⚠️ 未验证 |
@@ -71,7 +71,7 @@ MultiRoute 是一个 Android LSPosed 模块，提供分应用策略路由（含�
 <details>
 <summary>卸载与清理</summary>
 
-1. 先在应用内将热点上游切回**「系统默认」**，断开由应用连接的副 Wi-Fi，再执行 **分流规则 → 右上角菜单 → 清空所有应用分流规则**。
+1. 先在应用内将热点上游切回**「系统默认」**，关闭热点 VPN 共享并清空热点客户端策略，断开由应用连接的副 Wi-Fi，再执行 **分流规则 → 右上角菜单 → 清空所有应用分流规则**。
 2. 若启用过双 Wi-Fi，按需要恢复系统并发设置/Overlay，并删除 `/data/adb/service.d/01-multiroute-dualwifi.sh`（若存在）。
 3. 在 LSPosed 管理器中停用模块、卸载应用并重启。
 - 若卸载前应用已无法运行，可参考 [手工清理命令](ARCHITECTURE_CN.md#5-手工清理命令)。
@@ -100,7 +100,8 @@ MultiRoute 是一个 Android LSPosed 模块，提供分应用策略路由（含�
 - **副卡通道与未激活通道**：双卡设备上的非默认数据卡（支持在副卡面板可选开启**开机自动启用**）、副 Wi-Fi 及未开启的个人热点提供快捷管理入口，可在网络通道页直接启停或预设。
 
 ### 3. 工具（Tools）
-- **双 Wi-Fi 助手**：
+- **热点与共享管理**：在应用内启停 Wi-Fi 热点与 USB 共享、编辑 SoftAP 参数（SSID / 加密 / 频段 / 最大连接数 / 自定义 1–1440 分钟空闲自动关闭超时 / 保存后立即重启）并本地生成扫码二维码；实时查看已连设备与分设备流量，支持备注名、按 MAC 禁网、单设备物理/VPN 独立分流与离线策略管理；支持整网共享任意已注册的系统 VPN（自动转发 IPv4 DNS 与拦截 IPv6 DNS 泄漏，并提供可选「VPN 断开时阻断热点联网」防泄漏开关）、AP 客户端隔离与内核门控的固定转发 TTL。
+- **双 Wi-Fi 管理**：
   - 连接方案默认为**自动 (`AUTO`)**：小米 / HyperOS 设备使用 `SlaveWifiService` 协同与保活 hook；Android 13+ AOSP/其他 ROM 提供 Overlay 与 Root 路径。
   - 系统 Multi-Internet 方案仅连接已在系统 Wi-Fi 设置中保存的网络，MultiRoute 不在这些请求中发送密码。同名 SSID 会按 BSSID 与频段分条显示，并自动检测双 5G (HBS) 并发能力，在不支持双 5G 的机型上提示仅支持 2.4G + 5G 并发。
 - **透明代理上游（实验性）**：配置 Clash 兼容本机控制器实时切换上游，或为应用配置、校验并导出 sing-box / Mihomo 代理出口规则及绑定参考片段（详见下方 FAQ）。
@@ -154,6 +155,16 @@ MultiRoute 是一个 Android LSPosed 模块，提供分应用策略路由（含�
 MultiRoute 仅重定向 **IPv4 UDP/TCP 53 端口** 请求到所选通道的 DNS；**IPv6 DNS**、**Private DNS（DoT，853 端口）** 与 **DoH** 不作改写。存在活跃 VPN（`tun0`）时：
 - **VPN 访问控制 / 分流规则**：启用 LSPosed 模块后，已显式指定到物理通道的应用会自动从非锁定 `VpnService` 的接管 UID 范围中排除，其效果与在 VPN 客户端内将对应应用加入分流排除列表一致，可避免被 VPN 劫持 DNS/Fake-IP 导致断网（模块未激活或系统开启 VPN 锁定时界面会给出对应提示）。若在 VPN 客户端内将主力应用排除在 VPN 之外，请勿在 MultiRoute 中再将其指定为 `tun0`；同时应用内选择器会限制 VPN 所属 UID 及常见 VPN 客户端选入 VPN 通道，以降低回环风险。
 - **本地 HTTP 代理与 Fake-IP 热切换**：部分 VPN（如 Clash/FlClash 类应用）会向系统下发本地 HTTP 代理（如 `127.0.0.1:7890`）。已打开的浏览器或应用热切换到物理通道后，可能因仍复用原本地代理连接或缓存了 VPN 的 Fake-IP（`198.18.0.0/16`）而短暂走 VPN 或首连失败；若出现该情况，强行停止应用后重开即可恢复直连物理通道（界面在检测到活跃 VPN 附带本地 HTTP 代理时也会给出提示）。
+
+</details>
+
+<details>
+<summary><strong>热点共享 VPN 客户端不通畅、图片加载慢或切节点未跟进</strong></summary>
+
+- **支持的 VPN 类型**：热点 VPN 共享按 Android `ConnectivityManager` 动态适配系统注册的 VPN 接口（如 `tun*`、`wg*`、`ppp*` 等，不限于 `tun0`）。纯 Root `TPROXY` 透明代理模块本身直接在 `PREROUTING` 接管流量，不走此接口共享。
+- **DNS 污染与图片加载失败**：MultiRoute 会将热点 IPv4 53 端口 DNAT 至目标 VPN DNS，并快速拒绝热点接口的 IPv6 `53/853` 端口查询以防绕过。若手机侧 VPN 客户端（如 Clash/FlClash）配置为 `redir-host` + 明文 UDP 海外 DNS，下游仍可能收到污染 IP 导致部分图片/资源加载失败；建议在 VPN 客户端开启 **`fake-ip`** 模式（或将海外 DNS 改为加密 DoH/DoT 并开启域名嗅探 Sniffer）。
+- **切换代理节点未跟进**：切换节点后，下游已建立的 TCP / HTTP2 / QUIC 长连接可能会继续复用旧节点；建议在 VPN 客户端中开启「切换节点自动断开旧连接」或手动清理连接。
+- **VPN 断开后的行为**：默认会自动清理共享规则并回退热点默认上游；如需防止断线暴露直连，可在热点管理中开启 **「VPN 断开时阻断热点联网」**（已显式指定走物理通道的单设备不受影响）。
 
 </details>
 

@@ -5,6 +5,40 @@ Release notes are generated from the matching `## vX.Y.Z` section, verbatim. Kee
 bilingual, Chinese first: the release page is what most users read.
 -->
 
+## v1.13.1 - 2026-12-04
+
+**中文**
+
+### 新增
+
+- 热点 VPN 共享新增可选的 **「VPN 断开时阻断热点联网」防泄漏开关（Kill-Switch，默认关闭）**：开启后当目标 VPN 离线时通过 `MULTIROUTE_TETHER_KILL`（IPv4/IPv6 `FORWARD` 拒绝，同步绕过 eBPF 卸载）拦截热点直连流量，同时放行显式指定走物理通道的单设备；该配置已纳入 v3 JSON 备份与恢复。
+
+### 修复
+
+- 修复开启「开机自动开启副卡数据通道」重启后，副卡守护进程 `DualSimDaemon` 虽已启动但分流通道列表未能识别副卡网络的问题（#8）：新增订阅识别退避重试、离线自动重拉起（`rearm`）、`CARRIER_CONFIG_CHANGED` 离线补拉与控制通道原地重拉起，并在副卡网络尚未就绪时于卡片和网络工具列表准确显示「等待网络…」。
+- 修复热点 VPN 共享下双栈客户端通过热点网关 IPv6 `53/853` 端口（`INPUT` 链）直连本机 `dnsmasq` 导致绕过 VPN DNS 的问题：新增 `MULTIROUTE_TETHER_DNS6`（IPv6 `INPUT` 快速拒绝 `53/853`），强制客户端立即回退 IPv4 DNS 并命中 `MULTIROUTE_TETHER_DNS` 转发至 VPN DNS（显式绕过 VPN 走物理通道的单设备按 MAC 放行）。
+- 修复后台关闭/重连手机 VPN 时若无应用分流指向 VPN 可能未唤醒热点规则对账的问题：将热点 `vpnShareTarget` 与单设备分流目标同步写入 `CONFIGURED_ROUTE_INTERFACES`，并在 `HotspotBackgroundWatcher` 中补充 `TRANSPORT_VPN` 监听。
+
+### 优化
+
+- 精简与优化热点管理交互及文案：总流量改为不截断两列等宽展示，接口网关胶囊及设备详情页 IP/MAC 支持点击复制，单 VPN 场景改为一键开关，设备徽章与详情弹窗动态区分「共享 VPN」与「VPN 断开已阻断」，支持点击编辑离线设备策略并为「清空全部」增加二次确认，SoftAP 编辑弹窗补充 SSID（1–32 UTF-8 字节）/ 密码（8–63 位）/ 连接数 / 超时实时校验与密码显隐切换，二维码弹窗新增复制密码按钮。
+
+**English**
+
+### Added
+
+- Added an optional **Hotspot VPN Kill-Switch** toggle (off by default): when enabled and the target VPN disconnects, installs `MULTIROUTE_TETHER_KILL` on IPv4/IPv6 `FORWARD` (with eBPF ingress offload bypassed) to block direct WAN leaks while preserving clients pinned to physical channels; persisted and included in v3 JSON backup/restore.
+
+### Fixed
+
+- Fixed secondary SIM boot auto-start sometimes leaving `DualSimDaemon` running without bringing up a usable cellular routing channel after reboot (#8): added bounded subscription refresh retries, offline request re-arming, `CARRIER_CONFIG_CHANGED` offline recovery, and control-socket `rearm`, and updated cellular status labels to show "Waiting for network…" until the interface is up.
+- Fixed dual-stack hotspot clients bypassing VPN DNS via IPv6 queries to the hotspot gateway's local `dnsmasq` on `INPUT`: added `MULTIROUTE_TETHER_DNS6` to fast-reject IPv6 UDP/TCP `53`/`853` on tethered interfaces (with MAC `RETURN` for physical-bypass clients) so clients fall back to IPv4 DNS DNAT (`MULTIROUTE_TETHER_DNS`).
+- Fixed background VPN disconnect/reconnect reconciliation when no app rule targets the VPN: included hotspot VPN and per-client targets in `CONFIGURED_ROUTE_INTERFACES` and added a `TRANSPORT_VPN` `NetworkCallback` to `HotspotBackgroundWatcher`.
+
+### Improved
+
+- Polished Hotspot Management UI/UX and wording: two-column non-truncating total traffic bar, tap-to-copy gateway IP and client IP/MAC chips, one-tap Switch for single-VPN sharing, accurate shared-VPN and kill-switch badges/labels, editable offline device policies with clear-all confirmation, real-time SoftAP SSID/passphrase/max-clients/timeout validation with passphrase visibility toggle, and a copy-password button in the QR dialog.
+
 ## v1.13.1-beta.1 - 2026-12-03
 
 **中文**

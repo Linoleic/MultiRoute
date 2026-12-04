@@ -66,7 +66,7 @@ APK 内包含 `META-INF/xposed/{module.prop, scope.list, java_init.list}`（入�
 - 热点与共享转发策略路由（与本机规则优先级严格错开）：
   - `pref 14250`：`iif <downstream> to <subnet> lookup <downstream>`，确保热点客户端访问网关、DHCP 与本地子网。
   - `pref 14300`：`iif <downstream> from <clientIp>/32 lookup <targetIface>`，实现单设备独立物理或 VPN 出口（包括绕过整网热点 VPN）。
-  - `pref 14350`：`iif <downstream> lookup <vpnIface>`，实现整网热点流量经 VPN 出口转发，并配合 `MULTIROUTE_TETHER_DNS`（`nat PREROUTING` 53 端口 DNAT）、`MULTIROUTE_TETHER_FWD` / `NAT`、`MULTIROUTE_TETHER_BLOCK`（MAC 禁网）、`MULTIROUTE_TETHER_ISO`（客户端隔离及桥接端口 `isolated`）、`MULTIROUTE_TETHER_STATS` 与内核门控的 `MULTIROUTE_TETHER_TTL` 工作；启用策略时自动通过 `tc filter del dev <downstream> ingress` 绕过 eBPF 硬件卸载。
+  - `pref 14350`：`iif <downstream> lookup <vpnIface>`，实现整网热点流量经 VPN 出口转发，并配合 `MULTIROUTE_TETHER_DNS`（`nat PREROUTING` 53 端口 DNAT）、`MULTIROUTE_TETHER_DNS6`（`ip6tables INPUT` 53/853 快速拒绝防泄漏）、`MULTIROUTE_TETHER_FWD` / `NAT`、`MULTIROUTE_TETHER_BLOCK`（MAC 禁网）、`MULTIROUTE_TETHER_ISO`（客户端隔离及桥接端口 `isolated`）、`MULTIROUTE_TETHER_KILL`（可选 VPN 断开阻断链）、`MULTIROUTE_TETHER_STATS` 与内核门控的 `MULTIROUTE_TETHER_TTL` 工作；启用策略时自动通过 `tc filter del dev <downstream> ingress` 绕过 eBPF 硬件卸载。
 
 ### 2. 分应用 DNS 改写（`iptables`）
 
@@ -103,9 +103,10 @@ su -c 'iptables -t mangle -D OUTPUT -j MULTIROUTE_DNS_MARK 2>/dev/null; iptables
 su -c 'iptables -t nat -D POSTROUTING -j MULTIROUTE_DNS_SNAT 2>/dev/null; iptables -t nat -F MULTIROUTE_DNS_SNAT 2>/dev/null; iptables -t nat -X MULTIROUTE_DNS_SNAT 2>/dev/null'
 su -c 'iptables -t mangle -D POSTROUTING -j MULTIROUTE_STATS 2>/dev/null; iptables -t mangle -F MULTIROUTE_STATS 2>/dev/null; iptables -t mangle -X MULTIROUTE_STATS 2>/dev/null'
 su -c 'ip6tables -t mangle -D POSTROUTING -j MULTIROUTE_STATS 2>/dev/null; ip6tables -t mangle -F MULTIROUTE_STATS 2>/dev/null; ip6tables -t mangle -X MULTIROUTE_STATS 2>/dev/null'
-su -c 'for c in MULTIROUTE_TETHER_BLOCK MULTIROUTE_TETHER_ISO MULTIROUTE_TETHER_FWD; do for b in iptables ip6tables; do while $b -t filter -D FORWARD -j $c 2>/dev/null; do :; done; $b -t filter -F $c 2>/dev/null; $b -t filter -X $c 2>/dev/null; done; done'
+su -c 'for c in MULTIROUTE_TETHER_BLOCK MULTIROUTE_TETHER_ISO MULTIROUTE_TETHER_KILL MULTIROUTE_TETHER_FWD; do for b in iptables ip6tables; do while $b -t filter -D FORWARD -j $c 2>/dev/null; do :; done; $b -t filter -F $c 2>/dev/null; $b -t filter -X $c 2>/dev/null; done; done'
 su -c 'iptables -t nat -D POSTROUTING -j MULTIROUTE_TETHER_NAT 2>/dev/null; iptables -t nat -F MULTIROUTE_TETHER_NAT 2>/dev/null; iptables -t nat -X MULTIROUTE_TETHER_NAT 2>/dev/null'
 su -c 'iptables -t nat -D PREROUTING -j MULTIROUTE_TETHER_DNS 2>/dev/null; iptables -t nat -F MULTIROUTE_TETHER_DNS 2>/dev/null; iptables -t nat -X MULTIROUTE_TETHER_DNS 2>/dev/null'
+su -c 'ip6tables -t filter -D INPUT -j MULTIROUTE_TETHER_DNS6 2>/dev/null; ip6tables -t filter -F MULTIROUTE_TETHER_DNS6 2>/dev/null; ip6tables -t filter -X MULTIROUTE_TETHER_DNS6 2>/dev/null'
 su -c 'for c in MULTIROUTE_TETHER_STATS MULTIROUTE_TETHER_TTL; do for b in iptables ip6tables; do while $b -t mangle -D FORWARD -j $c 2>/dev/null; do :; done; $b -t mangle -F $c 2>/dev/null; $b -t mangle -X $c 2>/dev/null; done; done'
 ```
 

@@ -12,7 +12,7 @@
 [![LSPosed](https://img.shields.io/badge/LSPosed-module%20page-orange.svg)](https://modules.lsposed.org/module/io.github.linoleic.multiroute)
 [![LibXposed API](https://img.shields.io/badge/LibXposed-min%20101%20%C2%B7%20target%20102-orange.svg)](https://github.com/libxposed)
 
-MultiRoute is an Android LSPosed module for per-app network routing (including secondary SIM channel controls and SIM-based assignments), secondary Wi-Fi management, personal hotspot upstream selection, per-channel traffic monitoring, and wireless debugging controls. Device and ROM behavior varies by function.
+MultiRoute is an Android LSPosed module for per-app network routing (including secondary SIM channel controls and SIM-based assignments), secondary Wi-Fi management, personal hotspot & tethering management, per-channel traffic monitoring, and wireless debugging controls. Device and ROM behavior varies by function.
 
 > **Prerequisites**: Requires **Root** (`KernelSU` / `Magisk` / `APatch`) and **LSPosed** (LibXposed API 101+), scoped to **System Framework** (`system`) and the **NetworkStack Tethering** packages.
 
@@ -23,7 +23,7 @@ MultiRoute is an Android LSPosed module for per-app network routing (including s
 - **Per-app policy routing**: Assign individual apps to **Primary Wi-Fi**, **Secondary Wi-Fi**, **Cellular** (including secondary SIM selection on dual-SIM devices), **Ethernet**, or **System Default** via Linux kernel policy routing without a userspace VPN. Connected LAN subnets stay routed on their own interfaces so local devices (NAS, printers, casting) remain reachable.
 - **Cloned apps & scenario plans**: Cloned spaces (e.g., Xiaomi XSpace `(999)`) and work profiles are listed as separate targets. Save named **Scenario Plans** with primary triggers (*Wi-Fi SSID*, *Dual Wi-Fi active*, *Cellular only*, *Always*, or *Manual*) and an optional **VPN state condition** (*Any* / *When VPN is on* / *When VPN is off*), plus **Pause all base routing rules**, **Plans off / global pause**, drag-handle reordering, and a decoupled full-screen app editor. Matching plans stack in priority order and re-evaluate automatically on network or VPN changes even when the app UI is closed.
 - **Dual Wi-Fi management (`STA + STA`)**: Connect and switch a secondary Wi-Fi network alongside primary Wi-Fi, distinguish access points sharing an SSID by BSSID and band, and show band compatibility indicators.
-- **Personal hotspot upstream & tethering management**: Choose the personal hotspot upstream directly in Channels (**System Default**, active physical links such as **Primary/Secondary Wi-Fi**, **Ethernet**, or specific **SIM Cellular**, plus **Default mobile data** on demand), and use **Tools → Hotspot & Tethering** to toggle Wi-Fi/USB tethering, edit SoftAP settings (custom idle timeout, save-and-restart, local Wi-Fi QR code), inspect connected clients and per-client traffic, block or route individual clients, share an active VPN over hotspot (with DNS DNAT & IPv6 leak guard), and enable AP client isolation or optional fixed TTL.
+- **Personal hotspot upstream & tethering management**: Choose the personal hotspot upstream directly in Channels (**System Default**, active physical links such as **Primary/Secondary Wi-Fi**, **Ethernet**, or specific **SIM Cellular**, plus **Default mobile data** on demand), and use **Tools → Hotspot & Tethering** to toggle Wi-Fi/USB tethering, edit SoftAP settings (custom idle timeout, save-and-restart, local Wi-Fi QR code), inspect connected clients and per-client traffic, block or route individual clients, share an active VPN over hotspot (with DNS DNAT, IPv6 leak guard & optional kill-switch), and enable AP client isolation or optional fixed TTL.
 - **Channel monitoring, topology, traffic stats & egress probes**: Switch between List, Topology, and local 30-day Stats views to inspect live rates, 7-day trends, and cumulative channel usage, verify per-app split egress via `MULTIROUTE_STATS`, assign per-channel backup failover chains, and run TCP RTT checks alongside multi-channel public egress checks.
 - **Wireless debugging helper & Quick Settings tiles**: Manage Android 11+ Native TLS wireless debugging and Legacy TCP mode (configurable port `1024..65535`), inspect active ADB connections and peer IPs, copy `adb connect` commands, configure trusted Wi-Fi automation, and toggle global routing pause or Wireless ADB from Quick Settings tiles.
 
@@ -41,7 +41,7 @@ MultiRoute is an Android LSPosed module for per-app network routing (including s
 | Verified Environments | Status |
 | :--- | :--- |
 | **Android 17 / Pixel (Google Mainline)** | Verified hotspot upstream hook (`TetheringGoogle` Connectivity APEX), hotspot management (SoftAP toggle, custom idle timeout, per-client block/split, VPN share, client isolation), foreground/background VPN state scenario switching, app routing, and rule recovery |
-| **Android 17 / HyperOS (Phone)** | Verified Dual Wi-Fi, secondary SIM controls and SIM-based routing, hotspot management (Wi-Fi & USB `rndis0`, per-client block/split, VPN share, traffic accounting, client isolation), app and clone routing, IPv4/IPv6 routing, and rule recovery |
+| **Android 17 / HyperOS (Phone)** | Verified Dual Wi-Fi, secondary SIM controls and SIM-based routing, hotspot management (Wi-Fi & USB `rndis0`, per-client block/split, VPN share & kill-switch, traffic accounting, client isolation), app and clone routing, IPv4/IPv6 routing, and rule recovery |
 | **Android 16 / HyperOS (Tablet)** | Verified Dual Wi-Fi, app and clone routing, IPv4/IPv6 routing, DNS redirection, and rule recovery (no cellular hardware) |
 | **Android 16 / AOSP** | Verified connecting, disconnecting, and IPv4 Internet access via saved secondary Wi-Fi networks; other features not broadly verified |
 | **Android 11 – 15** | ⚠️ Not verified |
@@ -71,7 +71,7 @@ From v1.2 onward, the package ID changed from `com.multiroute` to `io.github.lin
 <details>
 <summary>Uninstalling / Cleaning Up</summary>
 
-1. Inside the app: set Hotspot Upstream back to **System Default**, disconnect any managed Secondary Wi-Fi, and run **App routing → menu → Clear all app routing rules**.
+1. Inside the app: set Hotspot Upstream back to **System Default**, disable Hotspot VPN sharing and clear hotspot client policies, disconnect any managed Secondary Wi-Fi, and run **App routing → menu → Clear all app routing rules**.
 2. If Dual Wi-Fi was used, revert any device/overlay changes that were applied before using MultiRoute and remove `/data/adb/service.d/01-multiroute-dualwifi.sh` if present.
 3. Disable MultiRoute in LSPosed Manager, uninstall the APK, and reboot.
 - If the app cannot be opened before removal, see [manual cleanup commands](ARCHITECTURE.md#5-manual-cleanup-commands).
@@ -100,6 +100,7 @@ MultiRoute provides four main destinations (**App routing**, **Channels**, **Too
 - **Secondary SIM & inactive links**: Inactive or establishing links (such as the non-default data SIM on supported dual-SIM devices with an optional boot auto-start toggle, Secondary Wi-Fi, or disabled Personal Hotspot) expose quick management actions directly in the Channels tab.
 
 ### 3. Tools
+- **Hotspot & Tethering Management**: Toggle Wi-Fi hotspot and USB tethering in-app, edit SoftAP settings (SSID, security, band, max clients, custom 1–1440 min idle auto-shutdown timeout, immediate restart after saving), and generate local Wi-Fi QR codes; inspect live connected clients and per-client traffic with aliases, MAC blocking, per-client physical/VPN routing, and offline policy editing; share any system-registered VPN over the hotspot (with IPv4 DNS DNAT, IPv6 DNS `INPUT` leak guard, and an optional VPN-disconnect kill-switch), enable AP client isolation, or enable kernel-gated fixed forwarded TTL.
 - **Dual Wi-Fi Manager**:
   - Choose a connection scheme (**Auto** is the default; Xiaomi/HyperOS devices use `SlaveWifiService` coordination and keepalive hooks, while Android 13+ AOSP/other ROMs provide Overlay and Root options).
   - System Multi-Internet schemes only connect to networks already saved in Android Wi-Fi settings; MultiRoute does not store or send Wi-Fi passwords in those requests. Access points with the same SSID are listed separately by BSSID and band, and dual-5G (HBS) capability is probed to flag 5 GHz + 5 GHz conflicts on devices that require 2.4 GHz + 5 GHz.
@@ -154,6 +155,16 @@ Check section 3 (`/data/adb/multiroute/last_boot_sync.log`) in **Tools → Runti
 MultiRoute redirects **IPv4 UDP/TCP port 53** to the selected channel's DNS server. **IPv6 DNS**, **Private DNS (DoT, port 853)**, and **DoH** are not rewritten. With an active VPN (`tun0`):
 - **VPN access control / split-tunneling rules**: When the LSPosed module is active, apps explicitly assigned to a physical channel are automatically excluded from non-lockdown `VpnService` UID ranges—equivalent to excluding them in the VPN app's bypass list—to prevent VPN DNS/Fake-IP interception (with UI fallback hints when the module is inactive or VPN lockdown is enabled). Do not assign an app to `tun0` in MultiRoute if you already excluded it inside the VPN app, and note that app pickers restrict VPN owner UIDs and recognized VPN clients from selecting VPN channels to reduce routing loops.
 - **Local HTTP proxy and Fake-IP hot-switching**: Some VPN apps (such as Clash/FlClash clients) expose a system local HTTP proxy (for example, `127.0.0.1:7890`). An already-open browser or app hot-switched to a physical channel may temporarily continue using that proxy or cached Fake-IP addresses (`198.18.0.0/16`); force-stop and reopen the app to establish a direct physical connection (MultiRoute also shows an in-app hint when an active VPN exposes a system HTTP proxy).
+
+</details>
+
+<details>
+<summary><strong>Hotspot VPN clients have slow loading, missing images, or stale egress IP after switching proxy nodes</strong></summary>
+
+- **Supported VPN types**: Hotspot VPN sharing dynamically matches any VPN interface registered with Android `ConnectivityManager` (`tun*`, `wg*`, `ppp*`, etc.—not limited to `tun0`). Root `TPROXY` transparent-proxy modules intercept packets directly in `PREROUTING` and do not use interface-based sharing.
+- **DNS poisoning & missing images**: MultiRoute DNATs IPv4 port 53 to the VPN DNS server and fast-rejects IPv6 `53/853` queries on tethered `INPUT` to prevent bypass. If the VPN client on the phone (e.g., Clash/FlClash) uses `redir-host` with plaintext UDP foreign DNS, downstream clients can still receive poisoned IPs; enable **`fake-ip`** mode (or encrypted DoH/DoT with domain Sniffer) in the VPN client.
+- **Stale egress IP after switching nodes**: Existing TCP / HTTP2 / QUIC connections on tethered clients may stay pinned to the previous proxy outbound; enable "close connections on node switch" or clear active connections in the VPN client.
+- **Behavior when VPN disconnects**: By default, sharing rules are cleaned up and hotspot traffic falls back to the default upstream. Enable **Block hotspot if VPN disconnects** in Hotspot Management to prevent WAN leaks (clients explicitly pinned to physical channels remain unaffected).
 
 </details>
 

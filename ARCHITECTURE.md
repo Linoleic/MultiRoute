@@ -66,7 +66,7 @@ Each network interface has its own routing table maintained by Android's `netd`.
 - Hotspot & tethering policy routing (strictly disjoint from per-app priorities):
   - `pref 14250`: `iif <downstream> to <subnet> lookup <downstream>` — preserves gateway, DHCP, and local-subnet reachability for tethered clients.
   - `pref 14300`: `iif <downstream> from <clientIp>/32 lookup <targetIface>` — per-client dedicated physical or VPN egress (including per-client bypass of whole-hotspot VPN).
-  - `pref 14350`: `iif <downstream> lookup <vpnIface>` — whole-hotspot VPN sharing, paired with `MULTIROUTE_TETHER_DNS` (`nat PREROUTING` port 53 DNAT), `MULTIROUTE_TETHER_FWD` / `NAT`, `MULTIROUTE_TETHER_BLOCK` (MAC drop), `MULTIROUTE_TETHER_ISO` (client isolation & bridge port `isolated`), `MULTIROUTE_TETHER_STATS`, and kernel-gated `MULTIROUTE_TETHER_TTL`; bypasses eBPF ingress offload via `tc filter del dev <downstream> ingress` whenever policies are active.
+  - `pref 14350`: `iif <downstream> lookup <vpnIface>` — whole-hotspot VPN sharing, paired with `MULTIROUTE_TETHER_DNS` (`nat PREROUTING` port 53 DNAT), `MULTIROUTE_TETHER_DNS6` (`ip6tables INPUT` port 53/853 fast reject), `MULTIROUTE_TETHER_FWD` / `NAT`, `MULTIROUTE_TETHER_BLOCK` (MAC drop), `MULTIROUTE_TETHER_ISO` (client isolation & bridge port `isolated`), optional `MULTIROUTE_TETHER_KILL` (VPN disconnect kill-switch), `MULTIROUTE_TETHER_STATS`, and kernel-gated `MULTIROUTE_TETHER_TTL`; bypasses eBPF ingress offload via `tc filter del dev <downstream> ingress` whenever policies are active.
 
 ### 2. Per-App DNS Redirection (`iptables`)
 
@@ -103,9 +103,10 @@ su -c 'iptables -t mangle -D OUTPUT -j MULTIROUTE_DNS_MARK 2>/dev/null; iptables
 su -c 'iptables -t nat -D POSTROUTING -j MULTIROUTE_DNS_SNAT 2>/dev/null; iptables -t nat -F MULTIROUTE_DNS_SNAT 2>/dev/null; iptables -t nat -X MULTIROUTE_DNS_SNAT 2>/dev/null'
 su -c 'iptables -t mangle -D POSTROUTING -j MULTIROUTE_STATS 2>/dev/null; iptables -t mangle -F MULTIROUTE_STATS 2>/dev/null; iptables -t mangle -X MULTIROUTE_STATS 2>/dev/null'
 su -c 'ip6tables -t mangle -D POSTROUTING -j MULTIROUTE_STATS 2>/dev/null; ip6tables -t mangle -F MULTIROUTE_STATS 2>/dev/null; ip6tables -t mangle -X MULTIROUTE_STATS 2>/dev/null'
-su -c 'for c in MULTIROUTE_TETHER_BLOCK MULTIROUTE_TETHER_ISO MULTIROUTE_TETHER_FWD; do for b in iptables ip6tables; do while $b -t filter -D FORWARD -j $c 2>/dev/null; do :; done; $b -t filter -F $c 2>/dev/null; $b -t filter -X $c 2>/dev/null; done; done'
+su -c 'for c in MULTIROUTE_TETHER_BLOCK MULTIROUTE_TETHER_ISO MULTIROUTE_TETHER_KILL MULTIROUTE_TETHER_FWD; do for b in iptables ip6tables; do while $b -t filter -D FORWARD -j $c 2>/dev/null; do :; done; $b -t filter -F $c 2>/dev/null; $b -t filter -X $c 2>/dev/null; done; done'
 su -c 'iptables -t nat -D POSTROUTING -j MULTIROUTE_TETHER_NAT 2>/dev/null; iptables -t nat -F MULTIROUTE_TETHER_NAT 2>/dev/null; iptables -t nat -X MULTIROUTE_TETHER_NAT 2>/dev/null'
 su -c 'iptables -t nat -D PREROUTING -j MULTIROUTE_TETHER_DNS 2>/dev/null; iptables -t nat -F MULTIROUTE_TETHER_DNS 2>/dev/null; iptables -t nat -X MULTIROUTE_TETHER_DNS 2>/dev/null'
+su -c 'ip6tables -t filter -D INPUT -j MULTIROUTE_TETHER_DNS6 2>/dev/null; ip6tables -t filter -F MULTIROUTE_TETHER_DNS6 2>/dev/null; ip6tables -t filter -X MULTIROUTE_TETHER_DNS6 2>/dev/null'
 su -c 'for c in MULTIROUTE_TETHER_STATS MULTIROUTE_TETHER_TTL; do for b in iptables ip6tables; do while $b -t mangle -D FORWARD -j $c 2>/dev/null; do :; done; $b -t mangle -F $c 2>/dev/null; $b -t mangle -X $c 2>/dev/null; done; done'
 ```
 
