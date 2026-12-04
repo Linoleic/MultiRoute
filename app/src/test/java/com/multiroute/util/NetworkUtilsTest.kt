@@ -204,4 +204,32 @@ class NetworkUtilsTest {
         assertEquals("wlan1", ipsec0.underlyingIface)
         assertEquals(null, ipsec0.ownerPackage)
     }
+
+    @Test
+    fun testParseWifiStatusDetailsRespectsAuthoritativePrimaryRoleWhenWlan1IsPrimary() {
+        val sample = listOf(
+            "==== ClientModeManager instance: ConcreteClientModeManager{id=1 iface=wlan1 role=ROLE_CLIENT_PRIMARY} ====",
+            "Wifi is connected to \"F5G\"",
+            "WifiInfo: SSID: \"F5G\", BSSID: 40:31:3c:04:90:2e, Frequency: 5745MHz, IsPrimary: 1",
+            "==== ClientModeManager instance: ConcreteClientModeManager{id=2 iface=wlan0 role=ROLE_CLIENT_SECONDARY_LONG_LIVED} ====",
+            "Wifi is connected to \"R3G\"",
+            "WifiInfo: SSID: \"R3G\", BSSID: 40:31:3c:04:90:2d, Frequency: 2462MHz, IsPrimary: 0",
+            "==== ClientModeManager instance: ConcreteClientModeManager{id=3 iface=wlan2 role=ROLE_CLIENT_LOCAL_ONLY} ====",
+            "Wifi is connected to \"DIRECT-XY\"",
+            "WifiInfo: SSID: \"DIRECT-XY\", BSSID: 12:34:56:78:9a:bc, IsPrimary: 0"
+        )
+        val parsed = NetworkUtils.parseWifiStatusDetails(sample)
+        assertEquals(2, parsed.size)
+        assertEquals(true, parsed.getValue("wlan1").isPrimary)
+        assertEquals(false, parsed.getValue("wlan0").isPrimary)
+        assertEquals(false, parsed.containsKey("wlan2"))
+
+        // Legacy output without role= or IsPrimary: still falls back to wlan0 as primary.
+        val legacy = listOf(
+            "==== ClientModeManager instance: ConcreteClientModeManager{id=1 iface=wlan0} ====",
+            "Wifi is connected to \"LegacyHome\"",
+            "WifiInfo: SSID: \"LegacyHome\", Frequency: 2412MHz"
+        )
+        assertEquals(true, NetworkUtils.parseWifiStatusDetails(legacy).getValue("wlan0").isPrimary)
+    }
 }

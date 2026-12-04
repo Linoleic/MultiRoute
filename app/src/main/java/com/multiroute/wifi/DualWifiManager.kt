@@ -145,8 +145,18 @@ object DualWifiManager {
     fun bandLabelRes(freq: Int): Int = DualWifiBandHelper.bandLabelRes(freq)
     fun formatBand(freq: Int, context: Context): String = DualWifiBandHelper.formatBand(freq, context)
     fun resolveSecurityType(capabilities: String?, passphrase: String?): String = DualWifiBandHelper.resolveSecurityType(capabilities, passphrase)
-    fun resolvePrimarySecondaryIfaces(ifaces: List<String>, activeDefaultIface: String? = null): Pair<String, String> =
-        DualWifiBandHelper.resolvePrimarySecondaryIfaces(ifaces, activeDefaultIface)
+    fun resolvePrimarySecondaryIfaces(
+        ifaces: List<String>,
+        activeDefaultIface: String? = null,
+        authoritativePrimaryIface: String? = null,
+        authoritativeSecondaryIface: String? = null
+    ): Pair<String, String> =
+        DualWifiBandHelper.resolvePrimarySecondaryIfaces(
+            ifaces,
+            activeDefaultIface,
+            authoritativePrimaryIface,
+            authoritativeSecondaryIface
+        )
 
     // Forwarding delegates for hotspot detection
     fun parseHotspotFromIwDev(output: List<String>, context: Context? = null): HotspotInfo =
@@ -250,8 +260,10 @@ object DualWifiManager {
         refreshConnectionState(context)
         val before = _status.value
         val hotspotTarget = HotspotUpstreamPolicy.normalize(before.hotspotUpstreamTarget)
+        val activeSecondaryIface = before.secondaryIface?.takeIf { it.isNotBlank() } ?: "wlan1"
         if (before.isHotspotEnabled &&
-            (before.hotspotUpstreamActive.equals("wlan1", ignoreCase = true) || hotspotTarget == "wlan1")) {
+            (before.hotspotUpstreamActive.equals(activeSecondaryIface, ignoreCase = true) ||
+                hotspotTarget.equals(activeSecondaryIface, ignoreCase = true))) {
             return@withContext DualWifiDeactivationResult.HOTSPOT_USES_SECONDARY
         }
 
@@ -330,10 +342,19 @@ object DualWifiManager {
             val savedNetworks = DualWifiScanParser.getSavedNetworkIds()
             val savedPasswords = if (connectionScheme(context) == DualWifiScheme.XIAOMI_SLAVE) DualWifiScanParser.getSavedWifiPasswords() else emptyMap()
             val detailsMap = NetworkUtils.getConnectedWifiDetails()
-            val primIface = _status.value.capability.primaryIface?.takeIf { it != "wlan1" } ?: "wlan0"
-            val secIface = _status.value.capability.secondaryIface?.takeIf { it != primIface } ?: "wlan1"
-            val primDetails = detailsMap[primIface]
-            val secDetails = detailsMap[secIface]?.takeIf { it.iface != primIface }
+            val primDetails = detailsMap.values.firstOrNull { it.isPrimary }
+                ?: _status.value.primaryIface?.let { detailsMap[it] }
+                ?: _status.value.capability.primaryIface?.let { detailsMap[it] }
+                ?: detailsMap["wlan0"]
+            val primIface = primDetails?.iface
+                ?: _status.value.primaryIface
+                ?: _status.value.capability.primaryIface
+                ?: "wlan0"
+            val secDetails = detailsMap.values.firstOrNull { !it.isPrimary && it.iface != primIface }
+            val secIface = secDetails?.iface
+                ?: _status.value.secondaryIface?.takeIf { it != primIface }
+                ?: _status.value.capability.secondaryIface?.takeIf { it != primIface }
+                ?: if (primIface == "wlan0") "wlan1" else "wlan0"
 
             val primarySsid = _status.value.primarySsid ?: primDetails?.ssid
             val primaryBssid = _status.value.primaryBssid ?: primDetails?.bssid
@@ -388,11 +409,11 @@ object DualWifiManager {
             .filterKeys { !NetworkUtils.isHotspotInterface(it, hotspotInfo) }
 
         val primaryTargetIface = _status.value.capability.primaryIface
-            ?.takeIf { it != "wlan1" && !NetworkUtils.isHotspotInterface(it, hotspotInfo) }
+            ?.takeIf { !NetworkUtils.isHotspotInterface(it, hotspotInfo) }
             ?: "wlan0"
         val secondaryTargetIface = _status.value.capability.secondaryIface
             ?.takeIf { it != primaryTargetIface && !NetworkUtils.isHotspotInterface(it, hotspotInfo) }
-            ?: "wlan1"
+            ?: if (primaryTargetIface == "wlan0") "wlan1" else "wlan0"
 
         data class IfaceLink(val iface: String, val ip: String?, val isDefault: Boolean, val hasGlobalAddress: Boolean)
         val cmIfaces = mutableMapOf<String, IfaceLink>()
@@ -413,13 +434,14 @@ object DualWifiManager {
             }
         }
 
-        // 1. Authoritative Primary Wi-Fi resolution (Targeting wlan0 / ROLE_CLIENT_PRIMARY)
-        val primDetail = detailsMap[primaryTargetIface]
-            ?: detailsMap.values.firstOrNull { it.isPrimary }
+        // 1. Authoritative Primary Wi-Fi resolution (ROLE_CLIENT_PRIMARY / IsPrimary: 1 first)
+        val primDetail = detailsMap.values.firstOrNull { it.isPrimary }
+            ?: detailsMap[primaryTargetIface]
             ?: detailsMap.values.firstOrNull { it.iface == "wlan0" }
-        val primCm = cmIfaces[primaryTargetIface]
+        val primCm = primDetail?.iface?.let { cmIfaces[it] }
             ?: cmIfaces.values.firstOrNull { it.isDefault }
-            ?: cmIfaces.values.firstOrNull { it.iface == "wlan0" }
+            ?: cmIfaces[primaryTargetIface]
+            ?: cmIfaces["wlan0"]
 
         val primIface = primDetail?.iface ?: primCm?.iface ?: primaryTargetIface
         val primSsid = primDetail?.ssid
@@ -428,14 +450,17 @@ object DualWifiManager {
         val primRssi = primDetail?.rssi ?: 0
         var primIp = primCm?.ip ?: primDetail?.ip
 
-        // 2. Authoritative Secondary Wi-Fi resolution (Targeting wlan1 / ROLE_CLIENT_SECONDARY)
-        // Secondary Wi-Fi is strictly separated from primary interface (primIface)
-        val secDetail = detailsMap[secondaryTargetIface]?.takeIf { it.iface != primIface }
-            ?: detailsMap.values.firstOrNull { !it.isPrimary && it.iface != primIface && it.iface == "wlan1" }
-        val secCm = cmIfaces[secondaryTargetIface]?.takeIf { it.iface != primIface }
-            ?: cmIfaces.values.firstOrNull { it.iface != primIface && it.iface == "wlan1" }
+        // 2. Authoritative Secondary Wi-Fi resolution (any non-primary STA distinct from primIface)
+        val secDetail = detailsMap.values.firstOrNull { !it.isPrimary && it.iface != primIface }
+            ?: detailsMap[secondaryTargetIface]?.takeIf { it.iface != primIface }
+        val secCm = secDetail?.iface?.let { cmIfaces[it] }
+            ?: cmIfaces[secondaryTargetIface]?.takeIf { it.iface != primIface }
+            ?: cmIfaces.values.firstOrNull { it.iface != primIface }
 
-        val secIface = secDetail?.iface ?: secCm?.iface ?: secondaryTargetIface
+        val secIface = secDetail?.iface
+            ?: secCm?.iface
+            ?: secondaryTargetIface.takeIf { it != primIface }
+            ?: if (primIface == "wlan0") "wlan1" else "wlan0"
         val candidateSecSsid = secDetail?.ssid?.takeIf { it.isNotEmpty() && it != "<unknown ssid>" }
         val candidateSecBssid = secDetail?.bssid
         val secFreq = secDetail?.frequencyMhz ?: 0
@@ -1052,6 +1077,7 @@ internal object SecondaryAutoReconnectPolicy {
 }
 
 private val secondaryIfacePattern = Regex("""\bwlan([1-9]\d*)\b""")
+private val anyWlanIfacePattern = Regex("""\bwlan\d+\b""")
 private val bssidValuePattern = Regex("""bssid[=:]\s*([0-9a-fA-F:]{17})""", RegexOption.IGNORE_CASE)
 private val assocStatusFullPattern = Regex("""status_?[cC]ode[=:]\s*17\b""")
 private val logTimestampPattern = Regex("""^(\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d{3})\b""")
@@ -1070,7 +1096,11 @@ internal fun parseSecondaryConnectionFailure(
             if (lineTs != null && lineTs < sinceTimestamp) continue
         }
         if (!primaryIface.isNullOrBlank() && Regex("""\b${Regex.escape(primaryIface)}\b""").containsMatchIn(line)) continue
-        val hasSecondaryIface = secondaryIfacePattern.containsMatchIn(line)
+        val hasSecondaryIface = if (!primaryIface.isNullOrBlank()) {
+            anyWlanIfacePattern.containsMatchIn(line)
+        } else {
+            secondaryIfacePattern.containsMatchIn(line)
+        }
         val isDhcpQuitAfterSecondaryL2 = sawSecondaryL2WithoutIp &&
             line.contains("DhcpClient") &&
             (line.contains("doQuit") || line.contains("onQuitting") || line.contains("DHCP FAILURE", ignoreCase = true))

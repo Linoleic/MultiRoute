@@ -158,13 +158,15 @@ object NetworkUtils {
         var currentRssi = 0
         var currentIp: String? = null
         var currentIsPrimary = false
+        var currentHasExplicitRole = false
+        var currentIsLocalOnly = false
         var currentRxLinkSpeedMbps = 0
         var currentTxLinkSpeedMbps = 0
 
         fun saveCurrent() {
             val iface = currentIface
             val ssid = currentSsid
-            if (iface != null && ssid != null) {
+            if (iface != null && ssid != null && !currentIsLocalOnly) {
                 result[iface] = WifiConnectionDetails(
                     ssid = ssid,
                     bssid = currentBssid,
@@ -172,7 +174,7 @@ object NetworkUtils {
                     rssi = currentRssi,
                     iface = iface,
                     ip = currentIp,
-                    isPrimary = currentIsPrimary || iface == "wlan0",
+                    isPrimary = if (currentHasExplicitRole) currentIsPrimary else (iface == "wlan0"),
                     rxLinkSpeedMbps = currentRxLinkSpeedMbps,
                     txLinkSpeedMbps = currentTxLinkSpeedMbps
                 )
@@ -190,7 +192,9 @@ object NetworkUtils {
                 currentFreq = 0
                 currentRssi = 0
                 currentIp = null
-                currentIsPrimary = role.contains("PRIMARY", ignoreCase = true) || iface == "wlan0"
+                currentHasExplicitRole = role.isNotEmpty()
+                currentIsLocalOnly = role.contains("LOCAL_ONLY", ignoreCase = true)
+                currentIsPrimary = role.contains("PRIMARY", ignoreCase = true)
                 currentRxLinkSpeedMbps = 0
                 currentTxLinkSpeedMbps = 0
             } else if (line.contains("Wifi is connected to \"")) {
@@ -212,8 +216,15 @@ object NetworkUtils {
                 WIFI_IP_REGEX.find(line)?.groupValues?.get(1)?.let {
                     currentIp = it
                 }
-                if (WIFI_PRIMARY_REGEX.find(line)?.groupValues?.get(1) == "1") {
-                    currentIsPrimary = true
+                when (WIFI_PRIMARY_REGEX.find(line)?.groupValues?.get(1)) {
+                    "1" -> {
+                        currentHasExplicitRole = true
+                        currentIsPrimary = true
+                    }
+                    "0" -> {
+                        currentHasExplicitRole = true
+                        currentIsPrimary = false
+                    }
                 }
                 val rxMbps = WIFI_RX_SPEED_REGEX.find(line)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it > 0 } ?: 0
                 val txMbps = WIFI_TX_SPEED_REGEX.find(line)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it > 0 } ?: 0

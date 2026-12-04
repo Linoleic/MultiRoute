@@ -36,11 +36,18 @@ internal fun buildHotspotUpstreamOptions(
     currentTarget: String,
     supportsCellularData: Boolean = true,
     primaryConnected: Boolean = false,
-    secondaryConnected: Boolean = false
+    secondaryConnected: Boolean = false,
+    primaryIface: String? = null,
+    secondaryIface: String? = null
 ): List<HotspotUpstreamOption> {
     val eligible = channels.filter { it.isHotspotUpstream() }.distinctBy { it.interfaceName }
     val cellularCount = eligible.count { it.transportType.equals("cellular", ignoreCase = true) }
     val hasSpecificCellular = cellularCount > 1
+
+    val effectivePrimary = primaryIface?.takeIf { it.isNotBlank() } ?: "wlan0"
+    val effectiveSecondary = secondaryIface?.takeIf {
+        it.isNotBlank() && !it.equals(effectivePrimary, ignoreCase = true)
+    } ?: if (effectivePrimary.equals("wlan0", ignoreCase = true)) "wlan1" else "wlan0"
 
     val options = mutableListOf<HotspotUpstreamOption>()
     options += HotspotUpstreamOption(target = "default", isDefault = true)
@@ -60,11 +67,11 @@ internal fun buildHotspotUpstreamOptions(
     if (cellularCount == 0 && supportsCellularData) {
         options += HotspotUpstreamOption(target = "cellular", isStandbyCellular = true)
     }
-    if (primaryConnected && options.none { it.target.equals("wlan0", ignoreCase = true) }) {
-        options += HotspotUpstreamOption(target = "wlan0")
+    if (primaryConnected && options.none { it.target.equals(effectivePrimary, ignoreCase = true) }) {
+        options += HotspotUpstreamOption(target = effectivePrimary)
     }
-    if (secondaryConnected && options.none { it.target.equals("wlan1", ignoreCase = true) }) {
-        options += HotspotUpstreamOption(target = "wlan1")
+    if (secondaryConnected && options.none { it.target.equals(effectiveSecondary, ignoreCase = true) }) {
+        options += HotspotUpstreamOption(target = effectiveSecondary)
     }
 
     val normalized = HotspotUpstreamPolicy.normalize(currentTarget)
@@ -113,8 +120,8 @@ internal fun hotspotUpstreamLabel(target: String, channels: List<NetworkChannel>
     val matched = eligible.firstOrNull { it.interfaceName.equals(normalized, ignoreCase = true) }
     return when {
         matched != null -> NetworkUtils.channelLabel(context, matched)
-        normalized == "wlan0" -> stringResource(R.string.wifi_i18n_primary_upstream)
-        normalized == "wlan1" -> stringResource(R.string.wifi_i18n_secondary_upstream)
+        normalized.startsWith("wlan", ignoreCase = true) ->
+            context.getString(R.string.transport_wlan, normalized)
         HotspotUpstreamPolicy.needsCellular(normalized) ->
             stringResource(R.string.wifi_i18n_cellular_upstream, normalized)
         else -> normalized

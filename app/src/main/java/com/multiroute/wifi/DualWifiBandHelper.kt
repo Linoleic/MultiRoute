@@ -165,21 +165,24 @@ object DualWifiBandHelper {
 
     /**
      * Resolves primary and secondary Wi-Fi interface names deterministically.
-     * Guaranteed: primary and secondary are distinct; wlan0 is primary when present.
+     * Prefers authoritative platform roles (`ROLE_CLIENT_PRIMARY` / `IsPrimary: 1`) and
+     * active default `wlan*` links before falling back to `wlan0` / `wlan1`.
      */
     fun resolvePrimarySecondaryIfaces(
         ifaces: List<String>,
-        activeDefaultIface: String? = null
+        activeDefaultIface: String? = null,
+        authoritativePrimaryIface: String? = null,
+        authoritativeSecondaryIface: String? = null
     ): Pair<String, String> {
-        val primary = when {
-            ifaces.contains("wlan0") -> "wlan0"
-            activeDefaultIface?.startsWith("wlan") == true -> activeDefaultIface
-            else -> ifaces.firstOrNull() ?: "wlan0"
-        }
-        val secondary = when {
-            primary != "wlan1" && ifaces.contains("wlan1") -> "wlan1"
-            else -> ifaces.firstOrNull { it != primary } ?: if (primary == "wlan0") "wlan1" else "wlan0"
-        }
+        val primary = authoritativePrimaryIface?.takeIf { it.startsWith("wlan") }
+            ?: activeDefaultIface?.takeIf { it.startsWith("wlan") }
+            ?: "wlan0".takeIf { ifaces.contains("wlan0") }
+            ?: ifaces.firstOrNull()
+            ?: "wlan0"
+        val secondary = authoritativeSecondaryIface?.takeIf { it.startsWith("wlan") && it != primary }
+            ?: "wlan1".takeIf { primary != "wlan1" && ifaces.contains("wlan1") }
+            ?: ifaces.firstOrNull { it != primary }
+            ?: if (primary == "wlan0") "wlan1" else "wlan0"
         return Pair(primary, secondary)
     }
 }

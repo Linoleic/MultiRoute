@@ -423,7 +423,9 @@ internal fun HotspotUpstreamPicker(
         currentTarget = status.hotspotUpstreamTarget,
         supportsCellularData = supportsCellularData,
         primaryConnected = !status.primarySsid.isNullOrBlank(),
-        secondaryConnected = status.secondaryConnected
+        secondaryConnected = status.secondaryConnected,
+        primaryIface = status.primaryIface,
+        secondaryIface = status.secondaryIface
     )
     val hasSpecificCellular = options.count { it.channel?.transportType.equals("cellular", ignoreCase = true) } > 1
     val entries = options.map { option ->

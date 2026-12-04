@@ -257,10 +257,22 @@ object DeviceCapabilityDetector {
             cm?.getLinkProperties(net)?.interfaceName
         }.getOrNull()
 
-        val (primary, secondary) = DualWifiBandHelper.resolvePrimarySecondaryIfaces(ifaces, activeDefaultIface)
-
-        // Extract physical link details for active Wi-Fi interfaces
+        // Extract physical link details first so authoritative platform roles win over interface-name heuristics.
         val statusOutput = SuHelper.executeShellWithOutput("cmd wifi status 2>/dev/null", timeoutSeconds = 3)
+        val wifiDetails = com.multiroute.util.NetworkUtils.parseWifiStatusDetails(statusOutput)
+            .filterKeys { !com.multiroute.util.NetworkUtils.isHotspotInterface(it, hotspotInfo) }
+        val authoritativePrimary = wifiDetails.values.firstOrNull { it.isPrimary }?.iface
+        val authoritativeSecondary = wifiDetails.values.firstOrNull {
+            !it.isPrimary && it.iface != authoritativePrimary
+        }?.iface
+
+        val (primary, secondary) = DualWifiBandHelper.resolvePrimarySecondaryIfaces(
+            ifaces = ifaces,
+            activeDefaultIface = activeDefaultIface,
+            authoritativePrimaryIface = authoritativePrimary,
+            authoritativeSecondaryIface = authoritativeSecondary
+        )
+
         val ifaceDetails = parseWifiStatus(context, statusOutput)
         val primDet = ifaceDetails[primary] ?: ""
         val secDet = ifaceDetails[secondary] ?: ""

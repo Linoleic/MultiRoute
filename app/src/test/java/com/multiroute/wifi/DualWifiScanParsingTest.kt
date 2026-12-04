@@ -294,6 +294,20 @@ class DualWifiScanParsingTest {
         val (prim3, sec3) = DualWifiManager.resolvePrimarySecondaryIfaces(ifaces, "wlan0")
         assertEquals("wlan0", prim3)
         assertEquals("wlan1", sec3)
+
+        // Case 4: Pixel-style layout where wlan1 is active default or authoritative primary
+        val (prim4, sec4) = DualWifiManager.resolvePrimarySecondaryIfaces(ifaces, activeDefaultIface = "wlan1")
+        assertEquals("wlan1", prim4)
+        assertEquals("wlan0", sec4)
+
+        val (prim5, sec5) = DualWifiManager.resolvePrimarySecondaryIfaces(
+            ifaces = ifaces,
+            activeDefaultIface = "tun0",
+            authoritativePrimaryIface = "wlan1",
+            authoritativeSecondaryIface = "wlan0"
+        )
+        assertEquals("wlan1", prim5)
+        assertEquals("wlan0", sec5)
     }
 
     @Test

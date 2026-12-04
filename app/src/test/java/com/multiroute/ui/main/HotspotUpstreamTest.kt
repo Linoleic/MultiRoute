@@ -139,4 +139,18 @@ class HotspotUpstreamTest {
         assertTrue(isHotspotUpstreamWaiting("sub:5", "rmnet_data3", listOf(wifi0, s1, s2)))
         assertTrue(isHotspotUpstreamWaiting("sub:5", "none", listOf(wifi0, s1, s2)))
     }
+
+    @Test
+    fun primaryOnWlan1DoesNotEmitPhantomWlan0Option() {
+        val options = buildHotspotUpstreamOptions(
+            channels = listOf(wifi1),
+            currentTarget = "default",
+            supportsCellularData = true,
+            primaryConnected = true,
+            secondaryConnected = false,
+            primaryIface = "wlan1",
+            secondaryIface = "wlan0"
+        )
+        assertEquals(listOf("default", "wlan1", "cellular"), options.map { it.target })
+    }
 }

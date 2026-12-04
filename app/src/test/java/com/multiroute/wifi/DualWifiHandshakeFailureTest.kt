@@ -117,6 +117,17 @@ class DualWifiHandshakeFailureTest {
     }
 
     @Test
+    fun detectsSecondaryFailureOnWlan0WhenWlan1IsPrimary() {
+        val logs = listOf(
+            "11-23 16:44:31.512 25308 25308 I wpa_supplicant: wlan0: CTRL-EVENT-ASSOC-REJECT bssid=40:31:3c:0e:52:f2 status_code=17"
+        )
+        assertEquals(
+            SecondaryConnectionFailure.AP_FULL,
+            parseSecondaryConnectionFailure(logs, targetBssid = "40:31:3c:0e:52:f2", primaryIface = "wlan1")
+        )
+    }
+
+    @Test
     fun autoReconnectPolicyStopsAfterThreeTransientFailuresOrOneNonRetryableFailure() {
         val retry1 = SecondaryAutoReconnectPolicy.recordFailure(0, SecondaryConnectionFailure.DHCP_TIMEOUT)
         assertEquals(1, retry1.newCount)
