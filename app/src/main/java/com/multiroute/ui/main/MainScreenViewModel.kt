@@ -1,11 +1,9 @@
 package com.multiroute.ui.main
 
 import android.app.Application
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
-import android.provider.Settings
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.multiroute.data.ConfigTransfer
@@ -550,19 +548,6 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun openHotspotSettings() {
-        val app = getApplication<Application>()
-        try {
-            val intent = Intent(Settings.ACTION_WIRELESS_SETTINGS).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK
-            }
-            app.startActivity(intent)
-        } catch (_: Exception) {
-            try {
-                val intent = Intent(Settings.ACTION_SETTINGS).apply {
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
-                }
-                app.startActivity(intent)
-            } catch (_: Exception) {}
-        }
+        openNetworkTool(NetworkTool.HOTSPOT)
     }
 }

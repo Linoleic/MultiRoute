@@ -370,6 +370,22 @@ internal fun VpnUpstreamPicker(
                 onClick = { onSelectChannel(channel.id) }
             ))
         }
+        val offline = upstream.baseTarget != CHANNEL_DEFAULT &&
+            channels.none { it.id == upstream.baseTarget || it.interfaceName == upstream.baseTarget }
+        if (offline) {
+            add(ChannelPickerEntry(
+                key = "offline",
+                title = stringResource(
+                    R.string.ui_channel_offline,
+                    NetworkUtils.savedTargetLabel(context, upstream.baseTarget)
+                ),
+                subtitle = stringResource(R.string.ui_iface_offline_note),
+                icon = R.drawable.ic_symbol_cloud_off,
+                selected = true,
+                enabled = false,
+                onClick = {}
+            ))
+        }
     }
     ChannelPickerSheet(singleChoice = true, onDismiss = onDismiss) {
         item(key = "header") {
@@ -406,6 +422,7 @@ internal fun HotspotUpstreamPicker(
         channels = channels,
         currentTarget = status.hotspotUpstreamTarget,
         supportsCellularData = supportsCellularData,
+        primaryConnected = !status.primarySsid.isNullOrBlank(),
         secondaryConnected = status.secondaryConnected
     )
     val hasSpecificCellular = options.count { it.channel?.transportType.equals("cellular", ignoreCase = true) } > 1
@@ -436,13 +453,28 @@ internal fun HotspotUpstreamPicker(
                 selected = selected,
                 onClick = { onSelectTarget(option.target) }
             )
+            option.isOfflineSaved -> {
+                val rawLabel = hotspotUpstreamLabel(option.target, channels)
+                val offlineTitle = if (com.multiroute.util.HotspotUpstreamPolicy.subscriptionIdOf(option.target) != null) {
+                    rawLabel
+                } else {
+                    stringResource(R.string.ui_channel_offline, rawLabel)
+                }
+                ChannelPickerEntry(
+                    key = "hotspot:offline:${option.target}",
+                    title = offlineTitle,
+                    subtitle = stringResource(R.string.ui_hotspot_upstream_offline_desc),
+                    icon = R.drawable.ic_symbol_cloud_off,
+                    selected = true,
+                    enabled = false,
+                    onClick = {}
+                )
+            }
             else -> ChannelPickerEntry(
                 key = "hotspot:${option.target}",
                 title = hotspotUpstreamLabel(option.target, channels),
-                subtitle = if (option.isOfflineSaved) {
-                    stringResource(R.string.ui_hotspot_upstream_offline_desc)
-                } else option.target,
-                icon = if (option.isOfflineSaved) R.drawable.ic_symbol_cloud_off else getTransportIcon("WLAN"),
+                subtitle = option.target,
+                icon = getTransportIcon("WLAN"),
                 selected = selected,
                 onClick = { onSelectTarget(option.target) }
             )

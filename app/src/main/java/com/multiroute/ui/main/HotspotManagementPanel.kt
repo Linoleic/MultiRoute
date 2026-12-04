@@ -278,14 +278,15 @@ internal fun HotspotManagementPanel(
     }
 
     if (showUpstreamDialog) {
-        HotspotUpstreamPickerDialog(
+        HotspotUpstreamPicker(
             status = wifiStatus,
             channels = uiState.channels,
             supportsCellularData = uiState.env.supportsCellularData,
-            onSelect = { target ->
+            onSelectTarget = { target ->
                 showUpstreamDialog = false
                 coroutineScope.launch { DualWifiManager.setHotspotUpstream(target) }
             },
+            onOpenHotspotSettings = null,
             onDismiss = { showUpstreamDialog = false }
         )
     }
@@ -1629,67 +1630,6 @@ private fun HotspotClientActionSheet(
             Spacer(Modifier.height(12.dp))
         }
     }
-}
-
-@Composable
-private fun HotspotUpstreamPickerDialog(
-    status: DualWifiStatus,
-    channels: List<NetworkChannel>,
-    supportsCellularData: Boolean,
-    onSelect: (String) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val context = LocalContext.current
-    val primaryConnected = !status.primarySsid.isNullOrBlank()
-    val options = remember(
-        channels,
-        status.hotspotUpstreamTarget,
-        supportsCellularData,
-        primaryConnected,
-        status.secondaryConnected
-    ) {
-        buildHotspotUpstreamOptions(
-            channels = channels,
-            currentTarget = status.hotspotUpstreamTarget,
-            supportsCellularData = supportsCellularData,
-            primaryConnected = primaryConnected,
-            secondaryConnected = status.secondaryConnected
-        )
-    }
-    val hasSpecificCellular = options.count {
-        it.channel?.transportType.equals("cellular", ignoreCase = true)
-    } > 1
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.ui_hotspot_upstream_picker)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                options.forEach { opt ->
-                    val selected = isHotspotTargetSelected(opt.target, status.hotspotUpstreamTarget, hasSpecificCellular)
-                    val label = when {
-                        opt.isDefault -> stringResource(R.string.dual_wifi_hotspot_upstream_default)
-                        opt.channel != null -> NetworkUtils.channelLabel(context, opt.channel)
-                        opt.isStandbyCellular -> stringResource(R.string.ui_hotspot_upstream_standby_cellular)
-                        else -> hotspotUpstreamLabel(opt.target, channels)
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .selectable(selected, role = Role.RadioButton) { onSelect(opt.target) }
-                            .padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        RadioButton(selected = selected, onClick = null)
-                        Text(label, modifier = Modifier.padding(start = 10.dp), style = MaterialTheme.typography.bodyMedium)
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(android.R.string.cancel)) }
-        }
-    )
 }
 
 @Composable
