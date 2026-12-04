@@ -166,4 +166,19 @@ class HotspotClientParserTest {
         assertTrue(caps.wpa3Supported)
         assertTrue(caps.bridgedApSupported)
     }
+
+    @Test
+    fun softApConfigValidatesSsidByteLengthAndPassphrase() {
+        assertTrue(SoftApConfig.isValidSsid("MultiRoute-5G"))
+        assertFalse(SoftApConfig.isValidSsid(""))
+        assertFalse(SoftApConfig.isValidSsid("   "))
+        assertFalse(SoftApConfig.isValidSsid("a".repeat(33)))
+        assertFalse(SoftApConfig.isValidSsid("一二三四五六七八九十十一")) // >32 UTF-8 bytes
+
+        assertTrue(SoftApConfig.isValidPassphrase(SoftApConfig.SECURITY_OPEN, ""))
+        assertFalse(SoftApConfig.isValidPassphrase(SoftApConfig.SECURITY_WPA2_PSK, "1234567"))
+        assertTrue(SoftApConfig.isValidPassphrase(SoftApConfig.SECURITY_WPA2_PSK, "12345678"))
+        assertTrue(SoftApConfig.isValidPassphrase(SoftApConfig.SECURITY_WPA3_SAE, "a".repeat(63)))
+        assertFalse(SoftApConfig.isValidPassphrase(SoftApConfig.SECURITY_WPA3_SAE, "a".repeat(64)))
+    }
 }

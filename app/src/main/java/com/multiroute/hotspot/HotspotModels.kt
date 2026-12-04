@@ -47,6 +47,12 @@ data class SoftApConfig(
         const val DEFAULT_SHUTDOWN_TIMEOUT_MILLIS = -1L
         const val MIN_SHUTDOWN_TIMEOUT_MINUTES = 1
         const val MAX_SHUTDOWN_TIMEOUT_MINUTES = 1440
+
+        fun isValidSsid(ssid: String): Boolean =
+            ssid.isNotBlank() && ssid.toByteArray(Charsets.UTF_8).size in 1..32
+
+        fun isValidPassphrase(securityType: Int, passphrase: String): Boolean =
+            securityType == SECURITY_OPEN || passphrase.length in 8..63
     }
 }
 
