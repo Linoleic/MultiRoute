@@ -317,6 +317,10 @@ internal class HotspotController(
         updateSettingsAndApply { it.copy(vpnShareTarget = vpnIface.trim()) }
     }
 
+    fun setVpnKillSwitchEnabled(enabled: Boolean) {
+        updateSettingsAndApply { it.copy(vpnKillSwitchEnabled = enabled) }
+    }
+
     fun setClientStatsEnabled(enabled: Boolean) {
         scope.launch {
             val updated = _state.value.settings.copy(clientStatsEnabled = enabled)
@@ -439,6 +443,7 @@ internal class HotspotController(
                 settings = updated,
                 force = true
             )
+            runCatching { SuHelper.publishConfiguredRouteInterfaces(application) }
         }
     }
 
@@ -451,6 +456,7 @@ internal class HotspotController(
             _state.update { it.copy(savedPolicies = updated, errorMessage = null) }
             val current = _state.value
             reconcileClientPolicies(current.tetheredInterfaces, current.clients, updated, current.settings, force = true)
+            runCatching { SuHelper.publishConfiguredRouteInterfaces(application) }
         }
     }
 
@@ -475,7 +481,8 @@ internal class HotspotController(
                 isApplyingPolicies = false,
                 ttlTargetSupported = res.ttlSupported,
                 activePolicyCount = if (res.ok) res.activePolicyCount else it.activePolicyCount,
-                vpnShareActiveIface = if (res.ok) res.vpnShareActiveIface else it.vpnShareActiveIface
+                vpnShareActiveIface = if (res.ok) res.vpnShareActiveIface else it.vpnShareActiveIface,
+                vpnKillSwitchActive = if (res.ok) res.vpnKillSwitchActive else it.vpnKillSwitchActive
             )
         }
     }

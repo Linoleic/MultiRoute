@@ -1244,6 +1244,10 @@
     <string name="hotspot_vpn_share_no_vpn">No active VPN channel detected</string>
     <string name="hotspot_vpn_share_picker_title">Select VPN to Share</string>
     <string name="hotspot_vpn_share_disable">Disable VPN Sharing</string>
+    <string name="hotspot_vpn_killswitch_title">Block hotspot if VPN disconnects</string>
+    <string name="hotspot_vpn_killswitch_desc">Block direct WAN traffic when the target VPN drops to prevent leaks (physical-channel bypass clients excluded); off falls back to default network</string>
+    <string name="hotspot_vpn_share_killswitch_active">Target VPN (%1$s) disconnected — hotspot traffic blocked</string>
+    <string name="hotspot_vpn_share_fallback_desc">Target VPN (%1$s) unavailable — falling back to default network</string>
     <string name="hotspot_traffic_total_summary">Tethered total: ↓ %1$s (%2$s) · ↑ %3$s (%4$s)</string>
     <string name="hotspot_client_stats_chip">Client Stats</string>
     <string name="hotspot_client_stats_reset_cd">Reset client counters</string>

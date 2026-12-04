@@ -170,7 +170,8 @@ internal fun HotspotManagementPanel(
             channels = uiState.channels,
             state = state,
             onOpenPicker = { showUpstreamDialog = true },
-            onOpenVpnSharePicker = { showVpnShareDialog = true }
+            onOpenVpnSharePicker = { showVpnShareDialog = true },
+            onToggleVpnKillSwitch = { controller.setVpnKillSwitchEnabled(it) }
         )
 
         ConnectedClientsCard(
@@ -499,7 +500,8 @@ private fun HotspotUpstreamCard(
     channels: List<NetworkChannel>,
     state: HotspotManagementState,
     onOpenPicker: () -> Unit,
-    onOpenVpnSharePicker: () -> Unit
+    onOpenVpnSharePicker: () -> Unit,
+    onToggleVpnKillSwitch: (Boolean) -> Unit
 ) {
     val waitingMismatch = status.isHotspotEnabled &&
         status.hotspotHookState == HotspotHookState.LOADED &&
@@ -565,15 +567,21 @@ private fun HotspotUpstreamCard(
                                 R.string.hotspot_vpn_share_active_desc,
                                 state.vpnShareActiveIface
                             )
-                            selectedVpn.isNotBlank() && activeVpnChannels.isEmpty() ->
-                                stringResource(R.string.hotspot_vpn_share_no_vpn) + " ($selectedVpn)"
+                            state.vpnKillSwitchActive && selectedVpn.isNotBlank() -> stringResource(
+                                R.string.hotspot_vpn_share_killswitch_active,
+                                selectedVpn
+                            )
+                            selectedVpn.isNotBlank() -> stringResource(
+                                R.string.hotspot_vpn_share_fallback_desc,
+                                selectedVpn
+                            )
                             else -> stringResource(R.string.hotspot_vpn_share_off)
                         },
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (state.vpnShareActiveIface != null) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
+                        color = when {
+                            state.vpnShareActiveIface != null -> MaterialTheme.colorScheme.primary
+                            state.vpnKillSwitchActive -> MaterialTheme.colorScheme.error
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
                         }
                     )
                 }
@@ -584,6 +592,31 @@ private fun HotspotUpstreamCard(
                     Text(
                         text = if (selectedVpn.isNotBlank()) selectedVpn
                         else stringResource(R.string.topology_action_hotspot_upstream)
+                    )
+                }
+            }
+
+            if (selectedVpn.isNotBlank()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = stringResource(R.string.hotspot_vpn_killswitch_title),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = stringResource(R.string.hotspot_vpn_killswitch_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = state.settings.vpnKillSwitchEnabled,
+                        onCheckedChange = onToggleVpnKillSwitch
                     )
                 }
             }
