@@ -289,6 +289,38 @@ class NetworkTopologyTest {
         assertFalse(nodes.contains(TopologyNode.Physical(unrelated).id))
     }
 
+    @Test
+    fun hotspotRoutesThroughVpnRelayWhenVpnShareIsActiveAndFallsBackOtherwise() {
+        val hotspotDownlink = channel("ap_br_wlan2").copy(isHotspot = true)
+        val hotspotStatus = DualWifiStatus(
+            isHotspotEnabled = true,
+            hotspotIface = hotspotDownlink.interfaceName,
+            hotspotUpstreamTarget = cellular.id,
+            hotspotUpstreamActive = wifi.interfaceName
+        )
+        val sharedGraph = topology(
+            channels = listOf(wifi, cellular, vpn, hotspotDownlink),
+            hotspot = hotspotStatus,
+            hotspotVpnShareIface = vpn.interfaceName
+        )
+        val hotspotNode = sharedGraph.sources.filterIsInstance<TopologyNode.Hotspot>().single()
+        val vpnNode = sharedGraph.relays.filterIsInstance<TopologyNode.Vpn>().single()
+        assertEquals(
+            TopologyEdge(hotspotNode.id, vpnNode.id, TopologyEdgeStyle.SOLID, TopologyEdgeReason.HOTSPOT_ACTIVE),
+            sharedGraph.edgeFrom(hotspotNode)
+        )
+
+        val fallbackGraph = topology(
+            channels = listOf(wifi, cellular, hotspotDownlink),
+            hotspot = hotspotStatus,
+            hotspotVpnShareIface = vpn.interfaceName
+        )
+        assertEquals(
+            TopologyEdge(hotspotNode.id, TopologyNode.Physical(wifi).id, TopologyEdgeStyle.SOLID, TopologyEdgeReason.HOTSPOT_ACTIVE),
+            fallbackGraph.edges.first { it.from == hotspotNode.id && it.reason == TopologyEdgeReason.HOTSPOT_ACTIVE }
+        )
+    }
+
     private fun channel(iface: String) = NetworkChannel(iface, iface, "WLAN", iface, ipAddress = null)
 
     private fun app(index: Int, target: String = CHANNEL_DEFAULT) = AppItem(
@@ -303,8 +335,11 @@ class NetworkTopologyTest {
         proxy: ProxyUpstreamUiState = ProxyUpstreamUiState(),
         diagnostics: TransparentProxyDiagnostics? = null,
         supportedAndroidVpn: NetworkChannel? = null,
-        effectiveTargets: EffectiveAppTargets? = null
-    ) = buildNetworkTopology(channels, apps, vpnUpstreams, hotspot, proxy, diagnostics, supportedAndroidVpn, effectiveTargets)
+        effectiveTargets: EffectiveAppTargets? = null,
+        hotspotVpnShareIface: String? = null
+    ) = buildNetworkTopology(
+        channels, apps, vpnUpstreams, hotspot, proxy, diagnostics, supportedAndroidVpn, effectiveTargets, hotspotVpnShareIface
+    )
 
     private fun NetworkTopology.edgeFrom(node: TopologyNode) = edges.single { it.from == node.id }
 }

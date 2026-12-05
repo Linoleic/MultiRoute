@@ -141,7 +141,8 @@ internal fun buildNetworkTopology(
     proxyState: ProxyUpstreamUiState,
     transparentProxy: TransparentProxyDiagnostics?,
     supportedAndroidVpn: NetworkChannel?,
-    effectiveAppTargets: EffectiveAppTargets? = null
+    effectiveAppTargets: EffectiveAppTargets? = null,
+    hotspotVpnShareIface: String? = null
 ): NetworkTopology {
     val physical = channels.filterNot { it.isVpn || it.isHotspot }.map { TopologyNode.Physical(it) }
     val vpns = channels.filter { it.isVpn && !it.isHotspot }.map { channel ->
@@ -204,14 +205,19 @@ internal fun buildNetworkTopology(
     if (hotspotChannel != null || hotspotStatus.isHotspotEnabled) {
         val source = TopologyNode.Hotspot(hotspotChannel?.interfaceName ?: hotspotStatus.hotspotIface)
         sources += source
-        val active = hotspotStatus.hotspotUpstreamActive.split(',')
-            .mapNotNull { physicalByInterface[it.trim()] }
-        active.forEach { connect(source, it, TopologyEdgeReason.HOTSPOT_ACTIVE) }
-        val target = hotspotStatus.hotspotUpstreamTarget
-        // The "cellular" preference does not name one specific cellular interface.
-        if (target != CHANNEL_DEFAULT && target != "cellular" && target.isNotBlank()) {
-            val configured = physicalTargets[target] ?: offlineTarget(target)
-            if (configured !in active) connect(source, configured, TopologyEdgeReason.HOTSPOT_CONFIGURED)
+        val sharedVpn = hotspotVpnShareIface?.takeIf { it.isNotBlank() }?.let { vpnTargets[it] }
+        if (sharedVpn != null) {
+            connect(source, sharedVpn, TopologyEdgeReason.HOTSPOT_ACTIVE)
+        } else {
+            val active = hotspotStatus.hotspotUpstreamActive.split(',')
+                .mapNotNull { physicalByInterface[it.trim()] }
+            active.forEach { connect(source, it, TopologyEdgeReason.HOTSPOT_ACTIVE) }
+            val target = hotspotStatus.hotspotUpstreamTarget
+            // The "cellular" preference does not name one specific cellular interface.
+            if (target != CHANNEL_DEFAULT && target != "cellular" && target.isNotBlank()) {
+                val configured = physicalTargets[target] ?: offlineTarget(target)
+                if (configured !in active) connect(source, configured, TopologyEdgeReason.HOTSPOT_CONFIGURED)
+            }
         }
     }
 
