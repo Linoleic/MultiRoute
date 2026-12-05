@@ -153,4 +153,30 @@ class HotspotUpstreamTest {
         )
         assertEquals(listOf("default", "wlan1", "cellular"), options.map { it.target })
     }
+
+    @Test
+    fun buildHotspotVpnOptionsListsOnlineVpnsAndPreservesOfflineSavedTarget() {
+        val vpn2 = vpn.copy(id = "tun1", interfaceName = "tun1", shortName = "tun1")
+        val dupVpn = vpn.copy(id = "vpn:dup", interfaceName = "tun0")
+
+        val multi = buildHotspotVpnOptions(
+            channels = listOf(wifi0, hotspot, vpn, dupVpn, vpn2),
+            currentVpnTarget = "tun1"
+        )
+        assertEquals(listOf("tun0", "tun1"), multi.map { it.iface })
+        assertTrue(multi.none { it.isOfflineSaved })
+
+        val withOffline = buildHotspotVpnOptions(
+            channels = listOf(wifi0, vpn),
+            currentVpnTarget = "tun9"
+        )
+        assertEquals(listOf("tun0", "tun9"), withOffline.map { it.iface })
+        assertFalse(withOffline.first().isOfflineSaved)
+        assertTrue(withOffline.last().isOfflineSaved)
+        assertEquals(null, withOffline.last().channel)
+
+        assertTrue(isHotspotVpnChannelOnline("TUN0", listOf(wifi0, vpn)))
+        assertFalse(isHotspotVpnChannelOnline("tun9", listOf(wifi0, vpn)))
+        assertFalse(isHotspotVpnChannelOnline("", listOf(wifi0, vpn)))
+    }
 }

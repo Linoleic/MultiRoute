@@ -413,14 +413,21 @@ internal fun HotspotUpstreamPicker(
     status: DualWifiStatus,
     channels: List<NetworkChannel>,
     supportsCellularData: Boolean = true,
+    vpnShareActiveIface: String? = null,
+    vpnKillSwitchActive: Boolean = false,
+    vpnShareTarget: String = "",
+    physicalFallbackMode: Boolean = false,
     onSelectTarget: (String) -> Unit,
+    onSelectVpnTarget: ((String) -> Unit)? = null,
     onOpenHotspotSettings: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val includeVpn = !physicalFallbackMode && onSelectVpnTarget != null
+    val vpnSelected = includeVpn && vpnShareTarget.isNotBlank()
     val options = buildHotspotUpstreamOptions(
         channels = channels,
-        currentTarget = status.hotspotUpstreamTarget,
+        currentTarget = if (vpnSelected) "default" else status.hotspotUpstreamTarget,
         supportsCellularData = supportsCellularData,
         primaryConnected = !status.primarySsid.isNullOrBlank(),
         secondaryConnected = status.secondaryConnected,
@@ -429,7 +436,8 @@ internal fun HotspotUpstreamPicker(
     )
     val hasSpecificCellular = options.count { it.channel?.transportType.equals("cellular", ignoreCase = true) } > 1
     val entries = options.map { option ->
-        val selected = isHotspotTargetSelected(option.target, status.hotspotUpstreamTarget, hasSpecificCellular)
+        val selected = !vpnSelected &&
+            isHotspotTargetSelected(option.target, status.hotspotUpstreamTarget, hasSpecificCellular)
         when {
             option.isDefault -> ChannelPickerEntry(
                 key = "hotspot:default",
@@ -467,7 +475,7 @@ internal fun HotspotUpstreamPicker(
                     title = offlineTitle,
                     subtitle = stringResource(R.string.ui_hotspot_upstream_offline_desc),
                     icon = R.drawable.ic_symbol_cloud_off,
-                    selected = true,
+                    selected = selected,
                     enabled = false,
                     onClick = {}
                 )
@@ -483,19 +491,79 @@ internal fun HotspotUpstreamPicker(
         }
     }
 
-    val headerSubtitle = when {
-        !status.isHotspotEnabled -> stringResource(R.string.settings_hotspot_card_desc_inactive)
-        status.hotspotUpstreamActive != "none" -> stringResource(
-            R.string.dual_wifi_hotspot_upstream_active,
-            hotspotUpstreamLabel(status.hotspotUpstreamActive, channels)
-        )
-        else -> stringResource(R.string.settings_hotspot_card_desc)
+    val vpnOptions = if (includeVpn) buildHotspotVpnOptions(channels, vpnShareTarget) else emptyList()
+    val vpnEntries = vpnOptions.map { option ->
+        val channel = option.channel
+        if (channel != null) {
+            val selected = vpnShareTarget.equals(option.iface, ignoreCase = true) ||
+                vpnShareTarget.equals(channel.id, ignoreCase = true)
+            ChannelPickerEntry(
+                key = "hotspot:vpn:${option.iface}",
+                title = NetworkUtils.channelLabel(context, channel),
+                subtitle = channelOptionSubtitle(channel),
+                note = stringResource(R.string.hotspot_vpn_picker_note),
+                icon = getTransportIcon("vpn"),
+                selected = selected,
+                onClick = { onSelectVpnTarget?.invoke(option.iface) }
+            )
+        } else {
+            ChannelPickerEntry(
+                key = "hotspot:vpn:offline:${option.iface}",
+                title = stringResource(R.string.ui_channel_offline, option.iface),
+                subtitle = stringResource(R.string.ui_hotspot_upstream_offline_desc),
+                icon = R.drawable.ic_symbol_cloud_off,
+                selected = true,
+                enabled = false,
+                onClick = {}
+            )
+        }
+    }
+
+    val activeVpnLabel = vpnShareActiveIface?.let { hotspotVpnShareLabel(it, channels) }
+    val targetVpnLabel = vpnShareTarget.takeIf { it.isNotBlank() }?.let { hotspotVpnShareLabel(it, channels) }
+    val vpnOnline = isHotspotVpnChannelOnline(vpnShareTarget, channels)
+    val physicalFallbackLabel = hotspotUpstreamLabel(status.hotspotUpstreamTarget, channels)
+    val headerTitle = stringResource(
+        if (physicalFallbackMode) R.string.ui_hotspot_fallback_picker else R.string.ui_hotspot_upstream_picker
+    )
+    val headerSubtitle = if (physicalFallbackMode) {
+        stringResource(R.string.ui_hotspot_fallback_picker_desc)
+    } else {
+        when {
+            status.isHotspotEnabled && activeVpnLabel != null -> stringResource(
+                R.string.dual_wifi_hotspot_upstream_active,
+                activeVpnLabel
+            )
+            status.isHotspotEnabled && vpnKillSwitchActive && targetVpnLabel != null -> stringResource(
+                R.string.hotspot_vpn_share_killswitch_active,
+                targetVpnLabel
+            )
+            status.isHotspotEnabled && targetVpnLabel != null -> stringResource(
+                R.string.hotspot_vpn_share_fallback_to_desc,
+                targetVpnLabel,
+                physicalFallbackLabel
+            )
+            !status.isHotspotEnabled && targetVpnLabel != null && vpnOnline -> stringResource(
+                R.string.hotspot_vpn_share_pending_desc,
+                targetVpnLabel
+            )
+            !status.isHotspotEnabled && targetVpnLabel != null -> stringResource(
+                R.string.hotspot_vpn_share_pending_offline_desc,
+                targetVpnLabel
+            )
+            !status.isHotspotEnabled -> stringResource(R.string.settings_hotspot_card_desc_inactive)
+            status.hotspotUpstreamActive != "none" -> stringResource(
+                R.string.dual_wifi_hotspot_upstream_active,
+                hotspotUpstreamLabel(status.hotspotUpstreamActive, channels)
+            )
+            else -> stringResource(R.string.settings_hotspot_card_desc)
+        }
     }
 
     ChannelPickerSheet(singleChoice = true, onDismiss = onDismiss) {
         item(key = "header") {
             ChannelPickerHeader(
-                title = stringResource(R.string.ui_hotspot_upstream_picker),
+                title = headerTitle,
                 subtitle = headerSubtitle
             )
             if (status.isHotspotEnabled) {
@@ -529,8 +597,31 @@ internal fun HotspotUpstreamPicker(
                 )
             }
         }
+        if (vpnEntries.isNotEmpty()) {
+            item(key = "section-physical") {
+                Text(
+                    text = stringResource(R.string.ui_hotspot_upstream_section_physical),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 2.dp)
+                )
+            }
+        }
         itemsIndexed(entries, key = { _, entry -> entry.key }) { index, entry ->
             ChannelOption(entry = entry, index = index, count = entries.size)
+        }
+        if (vpnEntries.isNotEmpty()) {
+            item(key = "section-vpn") {
+                Text(
+                    text = stringResource(R.string.ui_hotspot_upstream_section_vpn),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)
+                )
+            }
+            itemsIndexed(vpnEntries, key = { _, entry -> entry.key }) { index, entry ->
+                ChannelOption(entry = entry, index = index, count = vpnEntries.size)
+            }
         }
         if (onOpenHotspotSettings != null) {
             item(key = "hotspot-settings") {

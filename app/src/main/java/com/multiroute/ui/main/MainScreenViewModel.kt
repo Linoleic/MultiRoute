@@ -542,6 +542,23 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     fun setMultiVpnSecondaryPackages(packages: Set<String>) = envDelegate.setMultiVpnSecondaryPackages(packages)
 
     fun setHotspotUpstream(target: String) {
+        selectHotspotPhysicalUpstream(target)
+    }
+
+    fun selectHotspotPhysicalUpstream(target: String) {
+        if (hotspotController.state.value.settings.vpnShareTarget.isNotBlank()) {
+            hotspotController.setVpnShareTarget("")
+        }
+        viewModelScope.launch {
+            DualWifiManager.setHotspotUpstream(target)
+        }
+    }
+
+    fun selectHotspotVpnUpstream(vpnIface: String) {
+        hotspotController.setVpnShareTarget(vpnIface)
+    }
+
+    fun setHotspotPhysicalFallback(target: String) {
         viewModelScope.launch {
             DualWifiManager.setHotspotUpstream(target)
         }

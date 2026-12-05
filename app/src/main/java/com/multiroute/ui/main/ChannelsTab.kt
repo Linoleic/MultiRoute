@@ -109,6 +109,7 @@ fun ChannelsTab(
     var backupSourceChannel by remember { mutableStateOf<NetworkChannel?>(null) }
     val proxyController = viewModel.proxyUpstream
     val proxyState by proxyController.state.collectAsStateWithLifecycle()
+    val hotspotState by viewModel.hotspotController.state.collectAsState()
     val proxyProfile = proxyState.profile
     LaunchedEffect(proxyProfile) {
         if (proxyProfile != null && proxyController.state.value.selector == null) proxyController.refresh()
@@ -228,7 +229,7 @@ fun ChannelsTab(
                                     }
                                     channel.isHotspot && !dualPane -> {
                                         {
-                                            HotspotUpstreamShortcut(dualWifiStatus, uiState.channels) {
+                                            HotspotUpstreamShortcut(dualWifiStatus, hotspotState, uiState.channels) {
                                                 showHotspotPicker = true
                                             }
                                         }
@@ -422,8 +423,11 @@ fun ChannelsTab(
                         val upstreamSnapshots = vpnUpstreams.mapValues { (_, upstream) ->
                             VpnUpstreamSnapshot(upstream.effectiveTarget, upstream.ownerName)
                         }
-                        val topology = remember(channels, apps, effectiveTargets, upstreamSnapshots, hotspot, proxyState, diagnostics, compatibleVpn) {
-                            buildNetworkTopology(channels, apps, upstreamSnapshots, hotspot, proxyState, diagnostics, compatibleVpn, effectiveTargets)
+                        val topology = remember(channels, apps, effectiveTargets, upstreamSnapshots, hotspot, hotspotState.vpnShareActiveIface, proxyState, diagnostics, compatibleVpn) {
+                            buildNetworkTopology(
+                                channels, apps, upstreamSnapshots, hotspot, proxyState, diagnostics, compatibleVpn, effectiveTargets,
+                                hotspotVpnShareIface = hotspotState.vpnShareActiveIface
+                            )
                         }
                         val selectedNode = remember(topology, selectedTopologyNodeId, channels.isNotEmpty(), hotspot.isHotspotEnabled) {
                             if (channels.isEmpty() && !hotspot.isHotspotEnabled) null
@@ -598,9 +602,16 @@ fun ChannelsTab(
             status = dualWifiStatus,
             channels = uiState.channels,
             supportsCellularData = uiState.supportsCellularData,
+            vpnShareActiveIface = hotspotState.vpnShareActiveIface,
+            vpnKillSwitchActive = hotspotState.vpnKillSwitchActive,
+            vpnShareTarget = hotspotState.settings.vpnShareTarget,
             onSelectTarget = { target ->
                 showHotspotPicker = false
-                viewModel.setHotspotUpstream(target)
+                viewModel.selectHotspotPhysicalUpstream(target)
+            },
+            onSelectVpnTarget = { vpnIface ->
+                showHotspotPicker = false
+                viewModel.selectHotspotVpnUpstream(vpnIface)
             },
             onOpenHotspotSettings = {
                 showHotspotPicker = false
@@ -736,6 +747,7 @@ private fun ChannelInspector(
     onDismiss: (() -> Unit)? = null
 ) {
     val hotspotStatus by com.multiroute.wifi.DualWifiManager.status.collectAsState()
+    val hotspotState by viewModel.hotspotController.state.collectAsState()
     val healthMap by viewModel.channelHealth.collectAsState()
     val routedApps = remember(channel.id, channel.interfaceName, uiState.routing.baseApps) {
         uiState.routing.baseApps.filter { it.targetChannelId == channel.id || it.targetChannelId == channel.interfaceName }
@@ -760,6 +772,7 @@ private fun ChannelInspector(
             mayBypassTransparentProxy = uiState.mayBypassTransparentProxy(channel),
             physicalVpnBypassWarning = uiState.physicalVpnBypassWarning(channel),
             hotspotStatus = hotspotStatus,
+            hotspotState = hotspotState,
             onChangeHotspotUpstream = if (channel.isHotspot && onSelectHotspot != null) onSelectHotspot else null,
             onOpenHotspotSettings = if (channel.isHotspot) ({ viewModel.openHotspotSettings() }) else null,
             showCloseButton = onDismiss != null,
@@ -844,9 +857,21 @@ private fun VpnUpstreamShortcut(
 @Composable
 private fun HotspotUpstreamShortcut(
     status: com.multiroute.wifi.DualWifiStatus,
+    hotspotState: com.multiroute.hotspot.HotspotManagementState,
     channels: List<NetworkChannel>,
     onClick: () -> Unit
 ) {
+    val activeVpnLabel = hotspotState.vpnShareActiveIface?.let { hotspotVpnShareLabel(it, channels) }
+    val selectedVpnLabel = hotspotState.settings.vpnShareTarget.takeIf { it.isNotBlank() }
+        ?.let { hotspotVpnShareLabel(it, channels) }
+    val blockedVpnLabel = if (hotspotState.vpnKillSwitchActive) selectedVpnLabel else null
+    val physicalFallbackLabel = hotspotUpstreamLabel(status.hotspotUpstreamTarget, channels)
+    val headlineText = when {
+        activeVpnLabel != null -> stringResource(R.string.ui_vpn_upstream_shortcut, activeVpnLabel)
+        blockedVpnLabel != null -> stringResource(R.string.hotspot_upstream_shortcut_vpn_blocked, blockedVpnLabel)
+        selectedVpnLabel != null -> stringResource(R.string.ui_vpn_upstream_shortcut, selectedVpnLabel)
+        else -> stringResource(R.string.ui_vpn_upstream_shortcut, physicalFallbackLabel)
+    }
     Row(
         modifier = Modifier.fillMaxWidth()
             .clip(MaterialTheme.shapes.small)
@@ -858,17 +883,27 @@ private fun HotspotUpstreamShortcut(
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
-                stringResource(R.string.ui_vpn_upstream_shortcut, hotspotUpstreamLabel(status.hotspotUpstreamTarget, channels)),
+                headlineText,
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary,
+                color = if (blockedVpnLabel != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
             val hookError = status.isHotspotEnabled && status.hotspotHookState != com.multiroute.util.HotspotHookState.LOADED
-            val waitingMismatch = status.isHotspotEnabled &&
+            val waitingMismatch = selectedVpnLabel == null &&
+                status.isHotspotEnabled &&
                 status.hotspotHookState == com.multiroute.util.HotspotHookState.LOADED &&
                 isHotspotUpstreamWaiting(status.hotspotUpstreamTarget, status.hotspotUpstreamActive, channels)
             val note = when {
+                activeVpnLabel != null -> if (hotspotState.settings.vpnKillSwitchEnabled) {
+                    stringResource(R.string.hotspot_vpn_killswitch_title)
+                } else {
+                    stringResource(R.string.ui_hotspot_physical_upstream_fallback) + ": " + physicalFallbackLabel
+                }
+                blockedVpnLabel != null ->
+                    stringResource(R.string.hotspot_upstream_blocked_by_killswitch, blockedVpnLabel)
+                selectedVpnLabel != null ->
+                    stringResource(R.string.hotspot_vpn_share_fallback_to_desc, selectedVpnLabel, physicalFallbackLabel)
                 hookError -> stringResource(when (status.hotspotHookState) {
                     com.multiroute.util.HotspotHookState.VERSION_MISMATCH -> R.string.dual_wifi_hotspot_upstream_hook_old
                     com.multiroute.util.HotspotHookState.NOT_LOADED -> R.string.dual_wifi_hotspot_upstream_hook_warning
@@ -882,7 +917,11 @@ private fun HotspotUpstreamShortcut(
                 Text(
                     note,
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (hookError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                    color = if (hookError || blockedVpnLabel != null) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
                 )
             }
         }
@@ -890,7 +929,7 @@ private fun HotspotUpstreamShortcut(
             painterResource(R.drawable.ic_symbol_chevron_right),
             contentDescription = null,
             modifier = Modifier.size(16.dp),
-            tint = MaterialTheme.colorScheme.primary
+            tint = if (blockedVpnLabel != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
         )
     }
 }

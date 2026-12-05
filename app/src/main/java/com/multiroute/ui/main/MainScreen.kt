@@ -526,6 +526,7 @@ fun MainScreen(
                     if (selectedChannel != null) {
                         val channel = selectedChannel
                         val hotspotStatus by com.multiroute.wifi.DualWifiManager.status.collectAsState()
+                        val hotspotState by viewModel.hotspotController.state.collectAsState()
                         val healthMap by viewModel.channelHealth.collectAsState()
                         val routedApps = remember(channel.id, channel.interfaceName, uiState.routing.baseApps) {
                             uiState.routing.baseApps.filter { it.targetChannelId == channel.id || it.targetChannelId == channel.interfaceName }
@@ -549,6 +550,7 @@ fun MainScreen(
                             mayBypassTransparentProxy = uiState.mayBypassTransparentProxy(channel),
                             physicalVpnBypassWarning = uiState.physicalVpnBypassWarning(channel),
                             hotspotStatus = hotspotStatus,
+                            hotspotState = hotspotState,
                             onChangeHotspotUpstream = if (channel.isHotspot) {
                                 {
                                     viewModel.closeChannelDetail()
@@ -622,13 +624,21 @@ fun MainScreen(
 
                     if (showHotspotUpstreamPicker) {
                         val hotspotStatus by com.multiroute.wifi.DualWifiManager.status.collectAsState()
+                        val hotspotState by viewModel.hotspotController.state.collectAsState()
                         HotspotUpstreamPicker(
                             status = hotspotStatus,
                             channels = uiState.channels,
                             supportsCellularData = uiState.supportsCellularData,
+                            vpnShareActiveIface = hotspotState.vpnShareActiveIface,
+                            vpnKillSwitchActive = hotspotState.vpnKillSwitchActive,
+                            vpnShareTarget = hotspotState.settings.vpnShareTarget,
                             onSelectTarget = { target ->
                                 showHotspotUpstreamPicker = false
-                                viewModel.setHotspotUpstream(target)
+                                viewModel.selectHotspotPhysicalUpstream(target)
+                            },
+                            onSelectVpnTarget = { vpnIface ->
+                                showHotspotUpstreamPicker = false
+                                viewModel.selectHotspotVpnUpstream(vpnIface)
                             },
                             onOpenHotspotSettings = {
                                 showHotspotUpstreamPicker = false

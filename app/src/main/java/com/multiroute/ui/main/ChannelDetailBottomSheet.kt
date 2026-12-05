@@ -54,6 +54,7 @@ internal fun ChannelDetailBottomSheet(
     mayBypassTransparentProxy: Boolean = false,
     physicalVpnBypassWarning: PhysicalVpnBypassWarning? = null,
     hotspotStatus: DualWifiStatus? = null,
+    hotspotState: com.multiroute.hotspot.HotspotManagementState? = null,
     onChangeHotspotUpstream: (() -> Unit)? = null,
     onOpenHotspotSettings: (() -> Unit)? = null,
     onChangeVpnUpstream: (() -> Unit)? = null,
@@ -87,6 +88,7 @@ internal fun ChannelDetailBottomSheet(
             mayBypassTransparentProxy = mayBypassTransparentProxy,
             physicalVpnBypassWarning = physicalVpnBypassWarning,
             hotspotStatus = hotspotStatus,
+            hotspotState = hotspotState,
             onChangeHotspotUpstream = onChangeHotspotUpstream,
             onOpenHotspotSettings = onOpenHotspotSettings,
             showCloseButton = true,
@@ -120,6 +122,7 @@ internal fun ChannelDetailContent(
     mayBypassTransparentProxy: Boolean = false,
     physicalVpnBypassWarning: PhysicalVpnBypassWarning? = null,
     hotspotStatus: DualWifiStatus? = null,
+    hotspotState: com.multiroute.hotspot.HotspotManagementState? = null,
     onChangeHotspotUpstream: (() -> Unit)? = null,
     onOpenHotspotSettings: (() -> Unit)? = null,
     showCloseButton: Boolean = true,
@@ -283,7 +286,7 @@ internal fun ChannelDetailContent(
                         VpnUpstreamDetails(channel, channels, scenario, onChangeVpnUpstream)
                     }
                     if (channel.isHotspot && hotspotStatus != null) {
-                        HotspotUpstreamDetails(hotspotStatus, channels, onChangeHotspotUpstream)
+                        HotspotUpstreamDetails(hotspotStatus, hotspotState, channels, onChangeHotspotUpstream)
                     }
                     if (channel.ssid != null) {
                         DetailPropertyRow(label = "Wi-Fi SSID", value = channel.ssid)
@@ -672,6 +675,7 @@ private fun VpnUpstreamDetails(
 @Composable
 private fun HotspotUpstreamDetails(
     status: DualWifiStatus,
+    hotspotState: com.multiroute.hotspot.HotspotManagementState?,
     channels: List<NetworkChannel>,
     onChangeUpstream: (() -> Unit)?
 ) {
@@ -684,36 +688,74 @@ private fun HotspotUpstreamDetails(
             )
         }
     }
-    val configured = hotspotUpstreamLabel(status.hotspotUpstreamTarget, channels)
+    val activeVpnLabel = hotspotState?.vpnShareActiveIface?.let { hotspotVpnShareLabel(it, channels) }
+    val selectedVpn = hotspotState?.settings?.vpnShareTarget.orEmpty()
+    val selectedVpnLabel = selectedVpn.takeIf { it.isNotBlank() }?.let { hotspotVpnShareLabel(it, channels) }
+    val blockedVpnLabel = if (hotspotState?.vpnKillSwitchActive == true) selectedVpnLabel else null
+    val physicalFallbackLabel = hotspotUpstreamLabel(status.hotspotUpstreamTarget, channels)
+
     DetailPropertyRow(
         label = stringResource(R.string.ui_hotspot_configured_upstream),
-        value = configured,
+        value = selectedVpnLabel ?: physicalFallbackLabel,
         onChange = onChangeUpstream
     )
     DetailPropertyRow(
         label = stringResource(R.string.ui_hotspot_reported_upstream),
-        value = if (status.hotspotUpstreamActive != "none") {
-            hotspotUpstreamLabel(status.hotspotUpstreamActive, channels)
-        } else stringResource(R.string.ui_vpn_upstream_unavailable)
+        value = when {
+            activeVpnLabel != null -> activeVpnLabel
+            blockedVpnLabel != null -> stringResource(R.string.hotspot_vpn_share_killswitch_active, blockedVpnLabel)
+            status.hotspotUpstreamActive != "none" -> hotspotUpstreamLabel(status.hotspotUpstreamActive, channels)
+            else -> stringResource(R.string.ui_vpn_upstream_unavailable)
+        }
     )
-    if (status.isHotspotEnabled && status.hotspotHookState != HotspotHookState.LOADED) {
-        Text(
-            text = stringResource(when (status.hotspotHookState) {
-                HotspotHookState.VERSION_MISMATCH -> R.string.dual_wifi_hotspot_upstream_hook_old
-                HotspotHookState.NOT_LOADED -> R.string.dual_wifi_hotspot_upstream_hook_warning
-                else -> R.string.dual_wifi_hotspot_upstream_hook_unknown
-            }),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.error
+    if (selectedVpnLabel != null && hotspotState?.settings?.vpnKillSwitchEnabled != true) {
+        DetailPropertyRow(
+            label = stringResource(R.string.ui_hotspot_physical_upstream_fallback),
+            value = physicalFallbackLabel
         )
-    } else if (status.isHotspotEnabled && status.hotspotHookState == HotspotHookState.LOADED) {
-        val mismatch = isHotspotUpstreamWaiting(status.hotspotUpstreamTarget, status.hotspotUpstreamActive, channels)
-        if (mismatch) {
+    }
+    when {
+        activeVpnLabel != null -> {
             Text(
-                text = stringResource(R.string.dual_wifi_hotspot_upstream_waiting),
+                text = stringResource(R.string.hotspot_upstream_vpn_detail_note),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+        }
+        blockedVpnLabel != null -> {
+            Text(
+                text = stringResource(R.string.hotspot_upstream_blocked_by_killswitch, blockedVpnLabel),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error
+            )
+        }
+        selectedVpnLabel != null -> {
+            Text(
+                text = stringResource(R.string.hotspot_vpn_share_fallback_to_desc, selectedVpnLabel, physicalFallbackLabel),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        status.isHotspotEnabled && status.hotspotHookState != HotspotHookState.LOADED -> {
+            Text(
+                text = stringResource(when (status.hotspotHookState) {
+                    HotspotHookState.VERSION_MISMATCH -> R.string.dual_wifi_hotspot_upstream_hook_old
+                    HotspotHookState.NOT_LOADED -> R.string.dual_wifi_hotspot_upstream_hook_warning
+                    else -> R.string.dual_wifi_hotspot_upstream_hook_unknown
+                }),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error
+            )
+        }
+        status.isHotspotEnabled && status.hotspotHookState == HotspotHookState.LOADED -> {
+            val mismatch = isHotspotUpstreamWaiting(status.hotspotUpstreamTarget, status.hotspotUpstreamActive, channels)
+            if (mismatch) {
+                Text(
+                    text = stringResource(R.string.dual_wifi_hotspot_upstream_waiting),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
     }
 }

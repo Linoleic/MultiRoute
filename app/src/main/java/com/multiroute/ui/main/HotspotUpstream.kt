@@ -12,11 +12,20 @@ import com.multiroute.util.RouteRuleBuilder
 internal fun NetworkChannel.isHotspotUpstream(): Boolean =
     !isVpn && !isHotspot && !cellularRestricted && !RouteRuleBuilder.isTunnelInterface(interfaceName)
 
+internal fun NetworkChannel.isHotspotVpnUpstream(): Boolean =
+    !isHotspot && (isVpn || RouteRuleBuilder.isTunnelInterface(interfaceName))
+
 internal data class HotspotUpstreamOption(
     val target: String,
     val channel: NetworkChannel? = null,
     val isDefault: Boolean = false,
     val isStandbyCellular: Boolean = false,
+    val isOfflineSaved: Boolean = false
+)
+
+internal data class HotspotVpnOption(
+    val iface: String,
+    val channel: NetworkChannel? = null,
     val isOfflineSaved: Boolean = false
 )
 
@@ -83,6 +92,44 @@ internal fun buildHotspotUpstreamOptions(
     return options
 }
 
+internal fun buildHotspotVpnOptions(
+    channels: List<NetworkChannel>,
+    currentVpnTarget: String
+): List<HotspotVpnOption> {
+    val normalizedTarget = currentVpnTarget.trim()
+    val online = channels.filter { it.isHotspotVpnUpstream() }
+        .distinctBy { it.interfaceName }
+    val options = online.map { channel ->
+        HotspotVpnOption(
+            iface = channel.interfaceName,
+            channel = channel
+        )
+    }.toMutableList()
+    if (normalizedTarget.isNotBlank() && options.none {
+            it.iface.equals(normalizedTarget, ignoreCase = true) ||
+                it.channel?.id.equals(normalizedTarget, ignoreCase = true)
+        }
+    ) {
+        options += HotspotVpnOption(
+            iface = normalizedTarget,
+            channel = null,
+            isOfflineSaved = true
+        )
+    }
+    return options
+}
+
+internal fun isHotspotVpnChannelOnline(vpnTarget: String, channels: List<NetworkChannel>): Boolean {
+    val normalizedTarget = vpnTarget.trim()
+    if (normalizedTarget.isBlank()) return false
+    return channels.any {
+        it.isHotspotVpnUpstream() && (
+            it.interfaceName.equals(normalizedTarget, ignoreCase = true) ||
+                it.id.equals(normalizedTarget, ignoreCase = true)
+            )
+    }
+}
+
 internal fun isHotspotUpstreamWaiting(
     target: String,
     activeIface: String,
@@ -126,4 +173,14 @@ internal fun hotspotUpstreamLabel(target: String, channels: List<NetworkChannel>
             stringResource(R.string.wifi_i18n_cellular_upstream, normalized)
         else -> normalized
     }
+}
+
+@Composable
+internal fun hotspotVpnShareLabel(iface: String, channels: List<NetworkChannel>): String {
+    val context = LocalContext.current
+    val matched = channels.firstOrNull {
+        it.isHotspotVpnUpstream() &&
+            (it.interfaceName.equals(iface, ignoreCase = true) || it.id.equals(iface, ignoreCase = true))
+    }
+    return matched?.let { NetworkUtils.channelLabel(context, it) } ?: iface
 }
