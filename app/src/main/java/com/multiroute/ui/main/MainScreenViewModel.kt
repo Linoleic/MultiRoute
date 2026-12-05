@@ -540,6 +540,8 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     fun toggleMobileDataAlwaysOn() = envDelegate.toggleMobileDataAlwaysOn()
     fun setMultiVpnEnabled(enabled: Boolean) = envDelegate.setMultiVpnEnabled(enabled)
     fun setMultiVpnSecondaryPackages(packages: Set<String>) = envDelegate.setMultiVpnSecondaryPackages(packages)
+    fun setVpnHideEnabled(enabled: Boolean) = envDelegate.setVpnHideEnabled(enabled)
+    fun setVpnHidePackages(packages: Set<String>) = envDelegate.setVpnHidePackages(packages)
 
     fun setHotspotUpstream(target: String) {
         selectHotspotPhysicalUpstream(target)

@@ -1307,4 +1307,13 @@
     <string name="settings_multi_vpn_picker_empty">未检测到声明 VpnService 的已安装应用</string>
     <string name="settings_multi_vpn_picker_hint">副槽位 VPN 默认不接管全局流量，仅处理在 MultiRoute 中显式分流给它的应用；系统「始终开启/锁死」开启时副槽位会自动停用。</string>
     <string name="settings_multi_vpn_uninstalled_suffix">（未安装）</string>
+    <string name="settings_vpn_hide_title">隐藏运行中的 VPN（实验性）</string>
+    <string name="settings_vpn_hide_desc_ready">Hook 已就绪 · 在系统网络 API 层对所选应用隐藏 VPN 状态（零进程注入，不隐藏底层 tun 网卡枚举）</string>
+    <string name="settings_vpn_hide_desc_needs_reboot">需重启系统以在 system_server 中加载隐藏 VPN Hook（重启后生效）</string>
+    <string name="settings_vpn_hide_apps_title">选择隐藏 VPN 的应用</string>
+    <string name="settings_vpn_hide_apps_none">未选择应用（点击添加）</string>
+    <string name="settings_vpn_hide_apps_selected">已选择 %1$d 个：%2$s</string>
+    <string name="settings_vpn_hide_picker_title">选择隐藏 VPN 的应用</string>
+    <string name="settings_vpn_hide_picker_search">搜索应用名称或包名</string>
+    <string name="settings_vpn_hide_picker_hint">仅对所选应用隐藏 ConnectivityManager / NetworkCallback / NetworkInfo 中的 VPN 特征，不影响其真实流量路由；勾选后立即生效。</string>
 </resources>

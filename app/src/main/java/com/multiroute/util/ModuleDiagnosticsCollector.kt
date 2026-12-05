@@ -45,6 +45,8 @@ data class DiagnosticInfo(
     val vpnUidHookReady: Boolean? = null,
     /** Whether `MultiVpnHook` reported active hooks in `system_server`, or null if unknown. */
     val multiVpnHookReady: Boolean? = null,
+    /** Whether `VpnHideHook` reported active hooks in `system_server`, or null if unknown. */
+    val vpnHideHookReady: Boolean? = null,
     /** Whether Qualcomm/HyperOS `qcom_SLM_wapper` is present in `mangle OUTPUT`. */
     val qcomSlaPresent: Boolean = false,
     /** Whether `MULTIROUTE_SLA_GUARD` is positioned ahead of `qcom_SLM_wapper`. */
@@ -227,6 +229,9 @@ internal class ModuleDiagnosticsCollector(
         val multiVpnHookReady = moduleState.beacon?.let { beacon ->
             if (beacon.multiVpnHooks >= 0) beacon.multiVpnHooks > 0 else null
         }
+        val vpnHideHookReady = moduleState.beacon?.let { beacon ->
+            if (beacon.vpnHideHooks >= 0) beacon.vpnHideHooks > 0 else null
+        }
 
         DiagnosticInfo(
             isRootGranted = isRoot,
@@ -247,6 +252,7 @@ internal class ModuleDiagnosticsCollector(
             isVpnLockdownEnabled = vpnLockdown,
             vpnUidHookReady = vpnUidHookReady,
             multiVpnHookReady = multiVpnHookReady,
+            vpnHideHookReady = vpnHideHookReady,
             qcomSlaPresent = slaGuardStatus.qcomSlaPresent,
             qcomSlaGuardActive = slaGuardStatus.guardProtected
         )
@@ -323,6 +329,9 @@ internal class ModuleDiagnosticsCollector(
         }
         if (diag.multiVpnHookReady != null) {
             sb.appendLine("  └ Multi-VPN hook: ${if (diag.multiVpnHookReady) "ready" else "unavailable"}")
+        }
+        if (diag.vpnHideHookReady != null) {
+            sb.appendLine("  └ VPN-Hide hook: ${if (diag.vpnHideHookReady) "ready" else "unavailable"}")
         }
         if (diag.qcomSlaPresent) {
             sb.appendLine("  └ Qualcomm SLA guard: ${if (diag.qcomSlaGuardActive) "active" else "unprotected"}")

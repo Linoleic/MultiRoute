@@ -335,6 +335,8 @@ internal class EnvironmentAndChannelDelegate(
                             isChannelHealthAutoProbeEnabled = RouteConfigProvider.isChannelHealthAutoProbeEnabled(application),
                             isMultiVpnEnabled = RouteConfigProvider.isMultiVpnEnabled(application),
                             multiVpnSecondaryPackages = RouteConfigProvider.getMultiVpnSecondaryPackages(application),
+                            isVpnHideEnabled = RouteConfigProvider.isVpnHideEnabled(application),
+                            vpnHidePackages = RouteConfigProvider.getVpnHidePackages(application),
                             diagnosticInfo = diag,
                             environmentRefreshFailed = false
                         )
@@ -622,6 +624,25 @@ internal class EnvironmentAndChannelDelegate(
             val saved = RouteConfigProvider.getMultiVpnSecondaryPackages(application)
             uiStateFlow.update { it.copy(env = it.env.copy(multiVpnSecondaryPackages = saved)) }
             withContext(Dispatchers.IO) { SuHelper.syncMultiVpnConfig(application) }
+            refreshEnvironment()
+        }
+    }
+
+    fun setVpnHideEnabled(enabled: Boolean) {
+        scope.launch {
+            RouteConfigProvider.setVpnHideEnabled(application, enabled)
+            uiStateFlow.update { it.copy(env = it.env.copy(isVpnHideEnabled = enabled)) }
+            withContext(Dispatchers.IO) { SuHelper.syncVpnHideConfig(application) }
+            refreshEnvironment()
+        }
+    }
+
+    fun setVpnHidePackages(packages: Set<String>) {
+        scope.launch {
+            RouteConfigProvider.setVpnHidePackages(application, packages)
+            val saved = RouteConfigProvider.getVpnHidePackages(application)
+            uiStateFlow.update { it.copy(env = it.env.copy(vpnHidePackages = saved)) }
+            withContext(Dispatchers.IO) { SuHelper.syncVpnHideConfig(application) }
             refreshEnvironment()
         }
     }

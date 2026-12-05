@@ -1312,4 +1312,13 @@
     <string name="settings_multi_vpn_picker_empty">No installed apps declaring VpnService found</string>
     <string name="settings_multi_vpn_picker_hint">Secondary VPNs never capture global traffic; they only handle apps explicitly assigned to them in MultiRoute. Disabled automatically while VPN Lockdown is active.</string>
     <string name="settings_multi_vpn_uninstalled_suffix"> (not installed)</string>
+    <string name="settings_vpn_hide_title">Hide Active VPN (Experimental)</string>
+    <string name="settings_vpn_hide_desc_ready">Hooks ready · hide VPN status in system network APIs for selected apps (zero app injection; does not hide raw tun interface enumeration)</string>
+    <string name="settings_vpn_hide_desc_needs_reboot">Reboot required to load VPN hide hooks in system_server</string>
+    <string name="settings_vpn_hide_apps_title">Apps to Hide VPN From</string>
+    <string name="settings_vpn_hide_apps_none">No apps selected (tap to choose)</string>
+    <string name="settings_vpn_hide_apps_selected">%1$d selected: %2$s</string>
+    <string name="settings_vpn_hide_picker_title">Choose Apps to Hide VPN From</string>
+    <string name="settings_vpn_hide_picker_search">Search app name or package</string>
+    <string name="settings_vpn_hide_picker_hint">Masks VPN traits in ConnectivityManager, NetworkCallback, and NetworkInfo for selected apps without altering their actual traffic routing. Applies immediately.</string>
 </resources>

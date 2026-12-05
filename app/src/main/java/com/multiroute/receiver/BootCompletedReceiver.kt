@@ -73,6 +73,7 @@ class BootCompletedReceiver : BroadcastReceiver() {
                 // echoing ACTION_ADB_TRIGGER_CHANGED there would risk churning trigger state.
                 WirelessAdbController.publishTriggerSync(appContext)
                 runCatching { SuHelper.syncMultiVpnConfig(appContext) }
+                runCatching { SuHelper.syncVpnHideConfig(appContext) }
 
                 coroutineScope {
                     val routesDeferred = async {

@@ -7,6 +7,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -25,7 +27,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.multiroute.BuildConfig
 import com.multiroute.R
+import com.multiroute.model.AppItem
 import com.multiroute.data.RouteConfigProvider
 import com.multiroute.util.CgroupHookEvidence
 import com.multiroute.util.ModuleStatus
@@ -629,8 +633,229 @@ internal fun NetworkSettingsPanel(uiState: MainUiState, viewModel: MainScreenVie
                     }
                 )
             }
+
+            HorizontalDivider()
+            val vpnHideHookReady = uiState.diagnosticInfo?.vpnHideHookReady == true
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(com.multiroute.R.string.settings_vpn_hide_title),
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
+                    )
+                    Text(
+                        text = stringResource(
+                            if (vpnHideHookReady) com.multiroute.R.string.settings_vpn_hide_desc_ready
+                            else com.multiroute.R.string.settings_vpn_hide_desc_needs_reboot
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.outline
+                    )
+                }
+                Switch(
+                    checked = uiState.isVpnHideEnabled,
+                    onCheckedChange = { viewModel.setVpnHideEnabled(it) }
+                )
+            }
+
+            var showVpnHidePicker by remember { mutableStateOf(false) }
+            val hidePkgs = uiState.vpnHidePackages
+            val hideSummary = remember(hidePkgs, ctx) {
+                if (hidePkgs.isEmpty()) null
+                else hidePkgs.sorted().joinToString(", ") { pkg ->
+                    runCatching {
+                        val pm = ctx.packageManager
+                        pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+                    }.getOrDefault(pkg)
+                }
+            }
+            AnimatedVisibility(visible = uiState.isVpnHideEnabled, enter = AppMotion.expand(), exit = AppMotion.collapse()) {
+                Column(
+                    modifier = Modifier.padding(top = 2.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showVpnHidePicker = true },
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(com.multiroute.R.string.settings_vpn_hide_apps_title),
+                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
+                                )
+                                Text(
+                                    text = if (hideSummary == null) {
+                                        stringResource(com.multiroute.R.string.settings_vpn_hide_apps_none)
+                                    } else {
+                                        stringResource(
+                                            com.multiroute.R.string.settings_vpn_hide_apps_selected,
+                                            hidePkgs.size,
+                                            hideSummary
+                                        )
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.outline,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Icon(
+                                painter = painterResource(R.drawable.ic_symbol_chevron_right),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.outline
+                            )
+                        }
+                    }
+                    Text(
+                        text = stringResource(com.multiroute.R.string.settings_vpn_hide_picker_hint),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.outline
+                    )
+                }
+            }
+
+            if (showVpnHidePicker) {
+                VpnHideAppsPickerDialog(
+                    baseApps = uiState.routing.baseApps,
+                    selectedPackages = hidePkgs,
+                    onDismiss = { showVpnHidePicker = false },
+                    onConfirm = { chosen ->
+                        showVpnHidePicker = false
+                        viewModel.setVpnHidePackages(chosen)
+                    }
+                )
+            }
         }
     }
+}
+
+@Composable
+private fun VpnHideAppsPickerDialog(
+    baseApps: List<AppItem>,
+    selectedPackages: Set<String>,
+    onDismiss: () -> Unit,
+    onConfirm: (Set<String>) -> Unit
+) {
+    val context = LocalContext.current
+    val uninstalledSuffix = stringResource(R.string.settings_multi_vpn_uninstalled_suffix)
+    val candidates = remember(context, baseApps, selectedPackages, uninstalledSuffix) {
+        val byPkg = linkedMapOf<String, String>()
+        if (baseApps.isNotEmpty()) {
+            for (app in baseApps) {
+                if (app.packageName != BuildConfig.APPLICATION_ID && app.packageName !in byPkg) {
+                    byPkg[app.packageName] = app.appName
+                }
+            }
+        } else {
+            val pm = context.packageManager
+            @Suppress("DEPRECATION")
+            val installed = runCatching { pm.getInstalledApplications(0) }.getOrDefault(emptyList())
+            for (ai in installed) {
+                if (ai.packageName == BuildConfig.APPLICATION_ID || ai.packageName in byPkg) continue
+                val label = runCatching { pm.getApplicationLabel(ai).toString() }.getOrDefault(ai.packageName)
+                byPkg[ai.packageName] = label
+            }
+        }
+        for (savedPkg in selectedPackages) {
+            if (savedPkg != BuildConfig.APPLICATION_ID && savedPkg !in byPkg) {
+                byPkg[savedPkg] = "$savedPkg$uninstalledSuffix"
+            }
+        }
+        byPkg.entries
+            .map { it.key to it.value }
+            .sortedWith(compareByDescending<Pair<String, String>> { it.first in selectedPackages }.thenBy { it.second.lowercase() })
+    }
+    var query by remember { mutableStateOf("") }
+    var draft by remember(selectedPackages) { mutableStateOf(selectedPackages) }
+    val filtered = remember(candidates, query) {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) candidates
+        else candidates.filter { (pkg, label) ->
+            label.lowercase().contains(q) || pkg.lowercase().contains(q)
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.settings_vpn_hide_picker_title)) },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    singleLine = true,
+                    placeholder = { Text(stringResource(R.string.settings_vpn_hide_picker_search)) },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    items(filtered, key = { it.first }) { (pkg, label) ->
+                        val checked = pkg in draft
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    draft = if (checked) draft - pkg else draft + pkg
+                                }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = checked,
+                                onCheckedChange = { isChecked ->
+                                    draft = if (isChecked) draft + pkg else draft - pkg
+                                }
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (label != pkg) {
+                                    Text(
+                                        text = pkg,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.outline,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(draft) }) {
+                Text(stringResource(R.string.ui_save_apply))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.ui_cancel))
+            }
+        }
+    )
 }
 
 @Composable

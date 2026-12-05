@@ -69,7 +69,8 @@ object ConfigTransfer {
         "failoverProbeInternet" to RouteConfigProvider.KEY_FAILOVER_PROBE_INTERNET,
         "secondaryCellularAutoStart" to RouteConfigProvider.KEY_SECONDARY_CELLULAR_AUTO_START,
         "channelHealthAutoProbe" to RouteConfigProvider.KEY_CHANNEL_HEALTH_AUTO_PROBE,
-        "multiVpnEnabled" to RouteConfigProvider.KEY_MULTI_VPN_ENABLED
+        "multiVpnEnabled" to RouteConfigProvider.KEY_MULTI_VPN_ENABLED,
+        "vpnHideEnabled" to RouteConfigProvider.KEY_VPN_HIDE_ENABLED
     )
     private val schemes = setOf("auto", "aosp_overlay", "xiaomi_slave", "root_direct")
 
@@ -96,6 +97,7 @@ object ConfigTransfer {
         root.put("scenarios", scenariosJson)
         val channelBackups = RouteConfigProvider.getChannelBackupMap(context)
         val multiVpnPackages = RouteConfigProvider.getMultiVpnSecondaryPackages(context)
+        val vpnHidePackages = RouteConfigProvider.getVpnHidePackages(context)
         val settingsObj = JSONObject()
             .put("dnsFollowsChannel", RouteConfigProvider.isDnsFollowsChannel(context))
             .put("keepSlaveWifiScreenOff", RouteConfigProvider.isKeepSlaveWifiScreenOff(context))
@@ -106,8 +108,12 @@ object ConfigTransfer {
             .put("secondaryCellularPreferredMode", RouteConfigProvider.getSecondaryCellularPreferredMode(context))
             .put("channelHealthAutoProbe", RouteConfigProvider.isChannelHealthAutoProbeEnabled(context))
             .put("multiVpnEnabled", RouteConfigProvider.isMultiVpnEnabled(context))
+            .put("vpnHideEnabled", RouteConfigProvider.isVpnHideEnabled(context))
         if (multiVpnPackages.isNotEmpty()) {
             settingsObj.put("multiVpnSecondaryPackages", JSONArray(multiVpnPackages.sorted()))
+        }
+        if (vpnHidePackages.isNotEmpty()) {
+            settingsObj.put("vpnHidePackages", JSONArray(vpnHidePackages.sorted()))
         }
         if (channelBackups.isNotEmpty()) {
             settingsObj.put("channelBackups", JSONObject(channelBackups.toSortedMap()))
@@ -196,6 +202,13 @@ object ConfigTransfer {
                     .filter(com.multiroute.hook.MultiVpnPolicy::isValidPackageName)
                     .toSortedSet()
                 values[RouteConfigProvider.KEY_MULTI_VPN_SECONDARY_PACKAGES] = pkgs
+            }
+            if (s.has("vpnHidePackages")) {
+                val pkgs = s.stringArray("vpnHidePackages")
+                    .map { it.trim() }
+                    .filter(com.multiroute.hook.VpnHidePolicy::isValidPackageName)
+                    .toSortedSet()
+                values[RouteConfigProvider.KEY_VPN_HIDE_PACKAGES] = pkgs
             }
             ruleSettings[Section.ROUTING] = values; sections += Section.ROUTING
             if (version == 1 && s.has("manualScenarioId")) {
@@ -411,6 +424,10 @@ object ConfigTransfer {
             if (Section.ROUTING in sections &&
                 doc.rulesSettings[Section.ROUTING]?.containsKey(RouteConfigProvider.KEY_KEEP_SLAVE_WIFI_SCREEN_OFF) == true) {
                 RouteConfigProvider.clearKeepSlaveWifiScreenOffBeforeDualWifi(context)
+            }
+            if (Section.ROUTING in sections) {
+                SuHelper.syncMultiVpnConfig(context)
+                SuHelper.syncVpnHideConfig(context)
             }
             val importedTargets = (if (Section.ASSIGNMENTS in sections) doc.assignments.values else emptyList()) +
                 (if (Section.SCENARIOS in sections) doc.profiles.flatMap { it.overrides.values } else emptyList()) +

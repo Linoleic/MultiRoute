@@ -148,6 +148,8 @@ data class SystemEnvUiState(
     val isTrafficBackgroundSnapshotEnabled: Boolean = true,
     val isMultiVpnEnabled: Boolean = false,
     val multiVpnSecondaryPackages: Set<String> = emptySet(),
+    val isVpnHideEnabled: Boolean = false,
+    val vpnHidePackages: Set<String> = emptySet(),
     val diagnosticInfo: DiagnosticInfo? = null,
     val transparentProxyDiagnostics: TransparentProxyDiagnostics? = null,
     val isEnvironmentRefreshing: Boolean = false,
@@ -249,6 +251,8 @@ data class MainUiState(
     val isTrafficBackgroundSnapshotEnabled: Boolean get() = env.isTrafficBackgroundSnapshotEnabled
     val isMultiVpnEnabled: Boolean get() = env.isMultiVpnEnabled
     val multiVpnSecondaryPackages: Set<String> get() = env.multiVpnSecondaryPackages
+    val isVpnHideEnabled: Boolean get() = env.isVpnHideEnabled
+    val vpnHidePackages: Set<String> get() = env.vpnHidePackages
     val diagnosticInfo: DiagnosticInfo? get() = env.diagnosticInfo
 
     internal fun mayBypassTransparentProxy(channel: NetworkChannel): Boolean =

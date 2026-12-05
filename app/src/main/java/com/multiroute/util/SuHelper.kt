@@ -155,6 +155,47 @@ object SuHelper {
         written
     }
 
+    suspend fun syncVpnHideConfig(context: Context): Boolean = withContext(Dispatchers.IO) {
+        val packages = RouteConfigProvider.getVpnHidePackages(context)
+        val uids = sortedSetOf<Int>()
+        val pm = context.packageManager
+        for (pkg in packages) {
+            runCatching {
+                val info = pm.getApplicationInfo(pkg, 0)
+                if (com.multiroute.hook.VpnHidePolicy.isAppUid(info.uid)) {
+                    uids.add(info.uid)
+                }
+            }
+        }
+        runCatching {
+            val secondary = listSecondaryUserInstalls()
+            for (user in secondary) {
+                for (pkg in packages) {
+                    val secUid = user.packageUids[pkg] ?: continue
+                    if (com.multiroute.hook.VpnHidePolicy.isAppUid(secUid)) {
+                        uids.add(secUid)
+                    }
+                }
+            }
+        }
+        val config = com.multiroute.hook.VpnHidePolicy.VpnHideConfig(
+            enabled = RouteConfigProvider.isVpnHideEnabled(context),
+            packages = packages,
+            uids = uids
+        )
+        val encoded = com.multiroute.hook.VpnHidePolicy.encodeConfig(config)
+        val path = com.multiroute.hook.VpnHidePolicy.CONFIG_PATH
+        val cmd = "(cat > $path.tmp << 'MCROUTE_VPNHIDE_EOF'\n" + encoded +
+            "MCROUTE_VPNHIDE_EOF\n) && chmod 644 $path.tmp && mv -f $path.tmp $path"
+        val written = shell.executeCommand(cmd, timeoutSeconds = 5)
+        if (written) {
+            runCatching {
+                context.sendBroadcast(Intent(ModuleStateParser.ACTION_VPN_HIDE_CHANGED).setPackage("android"))
+            }
+        }
+        written
+    }
+
     suspend fun readAppTrafficStats(expectedInterfacesByUid: Map<Int, String>): Map<Int, AppTrafficSnapshot> =
         withContext(Dispatchers.IO) {
             val lines = executeShellWithOutput(RouteRuleBuilder.buildStatsReadCommand(), timeoutSeconds = 4)
