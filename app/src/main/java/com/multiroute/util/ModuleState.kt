@@ -45,6 +45,7 @@ object ModuleStateParser {
     const val ACTION_KEEPALIVE_CHANGED = "com.multiroute.ACTION_KEEPALIVE_CHANGED"
     const val ACTION_ROUTES_CHANGED = "com.multiroute.ACTION_ROUTES_CHANGED"
     const val ACTION_MULTI_VPN_CHANGED = "com.multiroute.ACTION_MULTI_VPN_CHANGED"
+    const val ACTION_VPN_HIDE_CHANGED = "com.multiroute.ACTION_VPN_HIDE_CHANGED"
 
     /** Broadcast dispatched to system_server to initiate secondary Wi-Fi connection via SlaveWifiService. */
     const val ACTION_CONNECT_SLAVE_WIFI = "com.multiroute.ACTION_CONNECT_SLAVE_WIFI"
@@ -108,7 +109,8 @@ object ModuleStateParser {
             dualStaHooks = (fields["dual"] ?: fields["d"])?.toIntOrNull() ?: 0,
             stage = fields["stage"] ?: fields["st"] ?: "unknown",
             vpnUidHooks = (fields["vpnuid"] ?: fields["vu"])?.toIntOrNull() ?: -1,
-            multiVpnHooks = (fields["mvpn"] ?: fields["mv"])?.toIntOrNull() ?: -1
+            multiVpnHooks = (fields["mvpn"] ?: fields["mv"])?.toIntOrNull() ?: -1,
+            vpnHideHooks = (fields["vpnhide"] ?: fields["vh"])?.toIntOrNull() ?: -1
         )
     }
 
@@ -135,7 +137,8 @@ object ModuleStateParser {
         dualStaHooks: Int,
         stage: String,
         vpnUidHooks: Int = -1,
-        multiVpnHooks: Int = -1
+        multiVpnHooks: Int = -1,
+        vpnHideHooks: Int = -1
     ): String = "v=$FORMAT_VERSION" +
             ";pid=$pid" +
             ";ver=$moduleVersionCode" +
@@ -147,7 +150,8 @@ object ModuleStateParser {
             ";dual=$dualStaHooks" +
             ";stage=$stage" +
             (if (vpnUidHooks >= 0) ";vpnuid=$vpnUidHooks" else "") +
-            (if (multiVpnHooks >= 0) ";mvpn=$multiVpnHooks" else "")
+            (if (multiVpnHooks >= 0) ";mvpn=$multiVpnHooks" else "") +
+            (if (vpnHideHooks >= 0) ";vpnhide=$vpnHideHooks" else "")
 
     internal fun noProcessSentinel(): String = NO_PROC_SENTINEL
 
@@ -165,7 +169,8 @@ object ModuleStateParser {
         dualStaHooks: Int,
         stage: String,
         vpnUidHooks: Int = -1,
-        multiVpnHooks: Int = -1
+        multiVpnHooks: Int = -1,
+        vpnHideHooks: Int = -1
     ): String = "v=$FORMAT_VERSION" +
             ";p=$pid" +
             ";ver=$moduleVersionCode" +
@@ -176,7 +181,8 @@ object ModuleStateParser {
             ";d=$dualStaHooks" +
             ";st=$stage" +
             (if (vpnUidHooks >= 0) ";vu=$vpnUidHooks" else "") +
-            (if (multiVpnHooks >= 0) ";mv=$multiVpnHooks" else "")
+            (if (multiVpnHooks >= 0) ";mv=$multiVpnHooks" else "") +
+            (if (vpnHideHooks >= 0) ";vh=$vpnHideHooks" else "")
 }
 
 /** Structured state published by the module running inside system_server. */
@@ -198,7 +204,9 @@ data class ModuleBeacon(
     /** Number of hooks installed by `VpnUidRoutingHook`, or -1 when omitted by older beacons. */
     val vpnUidHooks: Int = -1,
     /** Number of hooks installed by `MultiVpnHook`, or -1 when omitted by older beacons. */
-    val multiVpnHooks: Int = -1
+    val multiVpnHooks: Int = -1,
+    /** Number of hooks installed by `VpnHideHook`, or -1 when omitted by older beacons. */
+    val vpnHideHooks: Int = -1
 ) {
     val totalHooks: Int get() = connectivityHooks + slaveWifiHooks + dualStaHooks
 }

@@ -80,7 +80,8 @@ internal class ModuleBeaconPublisher(
     private val slaveWifiHookCount: () -> Int,
     private val dualStaHookCount: () -> Int,
     private val vpnUidHookCount: () -> Int = { -1 },
-    private val multiVpnHookCount: () -> Int = { -1 }
+    private val multiVpnHookCount: () -> Int = { -1 },
+    private val vpnHideHookCount: () -> Int = { -1 }
 ) {
     fun publish(source: String, stage: String) {
         val csCount = connectivityHookCount()
@@ -88,6 +89,7 @@ internal class ModuleBeaconPublisher(
         val dualCount = dualStaHookCount()
         val vpnUidCount = vpnUidHookCount()
         val multiVpnCount = multiVpnHookCount()
+        val vpnHideCount = vpnHideHookCount()
         val pid = Process.myPid()
         val versionCode = BuildConfig.VERSION_CODE.toLong()
         val buildId = BuildConfig.HOOK_BUILD_ID
@@ -104,7 +106,8 @@ internal class ModuleBeaconPublisher(
             dualStaHooks = dualCount,
             stage = stage,
             vpnUidHooks = vpnUidCount,
-            multiVpnHooks = multiVpnCount
+            multiVpnHooks = multiVpnCount,
+            vpnHideHooks = vpnHideCount
         )
 
         try {
@@ -135,7 +138,8 @@ internal class ModuleBeaconPublisher(
                 dualStaHooks = dualCount,
                 stage = stage,
                 vpnUidHooks = vpnUidCount,
-                multiVpnHooks = multiVpnCount
+                multiVpnHooks = multiVpnCount,
+                vpnHideHooks = vpnHideCount
             )
             SystemServerEnv.setSystemProperty(ModuleStateParser.STATE_PROPERTY, compact)
         } catch (t: Throwable) {

@@ -26,7 +26,8 @@ class MultiRouteModule : XposedModule() {
             slaveWifiHookCount = { dualWifiHandler.slaveWifiHookCount },
             dualStaHookCount = { dualWifiHandler.dualStaHookCount },
             vpnUidHookCount = { vpnUidHook.hookCount },
-            multiVpnHookCount = { multiVpnHook.hookCount }
+            multiVpnHookCount = { multiVpnHook.hookCount },
+            vpnHideHookCount = { vpnHideHook.hookCount }
         )
     }
 
@@ -37,7 +38,15 @@ class MultiRouteModule : XposedModule() {
             onConnectivityClassResolved = { loader ->
                 vpnUidHook.install(loader)
                 multiVpnHook.install(loader)
+                vpnHideHook.install(loader)
             }
+        )
+    }
+
+    private val vpnHideHook: VpnHideHook by lazy {
+        VpnHideHook(
+            xposed = this,
+            onHooksInstalled = { source -> beaconPublisher.publish(source, "hooks") }
         )
     }
 
@@ -81,6 +90,9 @@ class MultiRouteModule : XposedModule() {
             onMultiVpnConfigChanged = {
                 multiVpnHook.reloadConfig()
                 vpnUidHook.refresh()
+            },
+            onVpnHideConfigChanged = {
+                vpnHideHook.reloadConfig()
             }
         )
     }
@@ -124,6 +136,7 @@ class MultiRouteModule : XposedModule() {
         // 3. Resolve and hook ConnectivityService directly or via SystemServiceManager interception
         vpnUidHook.install(classLoader)
         multiVpnHook.install(classLoader)
+        vpnHideHook.install(classLoader)
         connectivityHandler.resolveDirectOrServiceManager(classLoader)
         if (!connectivityHandler.isHooked || !dualWifiHandler.isFullyHooked) {
             installSystemServiceStartHook(classLoader)

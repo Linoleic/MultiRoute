@@ -42,7 +42,8 @@ internal class BootRestoreWatchdog(
     private val onKeepAliveChanged: () -> Unit,
     private val onConnectSlaveWifi: (netId: Int, bssid: String?) -> Unit,
     private val onDisconnectSlaveWifi: () -> Unit,
-    private val onMultiVpnConfigChanged: () -> Unit = {}
+    private val onMultiVpnConfigChanged: () -> Unit = {},
+    private val onVpnHideConfigChanged: () -> Unit = {}
 ) {
     companion object {
         /** Action and explicit receiver component used to wake the app up for rule restoration. */
@@ -212,6 +213,7 @@ internal class BootRestoreWatchdog(
                         }
                         ModuleStateParser.ACTION_DISCONNECT_SLAVE_WIFI -> onDisconnectSlaveWifi()
                         ModuleStateParser.ACTION_MULTI_VPN_CHANGED -> onMultiVpnConfigChanged()
+                        ModuleStateParser.ACTION_VPN_HIDE_CHANGED -> onVpnHideConfigChanged()
                         ModuleStateParser.ACTION_ADB_TRIGGER_CHANGED -> {
                             val syncedConfig = HookPolicyHelpers.AdbTriggerConfig(
                                 restoreOnBoot = intent.getBooleanExtra(ModuleStateParser.EXTRA_ADB_RESTORE_ON_BOOT, false),
@@ -241,6 +243,7 @@ internal class BootRestoreWatchdog(
                 addAction(ModuleStateParser.ACTION_CONNECT_SLAVE_WIFI)
                 addAction(ModuleStateParser.ACTION_DISCONNECT_SLAVE_WIFI)
                 addAction(ModuleStateParser.ACTION_MULTI_VPN_CHANGED)
+                addAction(ModuleStateParser.ACTION_VPN_HIDE_CHANGED)
                 addAction(ModuleStateParser.ACTION_ADB_TRIGGER_CHANGED)
             }
             if (Build.VERSION.SDK_INT >= 33) {

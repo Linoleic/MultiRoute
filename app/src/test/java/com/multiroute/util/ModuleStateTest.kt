@@ -284,13 +284,15 @@ class ModuleStateTest {
             dualStaHooks = 1,
             stage = "ready",
             vpnUidHooks = 3,
-            multiVpnHooks = 12
+            multiVpnHooks = 12,
+            vpnHideHooks = 8
         )
         assertTrue("compact beacon is ${compactWithVpnUid.length} bytes", compactWithVpnUid.length <= 92)
         val parsedCompact = ModuleStateParser.parseBeacon(compactWithVpnUid)
         assertNotNull(parsedCompact)
         assertEquals(3, parsedCompact!!.vpnUidHooks)
         assertEquals(12, parsedCompact.multiVpnHooks)
+        assertEquals(8, parsedCompact.vpnHideHooks)
     }
 
     @Test
