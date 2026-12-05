@@ -2,6 +2,8 @@ package com.multiroute.theme
 
 import androidx.compose.animation.*
 import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MotionScheme
 import androidx.compose.ui.Alignment
@@ -50,9 +52,12 @@ internal object AppMotion {
     fun itemFade(): FiniteAnimationSpec<Float> = scheme.fastEffectsSpec()
     fun itemPlacement(): FiniteAnimationSpec<IntOffset> = scheme.defaultSpatialSpec()
 
-    val size = scheme.defaultSpatialSpec<IntSize>()
+    val size: FiniteAnimationSpec<IntSize> = spring(
+        dampingRatio = Spring.DampingRatioNoBouncy,
+        stiffness = Spring.StiffnessMediumLow
+    )
     fun expand(): EnterTransition =
-        expandVertically(size, expandFrom = Alignment.Top) + fadeIn(scheme.fastEffectsSpec())
+        expandVertically(size, expandFrom = Alignment.Top) + fadeIn(scheme.defaultEffectsSpec())
 
     fun collapse(): ExitTransition =
         shrinkVertically(size, shrinkTowards = Alignment.Top) + fadeOut(scheme.fastEffectsSpec())

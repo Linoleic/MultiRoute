@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -74,7 +75,7 @@ internal fun HotspotManagementPanel(
     var showConfigDialog by rememberSaveable { mutableStateOf(false) }
     var showQrDialog by rememberSaveable { mutableStateOf(false) }
     var showUpstreamDialog by rememberSaveable { mutableStateOf(false) }
-    var showVpnShareDialog by rememberSaveable { mutableStateOf(false) }
+    var showFallbackUpstreamDialog by rememberSaveable { mutableStateOf(false) }
     var showClearPoliciesDialog by rememberSaveable { mutableStateOf(false) }
     var selectedClientMac by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -101,7 +102,7 @@ internal fun HotspotManagementPanel(
         }
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column {
         AnimatedVisibility(
             visible = state.errorMessage != null,
             enter = AppMotion.expand(),
@@ -111,7 +112,7 @@ internal fun HotspotManagementPanel(
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.errorContainer,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
                 ) {
                     Row(
                         modifier = Modifier.padding(12.dp),
@@ -150,7 +151,7 @@ internal fun HotspotManagementPanel(
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
                 ) {
                     Row(
                         modifier = Modifier.padding(12.dp),
@@ -205,15 +206,18 @@ internal fun HotspotManagementPanel(
             }
         )
 
+        Spacer(Modifier.height(12.dp))
+
         HotspotUpstreamCard(
             status = wifiStatus,
             channels = uiState.channels,
             state = state,
             onOpenPicker = { showUpstreamDialog = true },
-            onOpenVpnSharePicker = { showVpnShareDialog = true },
-            onSelectVpnShare = { controller.setVpnShareTarget(it) },
+            onOpenFallbackPicker = { showFallbackUpstreamDialog = true },
             onToggleVpnKillSwitch = { controller.setVpnKillSwitchEnabled(it) }
         )
+
+        Spacer(Modifier.height(12.dp))
 
         ConnectedClientsCard(
             state = state,
@@ -230,15 +234,23 @@ internal fun HotspotManagementPanel(
         val offlinePolicies = remember(state.savedPolicies, onlineMacs) {
             state.savedPolicies.values.filter { it.mac !in onlineMacs }.sortedBy { it.mac }
         }
-        if (offlinePolicies.isNotEmpty()) {
-            OfflinePoliciesCard(
-                policies = offlinePolicies,
-                channels = uiState.channels,
-                onPolicyClick = { policy -> selectedClientMac = policy.mac },
-                onRemove = { controller.removePolicy(it) },
-                onClearAll = { showClearPoliciesDialog = true }
-            )
+        AnimatedVisibility(
+            visible = offlinePolicies.isNotEmpty(),
+            enter = AppMotion.expand(),
+            exit = AppMotion.collapse()
+        ) {
+            Column(modifier = Modifier.padding(top = 12.dp)) {
+                OfflinePoliciesCard(
+                    policies = offlinePolicies,
+                    channels = uiState.channels,
+                    onPolicyClick = { policy -> selectedClientMac = policy.mac },
+                    onRemove = { controller.removePolicy(it) },
+                    onClearAll = { showClearPoliciesDialog = true }
+                )
+            }
         }
+
+        Spacer(Modifier.height(12.dp))
 
         HotspotAdvancedCard(
             state = state,
@@ -282,24 +294,38 @@ internal fun HotspotManagementPanel(
             status = wifiStatus,
             channels = uiState.channels,
             supportsCellularData = uiState.env.supportsCellularData,
+            vpnShareActiveIface = state.vpnShareActiveIface,
+            vpnKillSwitchActive = state.vpnKillSwitchActive,
+            vpnShareTarget = state.settings.vpnShareTarget,
             onSelectTarget = { target ->
                 showUpstreamDialog = false
-                coroutineScope.launch { DualWifiManager.setHotspotUpstream(target) }
+                viewModel.selectHotspotPhysicalUpstream(target)
+            },
+            onSelectVpnTarget = { vpnIface ->
+                showUpstreamDialog = false
+                viewModel.selectHotspotVpnUpstream(vpnIface)
             },
             onOpenHotspotSettings = null,
             onDismiss = { showUpstreamDialog = false }
         )
     }
 
-    if (showVpnShareDialog) {
-        HotspotVpnSharePickerDialog(
+    if (showFallbackUpstreamDialog) {
+        HotspotUpstreamPicker(
+            status = wifiStatus,
             channels = uiState.channels,
-            currentTarget = state.settings.vpnShareTarget,
-            onSelect = { vpnIface ->
-                showVpnShareDialog = false
-                controller.setVpnShareTarget(vpnIface)
+            supportsCellularData = uiState.env.supportsCellularData,
+            vpnShareActiveIface = state.vpnShareActiveIface,
+            vpnKillSwitchActive = state.vpnKillSwitchActive,
+            vpnShareTarget = state.settings.vpnShareTarget,
+            physicalFallbackMode = true,
+            onSelectTarget = { target ->
+                showFallbackUpstreamDialog = false
+                viewModel.setHotspotPhysicalFallback(target)
             },
-            onDismiss = { showVpnShareDialog = false }
+            onSelectVpnTarget = null,
+            onOpenHotspotSettings = null,
+            onDismiss = { showFallbackUpstreamDialog = false }
         )
     }
 
@@ -378,12 +404,14 @@ private fun TetheringControlCard(
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
     ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(modifier = Modifier.padding(16.dp)) {
             Text(
                 text = stringResource(R.string.hotspot_section_control),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold
             )
+
+            Spacer(Modifier.height(12.dp))
 
             // Wi-Fi Hotspot Switch
             Row(
@@ -413,7 +441,9 @@ private fun TetheringControlCard(
                 }
             }
 
+            Spacer(Modifier.height(12.dp))
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            Spacer(Modifier.height(12.dp))
 
             // USB Tethering Switch
             Row(
@@ -443,84 +473,98 @@ private fun TetheringControlCard(
                 }
             }
 
-            if (state.tetheredInterfaces.isNotEmpty()) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+            AnimatedVisibility(
+                visible = state.tetheredInterfaces.isNotEmpty(),
+                enter = AppMotion.expand(),
+                exit = AppMotion.collapse()
+            ) {
+                Column(
+                    modifier = Modifier.padding(top = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    state.tetheredInterfaces.forEach { entry ->
-                        val label = buildString {
-                            append(tetherTypeLabel(entry.type))
-                            append(" · ")
-                            append(entry.iface)
-                            if (entry.type == TetherType.WIFI && wifiStatus.hotspotBand != null) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        state.tetheredInterfaces.forEach { entry ->
+                            val label = buildString {
+                                append(tetherTypeLabel(entry.type))
                                 append(" · ")
-                                append(wifiStatus.hotspotBand)
+                                append(entry.iface)
+                                if (entry.type == TetherType.WIFI && wifiStatus.hotspotBand != null) {
+                                    append(" · ")
+                                    append(wifiStatus.hotspotBand)
+                                }
+                                entry.ipv4Gateway?.let { append(" · $it") }
                             }
-                            entry.ipv4Gateway?.let { append(" · $it") }
-                        }
-                        val gw = entry.ipv4Gateway
-                        if (gw != null) {
-                            AssistChip(
-                                onClick = { onCopyGateway(gw) },
-                                label = { Text(label, style = MaterialTheme.typography.labelSmall) }
-                            )
-                        } else {
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh
-                            ) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            val gw = entry.ipv4Gateway
+                            if (gw != null) {
+                                AssistChip(
+                                    onClick = { onCopyGateway(gw) },
+                                    label = { Text(label, style = MaterialTheme.typography.labelSmall) }
                                 )
+                            } else {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
                             }
                         }
                     }
-                }
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(
-                            text = "↓ ${TrafficRateFormatter.formatTotalBytes(state.totalRxBytes)} · ${TrafficRateFormatter.formatSpeed(state.totalRxSpeedBps)}",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = FontFamily.Monospace,
-                                fontFeatureSettings = "tnum"
-                            ),
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Text(
-                            text = "↑ ${TrafficRateFormatter.formatTotalBytes(state.totalTxBytes)} · ${TrafficRateFormatter.formatSpeed(state.totalTxSpeedBps)}",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = FontFamily.Monospace,
-                                fontFeatureSettings = "tnum"
-                            ),
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "↓ ${TrafficRateFormatter.formatTotalBytes(state.totalRxBytes)} · ${TrafficRateFormatter.formatSpeed(state.totalRxSpeedBps)}",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "↑ ${TrafficRateFormatter.formatTotalBytes(state.totalTxBytes)} · ${TrafficRateFormatter.formatSpeed(state.totalTxSpeedBps)}",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
                 }
             }
 
-            if (state.bpfOffloadEnabled && state.activePolicyCount > 0) {
+            AnimatedVisibility(
+                visible = state.bpfOffloadEnabled && state.activePolicyCount > 0,
+                enter = AppMotion.expand(),
+                exit = AppMotion.collapse()
+            ) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f)
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
+                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp)
                 ) {
                     Text(
                         text = stringResource(R.string.hotspot_bpf_offload_active_note),
@@ -531,7 +575,9 @@ private fun TetheringControlCard(
                 }
             }
 
+            Spacer(Modifier.height(12.dp))
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            Spacer(Modifier.height(12.dp))
 
             // SoftAP Config Summary
             val config = state.softApConfig
@@ -563,6 +609,8 @@ private fun TetheringControlCard(
                     }
                 }
             }
+
+            Spacer(Modifier.height(12.dp))
 
             if (config == null) {
                 Text(
@@ -640,31 +688,42 @@ private fun HotspotUpstreamCard(
     channels: List<NetworkChannel>,
     state: HotspotManagementState,
     onOpenPicker: () -> Unit,
-    onOpenVpnSharePicker: () -> Unit,
-    onSelectVpnShare: (String) -> Unit,
+    onOpenFallbackPicker: () -> Unit,
     onToggleVpnKillSwitch: (Boolean) -> Unit
 ) {
-    val waitingMismatch = status.isHotspotEnabled &&
+    val selectedVpn = state.settings.vpnShareTarget
+    val selectedVpnLabel = selectedVpn.takeIf { it.isNotBlank() }?.let { hotspotVpnShareLabel(it, channels) }
+    val activeVpnLabel = state.vpnShareActiveIface?.let { hotspotVpnShareLabel(it, channels) }
+    val vpnOnline = isHotspotVpnChannelOnline(selectedVpn, channels)
+    val hotspotActive = status.isHotspotEnabled || state.tetheredInterfaces.isNotEmpty()
+    val physicalFallbackLabel = hotspotUpstreamLabel(status.hotspotUpstreamTarget, channels)
+    val vpnKillSwitchBlocking = state.vpnKillSwitchActive && selectedVpnLabel != null
+
+    val hookError = status.hotspotHookState != HotspotHookState.LOADED
+    val showHookError = hookError &&
+        (selectedVpn.isBlank() || HotspotUpstreamPolicy.normalize(status.hotspotUpstreamTarget) != "default")
+    val waitingMismatch = selectedVpn.isBlank() &&
+        status.isHotspotEnabled &&
         status.hotspotHookState == HotspotHookState.LOADED &&
         isHotspotUpstreamWaiting(status.hotspotUpstreamTarget, status.hotspotUpstreamActive, channels)
-    val hookError = status.hotspotHookState != HotspotHookState.LOADED
-    val activeVpnChannels = remember(channels) {
-        channels.filter { it.isVpn || RouteRuleBuilder.isTunnelInterface(it.interfaceName) }
-    }
-    val selectedVpn = state.settings.vpnShareTarget
 
     ElevatedCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
     ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(modifier = Modifier.padding(16.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .animateContentSize(animationSpec = AppMotion.size),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
                     Text(
                         text = stringResource(R.string.dual_wifi_hotspot_upstream_title),
                         style = MaterialTheme.typography.titleMedium,
@@ -672,87 +731,64 @@ private fun HotspotUpstreamCard(
                     )
                     Text(
                         text = stringResource(R.string.ui_hotspot_configured_upstream) + ": " +
-                            hotspotUpstreamLabel(status.hotspotUpstreamTarget, channels),
+                            (selectedVpnLabel ?: physicalFallbackLabel),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    if (status.isHotspotEnabled && status.hotspotUpstreamActive != "none") {
-                        Text(
-                            text = stringResource(R.string.dual_wifi_hotspot_upstream_active, status.hotspotUpstreamActive),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
+                    when {
+                        activeVpnLabel != null -> {
+                            Text(
+                                text = stringResource(R.string.hotspot_vpn_share_active_desc, activeVpnLabel),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        vpnKillSwitchBlocking -> {
+                            Text(
+                                text = stringResource(R.string.hotspot_vpn_share_killswitch_active, selectedVpnLabel),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                        selectedVpnLabel != null && hotspotActive -> {
+                            Text(
+                                text = stringResource(
+                                    R.string.hotspot_vpn_share_fallback_to_desc,
+                                    selectedVpnLabel,
+                                    physicalFallbackLabel
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        selectedVpnLabel != null && vpnOnline -> {
+                            Text(
+                                text = stringResource(R.string.hotspot_vpn_share_pending_desc, selectedVpnLabel),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        selectedVpnLabel != null -> {
+                            Text(
+                                text = stringResource(R.string.hotspot_vpn_share_pending_offline_desc, selectedVpnLabel),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        status.isHotspotEnabled && status.hotspotUpstreamActive != "none" -> {
+                            Text(
+                                text = stringResource(
+                                    R.string.dual_wifi_hotspot_upstream_active,
+                                    hotspotUpstreamLabel(status.hotspotUpstreamActive, channels)
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
                     }
                 }
                 FilledTonalButton(onClick = onOpenPicker, enabled = !status.isHotspotSwitching) {
                     Text(stringResource(R.string.topology_action_hotspot_upstream))
-                }
-            }
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = stringResource(R.string.hotspot_vpn_share_title),
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Text(
-                        text = when {
-                            state.vpnShareActiveIface != null -> stringResource(
-                                R.string.hotspot_vpn_share_active_desc,
-                                state.vpnShareActiveIface
-                            )
-                            state.vpnKillSwitchActive && selectedVpn.isNotBlank() -> stringResource(
-                                R.string.hotspot_vpn_share_killswitch_active,
-                                selectedVpn
-                            )
-                            selectedVpn.isNotBlank() -> stringResource(
-                                R.string.hotspot_vpn_share_fallback_desc,
-                                selectedVpn
-                            )
-                            else -> stringResource(R.string.hotspot_vpn_share_off)
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = when {
-                            state.vpnShareActiveIface != null -> MaterialTheme.colorScheme.primary
-                            state.vpnKillSwitchActive -> MaterialTheme.colorScheme.error
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                        }
-                    )
-                }
-                val singleVpn = activeVpnChannels.singleOrNull()
-                val quickToggleVpn = singleVpn?.takeIf {
-                    selectedVpn.isBlank() || selectedVpn.equals(it.interfaceName, ignoreCase = true)
-                }
-                when {
-                    quickToggleVpn != null -> {
-                        Switch(
-                            checked = selectedVpn.isNotBlank(),
-                            onCheckedChange = { enabled ->
-                                onSelectVpnShare(if (enabled) quickToggleVpn.interfaceName else "")
-                            }
-                        )
-                    }
-                    activeVpnChannels.isEmpty() && selectedVpn.isBlank() -> {
-                        Switch(checked = false, enabled = false, onCheckedChange = {})
-                    }
-                    else -> {
-                        FilledTonalButton(
-                            onClick = onOpenVpnSharePicker,
-                            enabled = activeVpnChannels.isNotEmpty() || selectedVpn.isNotBlank()
-                        ) {
-                            Text(
-                                text = if (selectedVpn.isNotBlank()) selectedVpn
-                                else stringResource(R.string.topology_action_hotspot_upstream)
-                            )
-                        }
-                    }
                 }
             }
 
@@ -761,47 +797,93 @@ private fun HotspotUpstreamCard(
                 enter = AppMotion.expand(),
                 exit = AppMotion.collapse()
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = stringResource(R.string.hotspot_vpn_killswitch_title),
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Text(
-                            text = stringResource(R.string.hotspot_vpn_killswitch_desc),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                Column(modifier = Modifier.padding(top = 10.dp)) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    Spacer(Modifier.height(10.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = stringResource(R.string.hotspot_vpn_killswitch_title),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = stringResource(R.string.hotspot_vpn_killswitch_desc),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = state.settings.vpnKillSwitchEnabled,
+                            onCheckedChange = onToggleVpnKillSwitch
                         )
                     }
-                    Switch(
-                        checked = state.settings.vpnKillSwitchEnabled,
-                        onCheckedChange = onToggleVpnKillSwitch
-                    )
+
+                    AnimatedVisibility(
+                        visible = !state.settings.vpnKillSwitchEnabled,
+                        enter = AppMotion.expand(),
+                        exit = AppMotion.collapse()
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = stringResource(R.string.hotspot_vpn_fallback_title),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    text = stringResource(R.string.hotspot_vpn_fallback_desc, physicalFallbackLabel),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            TextButton(
+                                onClick = onOpenFallbackPicker,
+                                enabled = !status.isHotspotSwitching
+                            ) {
+                                Text(stringResource(R.string.ui_change))
+                            }
+                        }
+                    }
                 }
             }
 
-            if (hookError || waitingMismatch) {
-                val warnText = when {
-                    hookError -> stringResource(
-                        when (status.hotspotHookState) {
-                            HotspotHookState.VERSION_MISMATCH -> R.string.dual_wifi_hotspot_upstream_hook_old
-                            HotspotHookState.NOT_LOADED -> R.string.dual_wifi_hotspot_upstream_hook_warning
-                            else -> R.string.dual_wifi_hotspot_upstream_hook_unknown
-                        }
-                    )
-                    else -> stringResource(R.string.dual_wifi_hotspot_upstream_waiting)
-                }
+            val currentWarnText = when {
+                showHookError -> stringResource(
+                    when (status.hotspotHookState) {
+                        HotspotHookState.VERSION_MISMATCH -> R.string.dual_wifi_hotspot_upstream_hook_old
+                        HotspotHookState.NOT_LOADED -> R.string.dual_wifi_hotspot_upstream_hook_warning
+                        else -> R.string.dual_wifi_hotspot_upstream_hook_unknown
+                    }
+                )
+                waitingMismatch -> stringResource(R.string.dual_wifi_hotspot_upstream_waiting)
+                else -> null
+            }
+            var lastWarnText by remember { mutableStateOf("") }
+            if (currentWarnText != null) {
+                lastWarnText = currentWarnText
+            }
+            AnimatedVisibility(
+                visible = currentWarnText != null,
+                enter = AppMotion.expand(),
+                exit = AppMotion.collapse()
+            ) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f)
+                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f),
+                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp)
                 ) {
                     Text(
-                        text = warnText,
+                        text = currentWarnText ?: lastWarnText,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onTertiaryContainer,
                         modifier = Modifier.padding(10.dp)
@@ -1630,63 +1712,6 @@ private fun HotspotClientActionSheet(
             Spacer(Modifier.height(12.dp))
         }
     }
-}
-
-@Composable
-private fun HotspotVpnSharePickerDialog(
-    channels: List<NetworkChannel>,
-    currentTarget: String,
-    onSelect: (String) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val context = LocalContext.current
-    val vpnChannels = remember(channels) {
-        channels.filter { !it.isHotspot && (it.isVpn || RouteRuleBuilder.isTunnelInterface(it.interfaceName)) }
-            .distinctBy { it.interfaceName }
-    }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.hotspot_vpn_share_picker_title)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                val offSelected = currentTarget.isBlank()
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .selectable(offSelected, role = Role.RadioButton) { onSelect("") }
-                        .padding(vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    RadioButton(selected = offSelected, onClick = null)
-                    Text(
-                        stringResource(R.string.hotspot_vpn_share_disable),
-                        modifier = Modifier.padding(start = 10.dp),
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                }
-                vpnChannels.forEach { channel ->
-                    val selected = currentTarget.equals(channel.interfaceName, ignoreCase = true)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .selectable(selected, role = Role.RadioButton) { onSelect(channel.interfaceName) }
-                            .padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        RadioButton(selected = selected, onClick = null)
-                        Text(
-                            NetworkUtils.channelLabel(context, channel),
-                            modifier = Modifier.padding(start = 10.dp),
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(android.R.string.cancel)) }
-        }
-    )
 }
 
 @Composable
