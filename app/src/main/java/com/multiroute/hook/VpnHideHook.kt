@@ -123,6 +123,13 @@ internal class VpnHideHook(
             val uidIdx = intIndices[1]
 
             val ok = runCatching {
+                deoptimizeCallers(
+                    csClass,
+                    "callCallbackForRequest",
+                    "getDefaultNetworkCapabilitiesForUser",
+                    "getNetworkCapabilities",
+                    "getRedactedNetworkCapabilitiesForPackage"
+                )
                 method.isAccessible = true
                 xposed.deoptimize(method)
                 xposed.hook(method).intercept { chain ->
@@ -176,6 +183,14 @@ internal class VpnHideHook(
         } ?: return false
 
         return runCatching {
+            deoptimizeCallers(
+                csClass,
+                "callCallbackForRequest",
+                "getActiveLinkProperties",
+                "getLinkProperties",
+                "getLinkPropertiesForType",
+                "getRedactedLinkPropertiesForPackage"
+            )
             method.isAccessible = true
             xposed.deoptimize(method)
             xposed.hook(method).intercept { chain ->
@@ -230,6 +245,18 @@ internal class VpnHideHook(
         } ?: return false
 
         return runCatching {
+            deoptimizeCallers(
+                csClass,
+                "applyNetworkReassignment",
+                "notifyNetworkAvailable",
+                "notifyNetworkCallbacks",
+                "processNewlyLostListenRequests",
+                "maybeNotifyNetworkBlocked",
+                "handleRegisterNetworkOffer",
+                "handleReleaseNetworkRequest",
+                "handleTimedOutNetworkRequest",
+                "handleUnregisterNetworkOffer"
+            )
             method.isAccessible = true
             xposed.deoptimize(method)
             xposed.hook(method).intercept { chain ->
@@ -335,6 +362,14 @@ internal class VpnHideHook(
         } ?: return false
 
         return runCatching {
+            deoptimizeCallers(
+                csClass,
+                "getActiveNetworkInfo",
+                "getActiveNetworkInfoForUid",
+                "getFilteredNetworkInfoForType",
+                "getNetworkInfo",
+                "getNetworkInfoForUid"
+            )
             method.isAccessible = true
             xposed.deoptimize(method)
             xposed.hook(method).intercept { chain ->
@@ -404,7 +439,11 @@ internal class VpnHideHook(
                                 agentNetwork(it)?.let(::networkNetId) == activeNetId
                             }
                             val activeVpnNc = activeVpnAgent?.let { agentNetworkCapabilities(it) }
-                            val collected = activeVpnAgent?.let { collectUnderlyingNetIds(it, activeVpnNc) }.orEmpty()
+                            val collected = activeVpnAgent
+                                ?.let { collectUnderlyingNetIds(it, activeVpnNc) }
+                                .orEmpty()
+                                .filterNot { it in vpnNetIds }
+                                .toSet()
                             if (collected.isNotEmpty()) {
                                 collected
                             } else {
@@ -478,6 +517,15 @@ internal class VpnHideHook(
         }.getOrElse { t ->
             xposed.log(Log.WARN, HOOK_TAG, "[VpnHide] Failed to hook getProxyForNetwork: ${t.message}")
             false
+        }
+    }
+
+    private fun deoptimizeCallers(csClass: Class<*>, vararg methodNames: String) {
+        val targets = methodNames.toSet()
+        for (candidate in csClass.declaredMethods) {
+            if (candidate.name in targets) {
+                runCatching { xposed.deoptimize(candidate) }
+            }
         }
     }
 
