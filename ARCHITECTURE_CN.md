@@ -123,6 +123,7 @@ su -c 'for c in MULTIROUTE_TETHER_STATS MULTIROUTE_TETHER_TTL; do for b in iptab
 - `ConnectivityService.getMobileDataPreferredUids`（在遵循该接口的 ROM 上支持按 SIM 蜂窝分流）
 - `Vpn.agentConnect`（`VpnUidRoutingHook`）：自动将显式路由到物理通道的应用从非锁定 VPN 的 UID 接管范围中排除
 - `VpnManagerService` / `Vpn`（`MultiVpnHook`，默认关闭）：按 `/data/system/multiroute_multi_vpn` 白名单将选中的 `VpnService` 应用路由至独立的副槽位 `Vpn` 实例实现同用户多 VPN 共存（副槽位初始不接管全局流量，主槽位自动排除活跃副 VPN 的所有者 UID，并在「始终开启 / 锁死」下自动停用）
+- `ConnectivityService`（`VpnHideHook`，默认关闭）：按 `/data/system/multiroute_vpn_hide` 配置在 `system_server` 内零进程注入地为指定应用 UID 遮蔽 `NetworkCapabilities`、`LinkProperties`、`NetworkCallback`、`NetworkInfo`、`getAllNetworks()` 与 `getProxyForNetwork()` 中的 VPN 特征及本地代理，同时保持真实内核路由与 `NetworkAgentInfo` 不变（兼容单 VPN 与多 VPN 共存，并对被 Hook 私有方法的调用方执行 `deoptimize` 防止 ART AOT 内联绕过）
 - 链路变更、VPN 上下线、解锁与 Wi-Fi SSID 切换唤醒（`BootRestoreWatchdog`）：在网络或 VPN 状态切换以及开机解锁时触发场景方案重算与无线调试自动触发，无需后台轮询或常驻服务。
 
 ### 2. 个人热点上游调度（`NetworkStack / Tethering APEX`）

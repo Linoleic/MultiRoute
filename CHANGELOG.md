@@ -5,6 +5,34 @@ Release notes are generated from the matching `## vX.Y.Z` section, verbatim. Kee
 bilingual, Chinese first: the release page is what most users read.
 -->
 
+## v1.14.0 - 2026-12-06
+
+**中文**
+
+### 新增
+
+- 新增 **应用级隐藏运行中的 Android VPN（实验性，默认关闭）**：采用零进程注入的 `system_server` `ConnectivityService` Hook 方案（无需在 LSPosed 中勾选目标应用），在 **设置 → 网络设置** 中开启并按应用搜索勾选后，为指定应用遮蔽 `NetworkCapabilities`、`LinkProperties`、`NetworkCallback`、`NetworkInfo`、`getAllNetworks()` 与 `getProxyForNetwork()` 中的 VPN 特征及本地代理，同时保持真实流量路由不受影响；兼容同用户多 VPN 共存（主/副槽位 VPN 及物理直连均按各自实际通道精确过滤），并支持 v3 JSON 配置备份与状态信标 `vh`/`vpnhide` 检测（不隐藏 Java `NetworkInterface` 层的 `tun*` 网卡枚举）。
+- **公网出口测试设置升级**：支持分别配置 **直连 / 物理通道** 与 **VPN 通道** 的独立出口测试节点（VPN 通道支持「自动推荐」「跟随直连」或单独指定预设/自定义节点），新增 **Cloudflare Trace**（`cp.cloudflare.com/cdn-cgi/trace`）与 **ipinfo.io** 预设，补充自定义 URL 严格校验与弹窗内一键 **「试测该节点」** 实测反馈；配置向后兼容并已纳入 v3 JSON 备份/恢复。
+- **网络拓扑展示热点 VPN 共享链路**：开启热点整网 VPN 共享时，拓扑视图会准确连线呈现热点下行经由目标 VPN 再到物理出口的完整中继链路。
+
+### 优化
+
+- **统一热点上游选择器与一体化上游卡片**：将在线/已保存的 VPN 通道合并进统一的热点上游底部选择器（明确说明「系统默认」仅限物理网络、不含 VPN），合并热点管理页的物理上游与 VPN 共享为一体化卡片，并在上下文中就近展示防泄漏开关（Kill-Switch）与物理回退通道选择，同时修正热点关闭时的 VPN 状态提示文案。
+- **交互与动效打磨**：出口测试节点选择器重构为 M3 Expressive 底部抽屉（支持直连 / VPN 分段切换）；优化全局尺寸展开/收起弹簧为无回弹曲线，并调整热点管理页各展开区块的间距与过渡，消除展开时的跳动；修正设置页出口测试按钮的文案标签。
+
+**English**
+
+### Added
+
+- Added experimental **Per-App Active VPN Hiding** (opt-in, off by default under **Settings → Network Settings**): uses zero-injection `system_server` `ConnectivityService` hooks (no target-app LSPosed scope required) to mask VPN traits and local VPN HTTP proxies across `NetworkCapabilities`, `LinkProperties`, `NetworkCallback`, `NetworkInfo`, `getAllNetworks()`, and `getProxyForNetwork()` for selected apps while keeping real traffic routing untouched; works seamlessly with same-user multi-VPN coexistence (primary VPN, secondary VPN slots, and physical bypass) and integrates with v3 JSON backup/restore and the module status beacon (`vh`/`vpnhide`) (does not hide direct Java `NetworkInterface` `tun*` enumeration).
+- Upgraded **Public Egress Test Settings**: added independent **Direct / Physical** and **VPN** test server configurations (with *Auto*, *Follow direct*, preset, or custom URL modes for VPN channels), added **Cloudflare Trace** (`cp.cloudflare.com/cdn-cgi/trace`) and **ipinfo.io** presets, added strict custom URL validation, and added an inline **Probe endpoint** check inside the picker sheet; backward-compatible and included in v3 JSON backup/restore.
+- Added active **Hotspot VPN Share relay chain** rendering in the **Network Topology** view when hotspot-wide VPN sharing is enabled.
+
+### Improved
+
+- Merged VPN channels into the unified **Hotspot Upstream Picker** (clarifying that *System Default* targets physical links only), consolidated Hotspot Management's physical upstream and VPN share controls into a single unified **Hotspot Upstream Card** with contextual Kill-Switch and physical fallback controls, and fixed misleading VPN status copy while the hotspot is off.
+- Redesigned the test server selector as an M3 Expressive bottom sheet with Direct/VPN segmented tabs, refined global expand/collapse spring motion (`DampingRatioNoBouncy`) and hotspot animated section spacing to remove layout pop, and fixed the Settings test-server button label.
+
 ## v1.13.2 - 2026-12-04
 
 **中文**
