@@ -139,9 +139,17 @@ object ConfigTransfer {
         root.put("hotspot", hotspotObj)
         val server = TestServerManager.getConfig(context)
         val safeUrl = server.customUrl.takeIf { it.isEmpty() || isSafeServerUrl(it) }.orEmpty()
+        val safeVpnUrl = server.vpnCustomUrl.takeIf { it.isEmpty() || isSafeServerUrl(it) }.orEmpty()
+        val effectiveVpnPreset = if (server.vpnPresetId == TestServerConfig.PRESET_CUSTOM && safeVpnUrl.isEmpty()) {
+            TestServerConfig.PRESET_VPN_AUTO
+        } else {
+            server.vpnPresetId
+        }
         root.put("testServer", JSONObject()
             .put("presetId", if (server.isCustom && safeUrl.isEmpty()) TestServerConfig.DEFAULT_PRESET_ID else server.selectedPresetId)
-            .put("customUrl", safeUrl))
+            .put("customUrl", safeUrl)
+            .put("vpnPresetId", effectiveVpnPreset)
+            .put("vpnCustomUrl", safeVpnUrl))
         return root.toString(2)
     }
 
@@ -314,7 +322,16 @@ object ConfigTransfer {
                 require(preset == TestServerConfig.PRESET_CUSTOM || TestServerConfig.PRESETS.any { it.id == preset })
                 val url = s.string("customUrl")
                 require((url.isEmpty() && preset != TestServerConfig.PRESET_CUSTOM) || isSafeServerUrl(url))
-                server = mapOf(TestServerManager.KEY_PRESET_ID to preset, TestServerManager.KEY_CUSTOM_URL to url)
+                val vpnPreset = if (s.has("vpnPresetId")) s.string("vpnPresetId") else TestServerConfig.PRESET_VPN_AUTO
+                require(TestServerConfig.isValidVpnPresetId(vpnPreset))
+                val vpnUrl = if (s.has("vpnCustomUrl")) s.string("vpnCustomUrl") else ""
+                require((vpnUrl.isEmpty() && vpnPreset != TestServerConfig.PRESET_CUSTOM) || isSafeServerUrl(vpnUrl))
+                server = mapOf(
+                    TestServerManager.KEY_PRESET_ID to preset,
+                    TestServerManager.KEY_CUSTOM_URL to url,
+                    TestServerManager.KEY_VPN_PRESET_ID to vpnPreset,
+                    TestServerManager.KEY_VPN_CUSTOM_URL to vpnUrl
+                )
                 sections += Section.TEST_SERVER
             }
         }

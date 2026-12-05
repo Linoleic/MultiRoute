@@ -352,16 +352,27 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     fun selectCellularMode(mode: Int) = envDelegate.selectCellularMode(mode)
 
     // ------------------------------------------------------------------ Navigation & Dialogs
-    fun openTestServerDialog() {
-        _uiState.update { it.copy(navigation = it.navigation.copy(showTestServerDialog = true)) }
+    fun openTestServerDialog(initialVpn: Boolean = false) {
+        _uiState.update {
+            it.copy(
+                navigation = it.navigation.copy(
+                    showTestServerDialog = true,
+                    testServerDialogInitialVpn = initialVpn
+                )
+            )
+        }
     }
 
     fun closeTestServerDialog() {
         _uiState.update { it.copy(navigation = it.navigation.copy(showTestServerDialog = false)) }
     }
 
-    fun updateTestServerConfig(presetId: String, customUrl: String? = null) =
-        envDelegate.updateTestServerConfig(presetId, customUrl)
+    fun updateTestServerConfig(
+        presetId: String,
+        customUrl: String? = null,
+        vpnPresetId: String? = null,
+        vpnCustomUrl: String? = null
+    ) = envDelegate.updateTestServerConfig(presetId, customUrl, vpnPresetId, vpnCustomUrl)
 
     fun setSelectedTab(index: Int) {
         _uiState.update { state ->

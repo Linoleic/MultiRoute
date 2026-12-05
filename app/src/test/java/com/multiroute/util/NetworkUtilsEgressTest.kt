@@ -106,6 +106,46 @@ class NetworkUtilsEgressTest {
     }
 
     @Test
+    fun vpnFollowDirectAndExplicitVpnEndpointsAreHonored() {
+        val followDirect = TestServerConfig(
+            selectedPresetId = TestServerConfig.PRESET_IPIP,
+            activeUrl = "https://myip.ipip.net",
+            vpnPresetId = TestServerConfig.PRESET_VPN_FOLLOW_DIRECT
+        )
+        assertEquals("https://myip.ipip.net", followDirect.effectiveForChannel(isVpn = true).activeUrl)
+
+        val explicitCloudflare = TestServerConfig(
+            selectedPresetId = TestServerConfig.PRESET_IPIP,
+            activeUrl = "https://myip.ipip.net",
+            vpnPresetId = TestServerConfig.PRESET_CLOUDFLARE
+        )
+        assertEquals(TestServerConfig.PRESET_CLOUDFLARE, explicitCloudflare.effectiveForChannel(isVpn = true).selectedPresetId)
+        assertEquals("https://cp.cloudflare.com/cdn-cgi/trace", explicitCloudflare.effectiveForChannel(isVpn = true).activeUrl)
+
+        val explicitCustomVpn = TestServerConfig(
+            selectedPresetId = TestServerConfig.PRESET_IPIP,
+            activeUrl = "https://myip.ipip.net",
+            vpnPresetId = TestServerConfig.PRESET_CUSTOM,
+            vpnCustomUrl = "https://vpn-check.example.com/ip"
+        )
+        assertEquals(TestServerConfig.PRESET_CUSTOM, explicitCustomVpn.effectiveForChannel(isVpn = true).selectedPresetId)
+        assertEquals("https://vpn-check.example.com/ip", explicitCustomVpn.effectiveForChannel(isVpn = true).activeUrl)
+        assertEquals("https://myip.ipip.net", explicitCustomVpn.effectiveForChannel(isVpn = false).activeUrl)
+    }
+
+    @Test
+    fun customUrlValidationRejectsMalformedAndCredentialUrls() {
+        assertTrue(TestServerConfig.isValidCustomUrl("https://cp.cloudflare.com/cdn-cgi/trace"))
+        assertTrue(TestServerConfig.isValidCustomUrl("http://192.168.1.1:8080/ip"))
+        assertFalse(TestServerConfig.isValidCustomUrl(""))
+        assertFalse(TestServerConfig.isValidCustomUrl("http://"))
+        assertFalse(TestServerConfig.isValidCustomUrl("https://"))
+        assertFalse(TestServerConfig.isValidCustomUrl("ftp://example.com/ip"))
+        assertFalse(TestServerConfig.isValidCustomUrl("https://user:pass@example.com/ip"))
+        assertFalse(TestServerConfig.isValidCustomUrl("https://example.com/with space"))
+    }
+
+    @Test
     fun fallbackUrlsForVpnExcludeDomesticEndpointsAndTargetUrl() {
         val vpnFallbacks = NetworkUtils.fallbackUrlsForChannel("https://api.ip.sb/geoip", isVpn = true)
         assertEquals(

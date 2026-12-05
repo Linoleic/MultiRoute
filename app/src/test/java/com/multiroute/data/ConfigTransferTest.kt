@@ -157,6 +157,17 @@ class ConfigTransferTest {
         assertNull(ConfigTransfer.parse(document().put("hotspot", JSONObject().put("upstream", "wlan0;id")).toString()))
         assertNull(ConfigTransfer.parse(document().put("testServer", JSONObject()
             .put("presetId", "custom").put("customUrl", "https://user:secret@example.com/ip")).toString()))
+        assertNull(ConfigTransfer.parse(document().put("testServer", JSONObject()
+            .put("presetId", "ipip").put("customUrl", "")
+            .put("vpnPresetId", "custom").put("vpnCustomUrl", "https://user:secret@example.com/vpn")).toString()))
+
+        val validVpnServer = ConfigTransfer.parse(document().put("testServer", JSONObject()
+            .put("presetId", "ipip").put("customUrl", "")
+            .put("vpnPresetId", "cloudflare").put("vpnCustomUrl", "")).toString())!!
+        assertEquals(
+            "cloudflare",
+            validVpnServer.testServer[TestServerManager.KEY_VPN_PRESET_ID]
+        )
     }
 
     @Test

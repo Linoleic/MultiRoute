@@ -288,8 +288,13 @@ internal class EnvironmentAndChannelDelegate(
         uiStateFlow.update { it.copy(channelProbe = it.channelProbe.copy(testServerConfig = config)) }
     }
 
-    fun updateTestServerConfig(presetId: String, customUrl: String? = null) {
-        val newConfig = TestServerManager.saveConfig(application, presetId, customUrl)
+    fun updateTestServerConfig(
+        presetId: String,
+        customUrl: String? = null,
+        vpnPresetId: String? = null,
+        vpnCustomUrl: String? = null
+    ) {
+        val newConfig = TestServerManager.saveConfig(application, presetId, customUrl, vpnPresetId, vpnCustomUrl)
         uiStateFlow.update {
             it.copy(
                 channelProbe = it.channelProbe.copy(testServerConfig = newConfig),

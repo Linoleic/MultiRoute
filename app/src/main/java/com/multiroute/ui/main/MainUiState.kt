@@ -55,6 +55,7 @@ data class NavigationUiState(
     val selectedAppForSheet: AppItem? = null,
     val selectedChannelForDetail: NetworkChannel? = null,
     val showTestServerDialog: Boolean = false,
+    val testServerDialogInitialVpn: Boolean = false,
     val showLogsDialog: Boolean = false,
     val isLoadingLogs: Boolean = false,
     val logsContent: String = ""

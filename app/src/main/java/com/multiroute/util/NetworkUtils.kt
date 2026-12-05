@@ -1014,6 +1014,103 @@ object NetworkUtils {
         deferredList.awaitAll().toMap()
     }
 
+    data class TestServerProbeResult(
+        val ok: Boolean,
+        val httpCode: Int? = null,
+        val elapsedMs: Long? = null,
+        val parsed: String? = null,
+        val error: String? = null,
+        val viaVpn: Boolean = false
+    )
+
+    @Suppress("DEPRECATION")
+    suspend fun probeTestServerEndpoint(
+        context: Context,
+        targetUrl: String,
+        preferVpn: Boolean
+    ): TestServerProbeResult = withContext(Dispatchers.IO) {
+        val trimmed = targetUrl.trim()
+        if (!TestServerConfig.isValidCustomUrl(trimmed)) {
+            return@withContext TestServerProbeResult(ok = false, error = "Invalid URL")
+        }
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val allNets = cm.allNetworks.toList()
+        val vpnNet = allNets.firstOrNull { net ->
+            cm.getNetworkCapabilities(net)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+        }
+        val physicalNet = allNets
+            .filter { net ->
+                val nc = cm.getNetworkCapabilities(net) ?: return@filter false
+                !nc.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+                    nc.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    nc.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)
+            }
+            .maxByOrNull { net ->
+                val nc = cm.getNetworkCapabilities(net)
+                val validated = nc?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+                if (validated) 1 else 0
+            }
+        val selectedNet = if (preferVpn) {
+            vpnNet ?: cm.activeNetwork
+        } else {
+            physicalNet ?: cm.activeNetwork
+        } ?: return@withContext TestServerProbeResult(ok = false, error = "No active network")
+        val viaVpn = cm.getNetworkCapabilities(selectedNet)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+
+        var conn: HttpURLConnection? = null
+        try {
+            val url = URL(trimmed)
+            if (resolveHostWithTimeout(selectedNet, url.host, EGRESS_DNS_TIMEOUT_MS) == null) {
+                return@withContext TestServerProbeResult(ok = false, error = "DNS timeout", viaVpn = viaVpn)
+            }
+            val startedNs = System.nanoTime()
+            conn = (selectedNet.openConnection(url) as HttpURLConnection).apply {
+                connectTimeout = EGRESS_PRIMARY_CONNECT_TIMEOUT_MS
+                readTimeout = EGRESS_PRIMARY_READ_TIMEOUT_MS
+                requestMethod = "GET"
+                setRequestProperty("User-Agent", "curl/7.88.1")
+                setRequestProperty("Accept", "*/*")
+            }
+            val code = conn.responseCode
+            val elapsedMs = ((System.nanoTime() - startedNs) / 1_000_000L).coerceAtLeast(1L)
+            if (code != 200) {
+                return@withContext TestServerProbeResult(
+                    ok = false,
+                    httpCode = code,
+                    elapsedMs = elapsedMs,
+                    error = "HTTP $code",
+                    viaVpn = viaVpn
+                )
+            }
+            val text = conn.inputStream.bufferedReader().use { it.readText() }
+            val parsed = parseServerResponse(trimmed, text)
+            if (parsed.isEmpty()) {
+                return@withContext TestServerProbeResult(
+                    ok = false,
+                    httpCode = code,
+                    elapsedMs = elapsedMs,
+                    error = "Empty/unrecognized response",
+                    viaVpn = viaVpn
+                )
+            }
+            TestServerProbeResult(
+                ok = true,
+                httpCode = code,
+                elapsedMs = elapsedMs,
+                parsed = parsed,
+                viaVpn = viaVpn
+            )
+        } catch (e: Exception) {
+            TestServerProbeResult(
+                ok = false,
+                error = e.localizedMessage ?: e.message ?: e.javaClass.simpleName,
+                viaVpn = viaVpn
+            )
+        } finally {
+            try { conn?.disconnect() } catch (_: Exception) {}
+        }
+    }
+
     internal fun fallbackUrlsForChannel(targetUrl: String, isVpn: Boolean): List<String> =
         (if (isVpn) TestServerConfig.OVERSEAS_FALLBACK_URLS else TestServerConfig.DOMESTIC_FALLBACK_URLS)
             .filter { it != targetUrl }

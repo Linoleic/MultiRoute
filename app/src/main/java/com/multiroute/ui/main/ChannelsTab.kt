@@ -998,11 +998,12 @@ private fun ChannelsTestSheet(
                     color = MaterialTheme.colorScheme.primary
                 )
             }
-            if (uiState.channels.any { it.isVpn } && uiState.testServerConfig.usesDomesticPreset) {
+            val vpnEffectiveServer = uiState.testServerConfig.effectiveForChannel(isVpn = true)
+            if (uiState.channels.any { it.isVpn } && vpnEffectiveServer.activeUrl != uiState.testServerConfig.activeUrl) {
                 Text(
                     stringResource(
                         R.string.channel_egress_vpn_overseas_hint,
-                        uiState.testServerConfig.effectiveForChannel(isVpn = true).displayName(context)
+                        vpnEffectiveServer.displayName(context)
                     ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant

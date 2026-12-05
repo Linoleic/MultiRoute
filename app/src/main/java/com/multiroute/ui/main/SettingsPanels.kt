@@ -958,6 +958,8 @@ private fun SecondaryVpnAppsPickerDialog(
 @Composable
 internal fun TestNodeSettingsPanel(uiState: MainUiState, viewModel: MainScreenViewModel) {
     // 公网出口测试设置
+    val context = LocalContext.current
+    val vpnEffective = uiState.testServerConfig.effectiveForChannel(isVpn = true)
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
@@ -979,7 +981,12 @@ internal fun TestNodeSettingsPanel(uiState: MainUiState, viewModel: MainScreenVi
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = uiState.testServerConfig.displayName(androidx.compose.ui.platform.LocalContext.current),
+                        text = stringResource(com.multiroute.R.string.test_server_tab_direct),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.outline
+                    )
+                    Text(
+                        text = uiState.testServerConfig.displayName(context),
                         style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
                     )
                     Text(
@@ -991,12 +998,47 @@ internal fun TestNodeSettingsPanel(uiState: MainUiState, viewModel: MainScreenVi
                 }
 
                 FilledTonalButton(
-                    onClick = { viewModel.openTestServerDialog() },
+                    onClick = { viewModel.openTestServerDialog(initialVpn = false) },
                     shapes = ButtonDefaults.shapes()
                 ) {
                     Icon(painterResource(R.drawable.ic_symbol_tune), contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text(stringResource(com.multiroute.R.string.filter_configured))
+                    Text(stringResource(com.multiroute.R.string.ui_change))
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(com.multiroute.R.string.test_server_tab_vpn),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.outline
+                    )
+                    Text(
+                        text = uiState.testServerConfig.vpnDisplayName(context),
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
+                    )
+                    Text(
+                        text = vpnEffective.activeUrl,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+
+                FilledTonalButton(
+                    onClick = { viewModel.openTestServerDialog(initialVpn = true) },
+                    shapes = ButtonDefaults.shapes()
+                ) {
+                    Icon(painterResource(R.drawable.ic_symbol_tune), contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(stringResource(com.multiroute.R.string.ui_change))
                 }
             }
 

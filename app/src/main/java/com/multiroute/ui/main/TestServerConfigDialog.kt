@@ -1,195 +1,399 @@
 package com.multiroute.ui.main
 
-import com.multiroute.R
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import com.multiroute.R
 import com.multiroute.model.TestServerConfig
+import com.multiroute.theme.AppMotion
+import com.multiroute.util.NetworkUtils
+import kotlinx.coroutines.launch
 
 /**
- * 公网出口测试服务器选择与自定义配置对话框
+ * 公网出口测试服务器选择与自定义配置面板（支持直连与 VPN 独立配置及在线试测）
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun TestServerConfigDialog(
     currentConfig: TestServerConfig,
-    onSave: (presetId: String, customUrl: String?) -> Unit,
+    initialVpnTab: Boolean = false,
+    onSave: (presetId: String, customUrl: String?, vpnPresetId: String?, vpnCustomUrl: String?) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var selectedId by remember { mutableStateOf(currentConfig.selectedPresetId) }
-    var customUrlInput by remember { mutableStateOf(currentConfig.customUrl.ifEmpty { "http://" }) }
-    var isUrlError by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth(0.92f)
-                .wrapContentHeight(),
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 6.dp
-        ) {
+    var editingVpn by remember { mutableStateOf(initialVpnTab) }
+    var directPresetId by remember { mutableStateOf(currentConfig.selectedPresetId) }
+    var directCustomUrl by remember { mutableStateOf(currentConfig.customUrl.ifEmpty { "https://" }) }
+    var vpnPresetId by remember { mutableStateOf(currentConfig.vpnPresetId) }
+    var vpnCustomUrl by remember { mutableStateOf(currentConfig.vpnCustomUrl.ifEmpty { "https://" }) }
+    var directUrlError by remember { mutableStateOf(false) }
+    var vpnUrlError by remember { mutableStateOf(false) }
+
+    var isProbing by remember { mutableStateOf(false) }
+    var probeResult by remember { mutableStateOf<NetworkUtils.TestServerProbeResult?>(null) }
+
+    val domesticPresets = remember { TestServerConfig.PRESETS.filter { it.isDomestic } }
+    val overseasPresets = remember { TestServerConfig.PRESETS.filter { !it.isDomestic } }
+
+    fun activeDraftUrl(forVpn: Boolean): String {
+        val draft = TestServerConfig(
+            selectedPresetId = directPresetId,
+            customUrl = directCustomUrl.trim(),
+            activeUrl = if (directPresetId == TestServerConfig.PRESET_CUSTOM) {
+                directCustomUrl.trim()
+            } else {
+                TestServerConfig.PRESETS.firstOrNull { it.id == directPresetId }?.url ?: TestServerConfig.DEFAULT_URL
+            },
+            vpnPresetId = vpnPresetId,
+            vpnCustomUrl = vpnCustomUrl.trim()
+        )
+        return draft.effectiveForChannel(isVpn = forVpn).activeUrl
+    }
+
+    val currentPresetId = if (editingVpn) vpnPresetId else directPresetId
+    val currentCustomUrl = if (editingVpn) vpnCustomUrl else directCustomUrl
+    val currentUrlError = if (editingVpn) vpnUrlError else directUrlError
+
+    fun selectPreset(id: String) {
+        probeResult = null
+        if (editingVpn) {
+            vpnPresetId = id
+            vpnUrlError = false
+        } else {
+            directPresetId = id
+            directUrlError = false
+        }
+    }
+
+    ChannelPickerSheet(singleChoice = false, onDismiss = onDismiss) {
+        item(key = "header") {
+            ChannelPickerHeader(
+                title = stringResource(R.string.ui_test_server),
+                subtitle = stringResource(R.string.ui_egress_diag_desc)
+            )
+            SingleChoiceSegmentedButtonRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp)
+            ) {
+                SegmentedButton(
+                    selected = !editingVpn,
+                    onClick = {
+                        editingVpn = false
+                        probeResult = null
+                    },
+                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                    label = {
+                        Text(
+                            text = stringResource(R.string.test_server_tab_direct),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                )
+                SegmentedButton(
+                    selected = editingVpn,
+                    onClick = {
+                        editingVpn = true
+                        probeResult = null
+                    },
+                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                    label = {
+                        Text(
+                            text = stringResource(R.string.test_server_tab_vpn),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                )
+            }
+        }
+
+        if (editingVpn) {
+            item(key = "sec-vpn-mode") {
+                TestServerSectionLabel(stringResource(R.string.test_server_section_vpn_mode))
+            }
+            val vpnModes = listOf(
+                ChannelPickerEntry(
+                    key = "vpn:auto",
+                    title = context.getString(R.string.test_server_vpn_auto),
+                    subtitle = context.getString(R.string.test_server_vpn_auto_desc),
+                    icon = R.drawable.ic_symbol_vpn_key,
+                    selected = vpnPresetId == TestServerConfig.PRESET_VPN_AUTO,
+                    onClick = { selectPreset(TestServerConfig.PRESET_VPN_AUTO) }
+                ),
+                ChannelPickerEntry(
+                    key = "vpn:follow_direct",
+                    title = context.getString(R.string.test_server_vpn_follow_direct),
+                    subtitle = context.getString(R.string.test_server_vpn_follow_direct_desc),
+                    icon = R.drawable.ic_symbol_language,
+                    selected = vpnPresetId == TestServerConfig.PRESET_VPN_FOLLOW_DIRECT,
+                    onClick = { selectPreset(TestServerConfig.PRESET_VPN_FOLLOW_DIRECT) }
+                )
+            )
+            itemsIndexed(vpnModes, key = { _, e -> e.key }) { idx, entry ->
+                ChannelOption(entry = entry, index = idx, count = vpnModes.size)
+            }
+
+            item(key = "sec-vpn-overseas") {
+                TestServerSectionLabel(stringResource(R.string.test_server_section_overseas), topPadding = true)
+            }
+            val overseasEntries = overseasPresets.map { preset ->
+                ChannelPickerEntry(
+                    key = "vpn:${preset.id}",
+                    title = context.getString(preset.nameRes),
+                    subtitle = "${preset.url}\n${context.getString(preset.descriptionRes)}",
+                    icon = R.drawable.ic_symbol_public,
+                    selected = vpnPresetId == preset.id,
+                    onClick = { selectPreset(preset.id) }
+                )
+            }
+            itemsIndexed(overseasEntries, key = { _, e -> e.key }) { idx, entry ->
+                ChannelOption(entry = entry, index = idx, count = overseasEntries.size)
+            }
+
+            item(key = "sec-vpn-domestic") {
+                TestServerSectionLabel(stringResource(R.string.test_server_section_domestic), topPadding = true)
+            }
+            val domesticEntries = domesticPresets.map { preset ->
+                ChannelPickerEntry(
+                    key = "vpn:${preset.id}",
+                    title = context.getString(preset.nameRes),
+                    subtitle = "${preset.url}\n${context.getString(preset.descriptionRes)}",
+                    icon = R.drawable.ic_symbol_dns,
+                    selected = vpnPresetId == preset.id,
+                    onClick = { selectPreset(preset.id) }
+                )
+            }
+            itemsIndexed(domesticEntries, key = { _, e -> e.key }) { idx, entry ->
+                ChannelOption(entry = entry, index = idx, count = domesticEntries.size)
+            }
+        } else {
+            item(key = "sec-direct-domestic") {
+                TestServerSectionLabel(stringResource(R.string.test_server_section_domestic))
+            }
+            val domesticEntries = domesticPresets.map { preset ->
+                ChannelPickerEntry(
+                    key = "direct:${preset.id}",
+                    title = context.getString(preset.nameRes),
+                    subtitle = "${preset.url}\n${context.getString(preset.descriptionRes)}",
+                    icon = R.drawable.ic_symbol_dns,
+                    selected = directPresetId == preset.id,
+                    onClick = { selectPreset(preset.id) }
+                )
+            }
+            itemsIndexed(domesticEntries, key = { _, e -> e.key }) { idx, entry ->
+                ChannelOption(entry = entry, index = idx, count = domesticEntries.size)
+            }
+
+            item(key = "sec-direct-overseas") {
+                TestServerSectionLabel(stringResource(R.string.test_server_section_overseas), topPadding = true)
+            }
+            val overseasEntries = overseasPresets.map { preset ->
+                ChannelPickerEntry(
+                    key = "direct:${preset.id}",
+                    title = context.getString(preset.nameRes),
+                    subtitle = "${preset.url}\n${context.getString(preset.descriptionRes)}",
+                    icon = R.drawable.ic_symbol_public,
+                    selected = directPresetId == preset.id,
+                    onClick = { selectPreset(preset.id) }
+                )
+            }
+            itemsIndexed(overseasEntries, key = { _, e -> e.key }) { idx, entry ->
+                ChannelOption(entry = entry, index = idx, count = overseasEntries.size)
+            }
+        }
+
+        item(key = "sec-custom") {
+            TestServerSectionLabel(stringResource(R.string.test_server_section_custom), topPadding = true)
+            val customEntry = ChannelPickerEntry(
+                key = "custom:${if (editingVpn) "vpn" else "direct"}",
+                title = stringResource(R.string.ui_custom_test_node),
+                subtitle = stringResource(R.string.ui_custom_test_node_desc),
+                icon = R.drawable.ic_symbol_tune,
+                selected = currentPresetId == TestServerConfig.PRESET_CUSTOM,
+                onClick = { selectPreset(TestServerConfig.PRESET_CUSTOM) }
+            )
+            Column(modifier = Modifier.selectableGroup()) {
+                ChannelOption(entry = customEntry, index = 0, count = 1)
+            }
+            AnimatedVisibility(
+                visible = currentPresetId == TestServerConfig.PRESET_CUSTOM,
+                enter = AppMotion.expand(),
+                exit = AppMotion.collapse()
+            ) {
+                OutlinedTextField(
+                    value = currentCustomUrl,
+                    onValueChange = { updated ->
+                        probeResult = null
+                        if (editingVpn) {
+                            vpnCustomUrl = updated
+                            vpnUrlError = false
+                        } else {
+                            directCustomUrl = updated
+                            directUrlError = false
+                        }
+                    },
+                    label = { Text(stringResource(R.string.ui_target_url)) },
+                    placeholder = { Text(stringResource(R.string.ui_custom_url_hint)) },
+                    isError = currentUrlError,
+                    supportingText = {
+                        Text(
+                            text = stringResource(
+                                if (currentUrlError) R.string.ui_url_error_strict
+                                else R.string.ui_target_url_desc
+                            )
+                        )
+                    },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp)
+                )
+            }
+        }
+
+        item(key = "probe-and-actions") {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .padding(top = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // 对话框标题
+                val targetUrl = activeDraftUrl(editingVpn)
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_symbol_dns),
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary
-                    )
                     Text(
-                        text = stringResource(com.multiroute.R.string.ui_test_server),
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                        text = targetUrl,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp)
                     )
-                }
-
-                Text(
-                    text = stringResource(com.multiroute.R.string.ui_egress_diag_desc),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.outline
-                )
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
-                // 节点选项列表 (限制最大高度并支持内部滚动)
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 380.dp)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    TestServerConfig.PRESETS.forEach { preset ->
-                        val isSelected = selectedId == preset.id
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { selectedId = preset.id },
-                            color = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
-                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    OutlinedButton(
+                        onClick = {
+                            if (currentPresetId == TestServerConfig.PRESET_CUSTOM &&
+                                !TestServerConfig.isValidCustomUrl(currentCustomUrl)
                             ) {
-                                RadioButton(
-                                    selected = isSelected,
-                                    onClick = { selectedId = preset.id }
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = stringResource(preset.nameRes),
-                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = preset.url,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontFamily = FontFamily.Monospace,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                    Text(
-                                        text = stringResource(preset.descriptionRes),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.outline
-                                    )
-                                }
+                                if (editingVpn) vpnUrlError = true else directUrlError = true
+                                return@OutlinedButton
                             }
-                        }
-                    }
-
-                    // 自定义节点选项
-                    val isCustomSelected = selectedId == TestServerConfig.PRESET_CUSTOM
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { selectedId = TestServerConfig.PRESET_CUSTOM },
-                        color = if (isCustomSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
-                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
-                        shape = RoundedCornerShape(10.dp)
+                            isProbing = true
+                            probeResult = null
+                            coroutineScope.launch {
+                                val res = NetworkUtils.probeTestServerEndpoint(
+                                    context = context,
+                                    targetUrl = targetUrl,
+                                    preferVpn = editingVpn
+                                )
+                                probeResult = res
+                                isProbing = false
+                            }
+                        },
+                        enabled = !isProbing
                     ) {
-                        Column(
-                            modifier = Modifier.padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                RadioButton(
-                                    selected = isCustomSelected,
-                                    onClick = { selectedId = TestServerConfig.PRESET_CUSTOM }
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = stringResource(com.multiroute.R.string.ui_custom_test_node),
-                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                        color = if (isCustomSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = stringResource(com.multiroute.R.string.ui_custom_test_node_desc),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.outline
-                                    )
-                                }
-                            }
+                        if (isProbing) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(R.string.test_server_probe_running))
+                        } else {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_symbol_travel_explore),
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(R.string.test_server_probe_btn))
+                        }
+                    }
+                }
 
-                            if (isCustomSelected) {
-                                OutlinedTextField(
-                                    value = customUrlInput,
-                                    onValueChange = {
-                                        customUrlInput = it
-                                        isUrlError = false
-                                    },
-                                    label = { Text(stringResource(com.multiroute.R.string.ui_target_url)) },
-                                    placeholder = { Text(stringResource(com.multiroute.R.string.ui_custom_url_hint)) },
-                                    isError = isUrlError,
-                                    supportingText = {
-                                        if (isUrlError) {
-                                            Text(stringResource(com.multiroute.R.string.ui_url_error))
-                                        } else {
-                                            Text(stringResource(com.multiroute.R.string.ui_target_url_desc))
-                                        }
-                                    },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                            }
+                AnimatedVisibility(
+                    visible = probeResult != null,
+                    enter = AppMotion.expand(),
+                    exit = AppMotion.collapse()
+                ) {
+                    probeResult?.let { res ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (res.ok) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                            } else {
+                                MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.75f)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = if (res.ok) {
+                                    val ms = res.elapsedMs ?: 0L
+                                    val value = res.parsed.orEmpty()
+                                    if (editingVpn && !res.viaVpn) {
+                                        stringResource(R.string.test_server_probe_ok_no_vpn, ms, value)
+                                    } else {
+                                        stringResource(R.string.test_server_probe_ok, ms, value)
+                                    }
+                                } else {
+                                    stringResource(R.string.test_server_probe_failed, res.error ?: "Unknown")
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (res.ok) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onErrorContainer
+                                },
+                                modifier = Modifier.padding(10.dp)
+                            )
                         }
                     }
                 }
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
-                // 对话框底部操作按钮
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -197,37 +401,62 @@ fun TestServerConfigDialog(
                 ) {
                     TextButton(
                         onClick = {
-                            selectedId = TestServerConfig.DEFAULT_PRESET_ID
-                            customUrlInput = "http://"
-                            isUrlError = false
+                            directPresetId = TestServerConfig.DEFAULT_PRESET_ID
+                            directCustomUrl = "https://"
+                            vpnPresetId = TestServerConfig.PRESET_VPN_AUTO
+                            vpnCustomUrl = "https://"
+                            directUrlError = false
+                            vpnUrlError = false
+                            probeResult = null
                         }
                     ) {
-                        Text(stringResource(com.multiroute.R.string.ui_reset_default))
+                        Text(stringResource(R.string.ui_reset_default))
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = onDismiss) {
-                            Text(stringResource(com.multiroute.R.string.ui_cancel))
+                            Text(stringResource(R.string.ui_cancel))
                         }
                         Button(
                             onClick = {
-                                if (selectedId == TestServerConfig.PRESET_CUSTOM) {
-                                    val trimmed = customUrlInput.trim()
-                                    if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) {
-                                        isUrlError = true
-                                        return@Button
-                                    }
-                                    onSave(selectedId, trimmed)
-                                } else {
-                                    onSave(selectedId, null)
+                                val directNeedsCustom = directPresetId == TestServerConfig.PRESET_CUSTOM
+                                val vpnNeedsCustom = vpnPresetId == TestServerConfig.PRESET_CUSTOM
+                                val directOk = !directNeedsCustom || TestServerConfig.isValidCustomUrl(directCustomUrl)
+                                val vpnOk = !vpnNeedsCustom || TestServerConfig.isValidCustomUrl(vpnCustomUrl)
+                                if (!directOk) {
+                                    directUrlError = true
+                                    editingVpn = false
+                                    return@Button
                                 }
+                                if (!vpnOk) {
+                                    vpnUrlError = true
+                                    editingVpn = true
+                                    return@Button
+                                }
+                                onSave(
+                                    directPresetId,
+                                    if (directNeedsCustom) directCustomUrl.trim() else null,
+                                    vpnPresetId,
+                                    if (vpnNeedsCustom) vpnCustomUrl.trim() else null
+                                )
                             }
                         ) {
-                            Text(stringResource(com.multiroute.R.string.ui_save_apply))
+                            Text(stringResource(R.string.ui_save_apply))
                         }
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun TestServerSectionLabel(text: String, topPadding: Boolean = false) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = if (topPadding) 8.dp else 0.dp, bottom = 2.dp)
+    )
 }

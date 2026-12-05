@@ -1321,4 +1321,26 @@
     <string name="settings_vpn_hide_picker_title">Choose Apps to Hide VPN From</string>
     <string name="settings_vpn_hide_picker_search">Search app name or package</string>
     <string name="settings_vpn_hide_picker_hint">Masks VPN traits in ConnectivityManager, NetworkCallback, and NetworkInfo for selected apps without altering their actual traffic routing. Applies immediately.</string>
+    <string name="preset_cloudflare_name">Cloudflare Trace</string>
+    <string name="preset_cloudflare_desc">Global Anycast, high availability, returns IP and country code</string>
+    <string name="preset_ipinfo_name">ipinfo.io</string>
+    <string name="preset_ipinfo_desc">Overseas JSON API with IP, city, and ASN/ISP info</string>
+    <string name="test_server_tab_direct">Direct / Physical</string>
+    <string name="test_server_tab_vpn">VPN Channels</string>
+    <string name="test_server_section_domestic">Domestic (China) Recommended</string>
+    <string name="test_server_section_overseas">Global / Overseas</string>
+    <string name="test_server_section_vpn_mode">VPN Channel Mode</string>
+    <string name="test_server_section_custom">Custom Endpoint</string>
+    <string name="test_server_vpn_auto">Auto (Recommended)</string>
+    <string name="test_server_vpn_auto_desc">Automatically uses an overseas endpoint (ip.sb) when direct uses a domestic preset; otherwise follows direct</string>
+    <string name="test_server_vpn_auto_summary">Auto (%1$s)</string>
+    <string name="test_server_vpn_follow_direct">Same as direct channel</string>
+    <string name="test_server_vpn_follow_direct_desc">Always use the exact same endpoint as direct channels</string>
+    <string name="test_server_vpn_follow_direct_summary">Follow direct (%1$s)</string>
+    <string name="test_server_probe_btn">Test endpoint</string>
+    <string name="test_server_probe_running">Testing…</string>
+    <string name="test_server_probe_ok">OK · %1$dms · %2$s</string>
+    <string name="test_server_probe_ok_no_vpn">OK (no active VPN; tested via default network) · %1$dms · %2$s</string>
+    <string name="test_server_probe_failed">Test failed: %1$s</string>
+    <string name="ui_url_error_strict">Enter a valid http:// or https:// URL without credentials</string>
 </resources>

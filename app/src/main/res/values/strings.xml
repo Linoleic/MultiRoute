@@ -1316,4 +1316,26 @@
     <string name="settings_vpn_hide_picker_title">选择隐藏 VPN 的应用</string>
     <string name="settings_vpn_hide_picker_search">搜索应用名称或包名</string>
     <string name="settings_vpn_hide_picker_hint">仅对所选应用隐藏 ConnectivityManager / NetworkCallback / NetworkInfo 中的 VPN 特征，不影响其真实流量路由；勾选后立即生效。</string>
+    <string name="preset_cloudflare_name">Cloudflare Trace</string>
+    <string name="preset_cloudflare_desc">全球 Anycast 高可用，极少限流，返回 IP 与地区码</string>
+    <string name="preset_ipinfo_name">ipinfo.io</string>
+    <string name="preset_ipinfo_desc">海外 JSON 接口，含 IP、城市与 ASN 运营商信息</string>
+    <string name="test_server_tab_direct">直连 / 物理通道</string>
+    <string name="test_server_tab_vpn">VPN 通道</string>
+    <string name="test_server_section_domestic">国内直连推荐</string>
+    <string name="test_server_section_overseas">海外通用节点</string>
+    <string name="test_server_section_vpn_mode">VPN 通道策略</string>
+    <string name="test_server_section_custom">自定义节点</string>
+    <string name="test_server_vpn_auto">自动（推荐）</string>
+    <string name="test_server_vpn_auto_desc">直连选国内节点时自动切换海外节点（ip.sb），其余情况跟随直连</string>
+    <string name="test_server_vpn_auto_summary">自动（%1$s）</string>
+    <string name="test_server_vpn_follow_direct">与直连通道相同</string>
+    <string name="test_server_vpn_follow_direct_desc">强制使用与直连通道完全相同的测试节点</string>
+    <string name="test_server_vpn_follow_direct_summary">跟随直连（%1$s）</string>
+    <string name="test_server_probe_btn">试测该节点</string>
+    <string name="test_server_probe_running">正在试测…</string>
+    <string name="test_server_probe_ok">连通正常 · %1$dms · %2$s</string>
+    <string name="test_server_probe_ok_no_vpn">连通正常（当前无在线 VPN，已通过默认网络试测）· %1$dms · %2$s</string>
+    <string name="test_server_probe_failed">试测失败：%1$s</string>
+    <string name="ui_url_error_strict">请输入有效的 http:// 或 https:// 地址（不含用户名密码）</string>
 </resources>
