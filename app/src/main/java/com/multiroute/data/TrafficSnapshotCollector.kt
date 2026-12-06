@@ -8,6 +8,7 @@ import com.multiroute.util.NetworkUtils
 import com.multiroute.util.ProcNetDevParser
 import com.multiroute.util.RouteRuleBuilder
 import com.multiroute.util.SuHelper
+import com.multiroute.util.VpnTargets
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -47,10 +48,15 @@ object TrafficSnapshotCollector {
                 val channelMetaByIface = LinkedHashMap<String, ChannelTrafficMeta>(channels.size)
                 for (ch in channels) {
                     if (ch.isHotspot) continue
+                    val label = if (VpnTargets.isVpn(ch.id)) {
+                        NetworkUtils.savedTargetLabel(context, ch.id)
+                    } else {
+                        NetworkUtils.channelLabel(context, ch)
+                    }
                     channelMetaByIface[ch.interfaceName] = ChannelTrafficMeta(
                         key = ch.id,
                         interfaceName = ch.interfaceName,
-                        label = NetworkUtils.channelLabel(context, ch),
+                        label = label,
                         transportType = ch.transportType
                     )
                 }
@@ -89,12 +95,30 @@ object TrafficSnapshotCollector {
             val bootCount = runCatching {
                 Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
             }.getOrDefault(-1)
+            val vpnMetaByIface = runCatching {
+                kotlinx.coroutines.runBlocking { NetworkUtils.getActiveChannels(context) }
+                    .filter { it.isVpn && !it.isHotspot }
+                    .associate { ch ->
+                        val label = if (VpnTargets.isVpn(ch.id)) {
+                            NetworkUtils.savedTargetLabel(context, ch.id)
+                        } else {
+                            NetworkUtils.channelLabel(context, ch)
+                        }
+                        ch.interfaceName to ChannelTrafficMeta(
+                            key = ch.id,
+                            interfaceName = ch.interfaceName,
+                            label = label,
+                            transportType = ch.transportType
+                        )
+                    }
+            }.getOrDefault(emptyMap())
             val appMeta = resolveAppMetaFromRules(context, appCounters.keys)
             TrafficHistoryStore.recordSnapshot(
                 context = context,
                 procCounters = emptyMap(),
                 appCounters = appCounters,
                 bootCount = bootCount,
+                channelMetaByIface = vpnMetaByIface,
                 appMetaByUid = appMeta
             )
         }

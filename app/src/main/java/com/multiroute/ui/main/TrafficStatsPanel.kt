@@ -25,12 +25,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.multiroute.R
+import com.multiroute.cellular.CellularTargets
 import com.multiroute.data.DailyChannelTraffic
 import com.multiroute.data.TrafficTimeRange
 import com.multiroute.util.AppEgressVerificationState
 import com.multiroute.util.AppTrafficStatsParser
 import com.multiroute.util.NetworkUtils
 import com.multiroute.util.TrafficRateFormatter
+import com.multiroute.util.VpnTargets
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -242,9 +244,12 @@ internal fun TrafficStatsPanel(
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
                         }
                         val liveLabel = uiState.channels
-                            .firstOrNull { it.id == ch.key || it.interfaceName == ch.interfaceName }
+                            .firstOrNull {
+                                it.id == ch.key ||
+                                    (!VpnTargets.isVpn(ch.key) && !CellularTargets.isSim(ch.key) && it.interfaceName == ch.interfaceName)
+                            }
                             ?.let { NetworkUtils.channelLabel(context, it) }
-                            ?: ch.label
+                            ?: if (VpnTargets.isVpn(ch.key)) NetworkUtils.savedTargetLabel(context, ch.key) else ch.label
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -386,14 +391,19 @@ internal fun TrafficStatsPanel(
                                 }
                             }
                             appTraffic.breakdown.forEach { item ->
+                                val matchedChannel = uiState.channels.firstOrNull {
+                                    it.id == item.interfaceName ||
+                                        (!VpnTargets.isVpn(item.interfaceName) && it.interfaceName == item.interfaceName)
+                                }
                                 val ifaceLabel = if (item.interfaceName == AppTrafficStatsParser.OTHER_INTERFACE_KEY) {
                                     stringResource(R.string.app_traffic_other_iface)
                                 } else {
-                                    uiState.channels.firstOrNull { it.interfaceName == item.interfaceName }
-                                        ?.let { NetworkUtils.channelLabel(context, it) }
-                                        ?: item.interfaceName
+                                    matchedChannel?.let { NetworkUtils.channelLabel(context, it) }
+                                        ?: NetworkUtils.savedTargetLabel(context, item.interfaceName)
                                 }
-                                val isExpected = live?.expectedInterface == null || item.interfaceName == live.expectedInterface
+                                val isExpected = live?.expectedInterface == null ||
+                                    item.interfaceName == live.expectedInterface ||
+                                    matchedChannel?.interfaceName == live.expectedInterface
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,

@@ -3,6 +3,8 @@ package com.multiroute.data
 import android.content.Context
 import com.multiroute.util.AppInterfaceTraffic
 import com.multiroute.util.InterfaceByteCounters
+import com.multiroute.util.RouteRuleBuilder
+import com.multiroute.util.VpnTargets
 import org.json.JSONObject
 import java.io.File
 import java.time.LocalDate
@@ -120,6 +122,15 @@ internal object TrafficHistoryCodec {
         val dateStr = today.toString()
         val rebooted = state.lastBootCount > 0 && bootCount > 0 && bootCount != state.lastBootCount
 
+        if (procCounters.isNotEmpty()) {
+            val staleTuns = (state.ifaceToChannelKey.keys + state.lastProcCounters.keys)
+                .filter { RouteRuleBuilder.isTunnelInterface(it) && it !in procCounters }
+            for (stale in staleTuns) {
+                state.ifaceToChannelKey.remove(stale)
+                state.lastProcCounters.remove(stale)
+            }
+        }
+
         for ((iface, curr) in procCounters) {
             val meta = channelMetaByIface[iface]
             if (meta == null && !isTrackableInterface(iface) && iface !in state.ifaceToChannelKey) {
@@ -148,10 +159,15 @@ internal object TrafficHistoryCodec {
                     deltaTx = curr.txBytes.coerceAtLeast(0L)
                 }
                 prev == null -> {
-                    // First baseline for this interface in this boot: avoid dumping pre-install
-                    // since-boot kernel totals into Today.
-                    deltaRx = 0L
-                    deltaTx = 0L
+                    // Credit initial counters for a newly appeared tunnel when history already has
+                    // a prior snapshot; otherwise treat as boot baseline to avoid pre-install dump.
+                    if (RouteRuleBuilder.isTunnelInterface(iface) && meta != null && state.lastRecordedAtMs > 0L) {
+                        deltaRx = curr.rxBytes.coerceAtLeast(0L)
+                        deltaTx = curr.txBytes.coerceAtLeast(0L)
+                    } else {
+                        deltaRx = 0L
+                        deltaTx = 0L
+                    }
                 }
                 else -> {
                     deltaRx = if (curr.rxBytes >= prev.rxBytes) curr.rxBytes - prev.rxBytes else curr.rxBytes
@@ -190,10 +206,13 @@ internal object TrafficHistoryCodec {
                 state.lastAppCounters[baselineKey] = AppByteTotal(bytes, pkts)
 
                 if (deltaBytes > 0L || deltaPkts > 0L) {
+                    val bucketKey = channelMetaByIface[iface]?.key?.takeIf(VpnTargets::isVpn)
+                        ?: state.ifaceToChannelKey[iface]?.takeIf(VpnTargets::isVpn)
+                        ?: iface
                     val dayApps = state.appDaily.getOrPut(dateStr) { LinkedHashMap() }
                     val appBucket = dayApps.getOrPut(meta.key) { LinkedHashMap() }
-                    val old = appBucket[iface] ?: AppByteTotal(0L, 0L)
-                    appBucket[iface] = AppByteTotal(old.bytes + deltaBytes, old.packets + deltaPkts)
+                    val old = appBucket[bucketKey] ?: AppByteTotal(0L, 0L)
+                    appBucket[bucketKey] = AppByteTotal(old.bytes + deltaBytes, old.packets + deltaPkts)
                 }
             }
         }

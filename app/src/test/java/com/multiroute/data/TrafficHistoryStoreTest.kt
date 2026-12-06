@@ -115,4 +115,87 @@ class TrafficHistoryStoreTest {
         assertEquals(0L, cleared.totalChannelRxBytes)
         assertEquals(200L, decoded.lastProcCounters.getValue("wlan0").rxBytes)
     }
+
+    @Test
+    fun vpnTrafficAggregatesAcrossTunRenumberingAndPreventsCrossVpnBleed() {
+        val state = TrafficHistoryState()
+        val day = LocalDate.of(2026, 12, 6)
+        val tsKey = "vpn:com.tailscale.ipn"
+        val wgKey = "vpn:com.wireguard.android"
+        val tsMeta = ChannelTrafficMeta(tsKey, "tun2", "VPN · Tailscale", "vpn")
+        val appMeta = AppTrafficMeta("com.carriez.flutter_hbb", 10568, "RustDesk")
+
+        // 1. Initial baseline on tun2 (lastRecordedAtMs == 0L -> proc baseline is 0)
+        TrafficHistoryCodec.recordSnapshot(
+            state = state,
+            procCounters = mapOf("tun2" to InterfaceByteCounters(1_000L, 500L)),
+            appCounters = mapOf(10568 to mapOf("tun2" to (5L to 400L))),
+            bootCount = 10,
+            today = day,
+            nowMs = 1_000L,
+            channelMetaByIface = mapOf("tun2" to tsMeta),
+            appMetaByUid = mapOf(10568 to appMeta)
+        )
+
+        // 2. Delta on tun2 (+2000 RX / +1000 TX, app +600B)
+        TrafficHistoryCodec.recordSnapshot(
+            state = state,
+            procCounters = mapOf("tun2" to InterfaceByteCounters(3_000L, 1_500L)),
+            appCounters = mapOf(10568 to mapOf("tun2" to (10L to 1_000L))),
+            bootCount = 10,
+            today = day,
+            nowMs = 2_000L,
+            channelMetaByIface = mapOf("tun2" to tsMeta),
+            appMetaByUid = mapOf(10568 to appMeta)
+        )
+
+        // 3. Tailscale disconnects, then reconnects on tun1 with initial counters (500 RX / 250 TX)
+        TrafficHistoryCodec.recordSnapshot(
+            state = state,
+            procCounters = emptyMap(),
+            appCounters = emptyMap(),
+            bootCount = 10,
+            today = day,
+            nowMs = 3_000L
+        )
+        val tsMetaTun1 = tsMeta.copy(interfaceName = "tun1")
+        TrafficHistoryCodec.recordSnapshot(
+            state = state,
+            procCounters = mapOf("tun1" to InterfaceByteCounters(500L, 250L)),
+            appCounters = mapOf(10568 to mapOf("tun1" to (3L to 500L))),
+            bootCount = 10,
+            today = day,
+            nowMs = 4_000L,
+            channelMetaByIface = mapOf("tun1" to tsMetaTun1),
+            appMetaByUid = mapOf(10568 to appMeta)
+        )
+
+        // 4. Another VPN (WireGuard) reuses tun2: must NOT bleed into Tailscale
+        val wgMeta = ChannelTrafficMeta(wgKey, "tun2", "VPN · WireGuard", "vpn")
+        TrafficHistoryCodec.recordSnapshot(
+            state = state,
+            procCounters = mapOf(
+                "tun1" to InterfaceByteCounters(500L, 250L),
+                "tun2" to InterfaceByteCounters(4_000L, 1_000L)
+            ),
+            appCounters = emptyMap(),
+            bootCount = 10,
+            today = day,
+            nowMs = 5_000L,
+            channelMetaByIface = mapOf("tun1" to tsMetaTun1, "tun2" to wgMeta)
+        )
+
+        val summary = TrafficHistoryCodec.querySummary(state, TrafficTimeRange.TODAY, day)
+        val tsAgg = summary.channels.single { it.key == tsKey }
+        val wgAgg = summary.channels.single { it.key == wgKey }
+        assertEquals(2_500L, tsAgg.rxBytes)
+        assertEquals(1_250L, tsAgg.txBytes)
+        assertEquals(4_000L, wgAgg.rxBytes)
+        assertEquals(1_000L, wgAgg.txBytes)
+
+        val rustDesk = summary.apps.single { it.uid == 10568 }
+        assertEquals(1_500L, rustDesk.totalBytes)
+        assertEquals(1, rustDesk.breakdown.size)
+        assertEquals(tsKey, rustDesk.breakdown.single().interfaceName)
+    }
 }
