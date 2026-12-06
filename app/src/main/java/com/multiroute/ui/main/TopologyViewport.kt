@@ -37,8 +37,39 @@ internal data class TopologyViewport(val scale: Float = 1f, val offset: Offset =
             abs(offset.x - other.offset.x) < 2f &&
             abs(offset.y - other.offset.y) < 2f
 
+    fun lerpTo(target: TopologyViewport, fraction: Float): TopologyViewport =
+        TopologyViewport(
+            scale = scale + (target.scale - scale) * fraction,
+            offset = Offset(
+                x = offset.x + (target.offset.x - offset.x) * fraction,
+                y = offset.y + (target.offset.y - offset.y) * fraction
+            )
+        )
+
+    fun doubleTapTarget(
+        tapOffset: Offset,
+        viewport: IntSize,
+        content: IntSize,
+        bottomInset: Int = 0
+    ): TopologyViewport? {
+        val fit = fit(viewport, content)
+        if (!constrained(viewport, content, bottomInset).isCloseTo(fit)) {
+            return null
+        }
+        val targetScale = if (fit.scale < 0.999f) 1f else DOUBLE_TAP_ZOOM_SCALE
+        return fit.transformed(
+            centroid = tapOffset,
+            pan = Offset.Zero,
+            zoom = targetScale / fit.scale,
+            viewport = viewport,
+            content = content,
+            bottomInset = bottomInset
+        )
+    }
+
     companion object {
         const val MAX_SCALE = 2.5f
+        const val DOUBLE_TAP_ZOOM_SCALE = 1.6f
 
         fun fit(viewport: IntSize, content: IntSize): TopologyViewport =
             TopologyViewport(scale = fitScale(viewport, content))

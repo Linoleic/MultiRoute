@@ -3,6 +3,13 @@ package com.multiroute.ui.main
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -517,10 +524,21 @@ fun ChannelsTab(
                                 )
                             }
                         }
-                        if (selectedNode != null) {
-                            val shortcuts = when (selectedNode) {
+                        var lastSelectedNode by remember { mutableStateOf<TopologyNode?>(null) }
+                        if (selectedNode != null) lastSelectedNode = selectedNode
+                        AnimatedVisibility(
+                            visible = selectedNode != null,
+                            enter = slideInVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) { it / 2 } +
+                                expandVertically(AppMotion.size, expandFrom = Alignment.Bottom) +
+                                fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()),
+                            exit = slideOutVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { it / 2 } +
+                                shrinkVertically(AppMotion.size, shrinkTowards = Alignment.Bottom) +
+                                fadeOut(MaterialTheme.motionScheme.fastEffectsSpec())
+                        ) {
+                            val activeNode = selectedNode ?: lastSelectedNode ?: return@AnimatedVisibility
+                            val shortcuts = when (activeNode) {
                                 is TopologyNode.Physical -> buildList {
-                                    val channel = selectedNode.channel
+                                    val channel = activeNode.channel
                                     add(TopologyShortcut(R.string.topology_action_details) { inspectChannel(channel) })
                                     add(TopologyShortcut(R.string.topology_action_test, !uiState.isTesting && !uiState.isTestingSingleChannel) {
                                         viewModel.testSingleChannel(channel)
@@ -530,18 +548,18 @@ fun ChannelsTab(
                                     }
                                 }
                                 is TopologyNode.Vpn -> listOf(
-                                    TopologyShortcut(R.string.topology_action_vpn_upstream, vpnUpstreams[selectedNode.channel.id]?.canEdit == true) {
-                                        vpnForPicker = selectedNode.channel
+                                    TopologyShortcut(R.string.topology_action_vpn_upstream, vpnUpstreams[activeNode.channel.id]?.canEdit == true) {
+                                        vpnForPicker = activeNode.channel
                                     },
                                     TopologyShortcut(R.string.topology_action_test, !uiState.isTesting && !uiState.isTestingSingleChannel) {
-                                        viewModel.testSingleChannel(selectedNode.channel)
+                                        viewModel.testSingleChannel(activeNode.channel)
                                     },
                                     TopologyShortcut(R.string.vpn_mgmt_title) { onOpenVpnManagement() },
-                                    TopologyShortcut(R.string.topology_action_details) { inspectChannel(selectedNode.channel) }
+                                    TopologyShortcut(R.string.topology_action_details) { inspectChannel(activeNode.channel) }
                                 )
                                 is TopologyNode.ProxyGateway -> buildList {
                                     add(TopologyShortcut(R.string.topology_action_open_gateway, onClick = onOpenProxyGateway))
-                                    if (selectedNode.draftAppCount > 0) {
+                                    if (activeNode.draftAppCount > 0) {
                                         add(TopologyShortcut(R.string.topology_action_proxy_apps) { viewModel.openTopologyApps(FILTER_PROXY_EGRESS) })
                                     }
                                 }
@@ -556,7 +574,7 @@ fun ChannelsTab(
                                     viewModel.openTopologyApps(CHANNEL_DEFAULT)
                                 })
                                 is TopologyNode.RoutedApps -> listOf(TopologyShortcut(R.string.topology_action_open_apps) {
-                                    viewModel.openTopologyApps(selectedNode.target)
+                                    viewModel.openTopologyApps(activeNode.target)
                                 })
                                 is TopologyNode.ProxyApps -> listOf(TopologyShortcut(R.string.topology_action_open_apps) {
                                     viewModel.openTopologyApps(FILTER_PROXY_EGRESS)
@@ -564,7 +582,7 @@ fun ChannelsTab(
                                 is TopologyNode.Offline -> emptyList()
                             }
                             TopologyActionBar(
-                                node = selectedNode,
+                                node = activeNode,
                                 topology = topology,
                                 shortcuts = shortcuts,
                                 wide = dualPane,
@@ -739,31 +757,21 @@ private fun TopologyActionBar(
         }
     }
     Surface(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = RoutingDimensions.contentPadding, vertical = 4.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = RoutingDimensions.contentPadding, vertical = 4.dp)
+            .animateContentSize(AppMotion.size),
         shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerHigh
     ) {
-        if (wide || shortcuts.size <= 1) {
-            Row(Modifier.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(summary, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (pathDetail != null) {
-                        Text(
-                            pathDetail,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-                actions()
-                close()
-            }
-        } else {
-            Column(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f).padding(start = 4.dp)) {
+        AnimatedContent(
+            targetState = node.id,
+            transitionSpec = { AppMotion.content() },
+            label = "topologyActionBarContent"
+        ) { _ ->
+            if (wide || shortcuts.size <= 1) {
+                Row(Modifier.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
                         Text(summary, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (pathDetail != null) {
                             Text(
@@ -775,9 +783,28 @@ private fun TopologyActionBar(
                             )
                         }
                     }
+                    actions()
                     close()
                 }
-                actions()
+            } else {
+                Column(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f).padding(start = 4.dp)) {
+                            Text(summary, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (pathDetail != null) {
+                                Text(
+                                    pathDetail,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        close()
+                    }
+                    actions()
+                }
             }
         }
     }

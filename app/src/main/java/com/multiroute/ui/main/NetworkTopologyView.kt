@@ -1,8 +1,13 @@
 package com.multiroute.ui.main
 
 import android.graphics.PathMeasure
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -12,6 +17,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -49,6 +55,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -71,6 +78,8 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
@@ -100,13 +109,16 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.multiroute.R
 import com.multiroute.model.NetworkChannel
+import com.multiroute.theme.AppMotion
 import com.multiroute.util.ChannelHealthStatus
 import com.multiroute.util.ChannelHealthTier
 import com.multiroute.util.ChannelTrafficStats
 import com.multiroute.util.NetworkUtils
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
@@ -182,15 +194,6 @@ internal fun NetworkTopologyView(
     val palette = rememberTopologyPalette()
     val verticalDirectPlan = remember(topology) { planVerticalDirectEdges(topology) }
     val maxLayerSize = remember(layers) { layers.maxOfOrNull { it.second.size } ?: 0 }
-    val contentWidth = if (orientation == TopologyOrientation.VERTICAL) {
-        TopologyCanvasMetrics.verticalMinWidthDp(
-            maxLayerSize,
-            verticalDirectPlan.leftCount,
-            verticalDirectPlan.rightCount
-        ).dp
-    } else {
-        TopologyCanvasMetrics.minWidthDp(layers.size).dp
-    }
     val colors = MaterialTheme.colorScheme
 
     Column(modifier.fillMaxSize()) {
@@ -226,59 +229,88 @@ internal fun NetworkTopologyView(
             }
         }
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-            ZoomableTopology(
-                contentWidth = contentWidth,
-                orientation = orientation,
-                hasSelection = selectedNodeId != null,
-                onClearSelection = onClearSelection,
-                modifier = Modifier.weight(1f)
-            ) {
-                TopologyGraph(
-                    topology = topology,
-                    layers = layers,
-                    verticalDirectPlan = verticalDirectPlan,
-                    orientation = orientation,
-                    palette = palette,
-                    trafficFlow = trafficFlow,
-                    healthFlow = healthFlow,
-                    testResults = testResults,
-                    selectedNodeId = selectedNodeId,
-                    onNodeClick = onNodeClick
-                )
+            AnimatedContent(
+                targetState = orientation,
+                modifier = Modifier.weight(1f),
+                transitionSpec = { AppMotion.content() },
+                label = "topologyOrientation"
+            ) { activeOrientation ->
+                val activeContentWidth = if (activeOrientation == TopologyOrientation.VERTICAL) {
+                    TopologyCanvasMetrics.verticalMinWidthDp(
+                        maxLayerSize,
+                        verticalDirectPlan.leftCount,
+                        verticalDirectPlan.rightCount
+                    ).dp
+                } else {
+                    TopologyCanvasMetrics.minWidthDp(layers.size).dp
+                }
+                ZoomableTopology(
+                    contentWidth = activeContentWidth,
+                    orientation = activeOrientation,
+                    hasSelection = selectedNodeId != null,
+                    onClearSelection = onClearSelection,
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    TopologyGraph(
+                        topology = topology,
+                        layers = layers,
+                        verticalDirectPlan = verticalDirectPlan,
+                        orientation = activeOrientation,
+                        palette = palette,
+                        trafficFlow = trafficFlow,
+                        healthFlow = healthFlow,
+                        testResults = testResults,
+                        selectedNodeId = selectedNodeId,
+                        onNodeClick = onNodeClick
+                    )
+                }
             }
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun OrientationTogglePill(orientation: TopologyOrientation, onClick: () -> Unit) {
     val isVertical = orientation == TopologyOrientation.VERTICAL
+    val inFx = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+    val inSpatial = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
     Surface(
         onClick = onClick,
+        modifier = Modifier.animateContentSize(AppMotion.size),
         shape = RoundedCornerShape(50),
         color = MaterialTheme.colorScheme.secondaryContainer,
         contentColor = MaterialTheme.colorScheme.onSecondaryContainer
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Icon(
-                painter = painterResource(
-                    if (isVertical) R.drawable.ic_symbol_view_agenda else R.drawable.ic_symbol_account_tree
-                ),
-                contentDescription = stringResource(R.string.topology_layout_switch_cd),
-                modifier = Modifier.size(14.dp)
-            )
-            Text(
-                text = stringResource(
-                    if (isVertical) R.string.topology_layout_vertical else R.string.topology_layout_horizontal
-                ),
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1
-            )
+        AnimatedContent(
+            targetState = isVertical,
+            transitionSpec = {
+                (fadeIn(inFx) + scaleIn(initialScale = 0.88f, animationSpec = inSpatial)) togetherWith
+                    (fadeOut(inFx) + scaleOut(targetScale = 0.88f, animationSpec = inSpatial))
+            },
+            label = "orientationPill"
+        ) { vertical ->
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(
+                    painter = painterResource(
+                        if (vertical) R.drawable.ic_symbol_view_agenda else R.drawable.ic_symbol_account_tree
+                    ),
+                    contentDescription = stringResource(R.string.topology_layout_switch_cd),
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = stringResource(
+                        if (vertical) R.string.topology_layout_vertical else R.string.topology_layout_horizontal
+                    ),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1
+                )
+            }
         }
     }
 }
@@ -299,10 +331,21 @@ private fun ZoomableTopology(
     content: @Composable () -> Unit
 ) {
     val viewport = rememberSaveable(stateSaver = topologyViewportSaver) { mutableStateOf<TopologyViewport?>(null) }
-    LaunchedEffect(orientation) { viewport.value = null }
+    val scope = rememberCoroutineScope()
+    val transitionProgress = remember { Animatable(1f) }
+    var transitionPair by remember { mutableStateOf<Pair<TopologyViewport, TopologyViewport>?>(null) }
+    var animJob by remember { mutableStateOf<Job?>(null) }
+    val spatialSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
+
+    LaunchedEffect(orientation) {
+        animJob?.cancel()
+        transitionPair = null
+        viewport.value = null
+    }
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
     var contentSize by remember { mutableStateOf(IntSize.Zero) }
     val clearSelection = rememberUpdatedState(onClearSelection)
+    val hasSelectionState = rememberUpdatedState(hasSelection)
     val fabClearancePx = with(LocalDensity.current) { 72.dp.roundToPx() }
     val hasMeasured = viewportSize.width > 0 && viewportSize.height > 0 &&
         contentSize.width > 0 && contentSize.height > 0
@@ -317,9 +360,29 @@ private fun ZoomableTopology(
     val showViewportFab = hasMeasured && (canZoomToActualSize || !atFit)
     val bottomInset = if (showViewportFab) fabClearancePx else 0
     val activeBottomInset = rememberUpdatedState(bottomInset)
-    val blankTap = if (hasSelection) Modifier.pointerInput(Unit) {
-        detectTapGestures(onTap = { clearSelection.value() })
-    } else Modifier
+
+    fun animateViewportTo(target: TopologyViewport?) {
+        if (!hasMeasured) {
+            viewport.value = target
+            return
+        }
+        val activePair = transitionPair
+        val start = if (activePair != null) {
+            activePair.first.lerpTo(activePair.second, transitionProgress.value)
+        } else {
+            (viewport.value ?: fitViewport).constrained(viewportSize, contentSize, bottomInset)
+        }
+        val targetInset = if (canZoomToActualSize || target != null) fabClearancePx else 0
+        val end = (target ?: fitViewport).constrained(viewportSize, contentSize, targetInset)
+        animJob?.cancel()
+        viewport.value = target
+        transitionPair = start to end
+        animJob = scope.launch {
+            transitionProgress.snapTo(0f)
+            transitionProgress.animateTo(1f, spatialSpec)
+            transitionPair = null
+        }
+    }
 
     Box(modifier.fillMaxSize()) {
         Layout(
@@ -330,7 +393,15 @@ private fun ZoomableTopology(
                 .onSizeChanged { viewportSize = it }
                 .pointerInput(Unit) {
                     detectTransformGestures(panZoomLock = true) { centroid, pan, zoom, _ ->
-                        val current = viewport.value ?: TopologyViewport.fit(size, contentSize)
+                        val activePair = transitionPair
+                        val current = if (activePair != null) {
+                            animJob?.cancel()
+                            transitionPair = null
+                            activePair.first.lerpTo(activePair.second, transitionProgress.value)
+                                .constrained(size, contentSize, activeBottomInset.value)
+                        } else {
+                            viewport.value ?: TopologyViewport.fit(size, contentSize)
+                        }
                         val candidate = current.transformed(
                             centroid,
                             pan,
@@ -343,7 +414,23 @@ private fun ZoomableTopology(
                         viewport.value = if (candidate.isCloseTo(fit)) null else candidate
                     }
                 }
-                .then(blankTap)
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onTap = { if (hasSelectionState.value) clearSelection.value() },
+                        onDoubleTap = { tapOffset ->
+                            val current = (viewport.value ?: TopologyViewport.fit(size, contentSize))
+                                .constrained(size, contentSize, activeBottomInset.value)
+                            animateViewportTo(
+                                current.doubleTapTarget(
+                                    tapOffset = tapOffset,
+                                    viewport = size,
+                                    content = contentSize,
+                                    bottomInset = activeBottomInset.value
+                                )
+                            )
+                        }
+                    )
+                }
         ) { measurables, constraints ->
             val layoutSize = IntSize(constraints.maxWidth, constraints.maxHeight)
             val graphWidth = maxOf(layoutSize.width, contentWidth.roundToPx())
@@ -351,8 +438,14 @@ private fun ZoomableTopology(
             val graphSize = IntSize(graph.width, graph.height)
             layout(layoutSize.width, layoutSize.height) {
                 graph.placeRelativeWithLayer(0, 0) {
-                    val fit = TopologyViewport.fit(layoutSize, graphSize)
-                    val view = (viewport.value ?: fit).constrained(layoutSize, graphSize, bottomInset = bottomInset)
+                    val activePair = transitionPair
+                    val view = if (activePair != null) {
+                        val interp = activePair.first.lerpTo(activePair.second, transitionProgress.value)
+                        interp.copy(scale = interp.scale.coerceAtLeast(0.1f))
+                    } else {
+                        val fit = TopologyViewport.fit(layoutSize, graphSize)
+                        (viewport.value ?: fit).constrained(layoutSize, graphSize, bottomInset = bottomInset)
+                    }
                     transformOrigin = TransformOrigin(0f, 0f)
                     scaleX = view.scale
                     scaleY = view.scale
@@ -370,19 +463,30 @@ private fun ZoomableTopology(
                 scaleOut(MaterialTheme.motionScheme.fastSpatialSpec())
         ) {
             val switchToActualSize = atFit && canZoomToActualSize
+            val fabInFx = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+            val fabInSpatial = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
             SmallFloatingActionButton(
-                onClick = { viewport.value = if (switchToActualSize) TopologyViewport() else null },
+                onClick = { animateViewportTo(if (switchToActualSize) TopologyViewport() else null) },
                 containerColor = MaterialTheme.colorScheme.secondaryContainer,
                 contentColor = MaterialTheme.colorScheme.onSecondaryContainer
             ) {
-                Icon(
-                    painterResource(
-                        if (switchToActualSize) R.drawable.ic_symbol_zoom_in else R.drawable.ic_symbol_fit_screen
-                    ),
-                    stringResource(
-                        if (switchToActualSize) R.string.topology_actual_size else R.string.topology_reset_view
+                AnimatedContent(
+                    targetState = switchToActualSize,
+                    transitionSpec = {
+                        (fadeIn(fabInFx) + scaleIn(initialScale = 0.8f, animationSpec = fabInSpatial)) togetherWith
+                            (fadeOut(fabInFx) + scaleOut(targetScale = 0.8f, animationSpec = fabInSpatial))
+                    },
+                    label = "viewportFabIcon"
+                ) { actualSize ->
+                    Icon(
+                        painterResource(
+                            if (actualSize) R.drawable.ic_symbol_zoom_in else R.drawable.ic_symbol_fit_screen
+                        ),
+                        stringResource(
+                            if (actualSize) R.string.topology_actual_size else R.string.topology_reset_view
+                        )
                     )
-                )
+                }
             }
         }
     }
@@ -474,6 +578,20 @@ private fun TopologyGraph(
             }
         }
     }
+    val edgeFocus = buildMap {
+        for (edge in topology.edges) {
+            key(edge) {
+                put(
+                    edge,
+                    animateFloatAsState(
+                        targetValue = if (trace != null && edge in trace.second) 1f else 0f,
+                        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+                        label = "topologyEdgeFocus"
+                    )
+                )
+            }
+        }
+    }
     val anchors = remember { TopologyAnchors() }
     val rates by trafficFlow.collectAsStateWithLifecycle()
     val hasAnyTraffic = rates.any { (iface, stats) -> iface in trackedIfaces && stats.hasTraffic() }
@@ -496,6 +614,17 @@ private fun TopologyGraph(
             }
         }
     }
+    var lastFocusedEdges by remember { mutableStateOf<Set<TopologyEdge>>(emptySet()) }
+    var lastEdgeLabels by remember { mutableStateOf<Map<TopologyEdge, String>>(emptyMap()) }
+    if (trace != null) {
+        lastFocusedEdges = trace.second
+        lastEdgeLabels = edgeLabelStrings
+    }
+    val pillProgress by animateFloatAsState(
+        targetValue = if (trace != null) 1f else 0f,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "topologyPillProgress"
+    )
 
     val textMeasurer = rememberTextMeasurer()
     val pathMeasure = remember { PathMeasure() }
@@ -641,12 +770,13 @@ private fun TopologyGraph(
                     rates[interfaceByNodeId[edge.to]].hasTraffic() ||
                         rates[interfaceByNodeId[edge.from]].hasTraffic()
                     )
-                val focused = trace != null && edge in trace.second
-                val lineWidth = when {
-                    edgeActive || focused -> 2.5.dp
-                    edge.style == TopologyEdgeStyle.WARNING -> 2.25.dp
-                    else -> 1.8.dp
+                val focusProgress = edgeFocus.getValue(edge).value.coerceIn(0f, 1f)
+                val baseWidthDp = when {
+                    edgeActive -> 2.5f
+                    edge.style == TopologyEdgeStyle.WARNING -> 2.25f
+                    else -> 1.8f
                 }
+                val lineWidth = (baseWidthDp + (2.6f - baseWidthDp).coerceAtLeast(0f) * focusProgress).dp
                 val pathEffect = when (edge.style) {
                     TopologyEdgeStyle.DASHED -> PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx()))
                     TopologyEdgeStyle.CIDR_PASSTHROUGH -> PathEffect.dashPathEffect(
@@ -684,23 +814,26 @@ private fun TopologyGraph(
         }
 
         val drawEdgePills: DrawScope.() -> Unit = {
-            val focusedEdges = trace?.second.orEmpty()
+            val focusedEdges = if (trace != null) trace.second else lastFocusedEdges
+            val labels = if (trace != null) edgeLabelStrings else lastEdgeLabels
+            val pillAlpha = pillProgress.coerceIn(0f, 1f)
+            val pillScale = (0.86f + 0.14f * pillProgress).coerceIn(0.86f, 1.06f)
             val pills = mutableListOf<EdgePillPlacement>()
             for (edge in focusedEdges) {
-                val label = edgeLabelStrings[edge] ?: continue
+                val label = labels[edge] ?: continue
                 if (label.isBlank()) continue
                 val geom = buildEdgeGeometry(edge) ?: continue
                 pathMeasure.setPath(geom.path.asAndroidPath(), false)
                 val len = pathMeasure.length
                 if (len > 4f && pathMeasure.getPosTan(len * 0.5f, measurePos, measureTan)) {
-                    val alpha = edgeAlpha.getValue(edge).value
+                    val alpha = edgeAlpha[edge]?.value ?: 1f
                     val baseColor = palette.edgeColor(edge.style)
                     val measured = textMeasurer.measure(label, style = pillTextStyle)
                     pills += EdgePillPlacement(
                         layoutResult = measured,
                         center = Offset(measurePos[0], measurePos[1]),
                         borderColor = baseColor.copy(alpha = 0.72f),
-                        alpha = alpha
+                        alpha = alpha * pillAlpha
                     )
                 }
             }
@@ -713,24 +846,27 @@ private fun TopologyGraph(
                 val left = (pill.center.x - w / 2f).coerceIn(2.dp.toPx(), (size.width - w - 2.dp.toPx()).coerceAtLeast(2.dp.toPx()))
                 val top = (pill.center.y - h / 2f).coerceIn(2.dp.toPx(), (size.height - h - 2.dp.toPx()).coerceAtLeast(2.dp.toPx()))
                 val cr = CornerRadius(h / 2f, h / 2f)
-                drawRoundRect(
-                    color = palette.pillBg.copy(alpha = 0.94f * pill.alpha),
-                    topLeft = Offset(left, top),
-                    size = Size(w, h),
-                    cornerRadius = cr
-                )
-                drawRoundRect(
-                    color = pill.borderColor.copy(alpha = pill.alpha),
-                    topLeft = Offset(left, top),
-                    size = Size(w, h),
-                    cornerRadius = cr,
-                    style = Stroke(width = 1.dp.toPx())
-                )
-                drawText(
-                    textLayoutResult = pill.layoutResult,
-                    color = palette.onSurface.copy(alpha = pill.alpha),
-                    topLeft = Offset(left + padX, top + padY)
-                )
+                val pivot = Offset(left + w / 2f, top + h / 2f)
+                scale(scaleX = pillScale, scaleY = pillScale, pivot = pivot) {
+                    drawRoundRect(
+                        color = palette.pillBg.copy(alpha = 0.94f * pill.alpha),
+                        topLeft = Offset(left, top),
+                        size = Size(w, h),
+                        cornerRadius = cr
+                    )
+                    drawRoundRect(
+                        color = pill.borderColor.copy(alpha = pill.alpha),
+                        topLeft = Offset(left, top),
+                        size = Size(w, h),
+                        cornerRadius = cr,
+                        style = Stroke(width = 1.dp.toPx())
+                    )
+                    drawText(
+                        textLayoutResult = pill.layoutResult,
+                        color = palette.onSurface.copy(alpha = pill.alpha),
+                        topLeft = Offset(left + padX, top + padY)
+                    )
+                }
             }
         }
 
@@ -775,7 +911,7 @@ private fun TopologyGraph(
                             }
                         }
                     }
-                    if (trace != null) {
+                    if (pillProgress > 0.01f) {
                         Canvas(Modifier.matchParentSize()) { drawEdgePills() }
                     }
                 }
@@ -830,7 +966,7 @@ private fun TopologyGraph(
                         }
                     }
                 }
-                if (trace != null) {
+                if (pillProgress > 0.01f) {
                     Canvas(Modifier.matchParentSize()) { drawEdgePills() }
                 }
             }
@@ -860,6 +996,11 @@ private fun NodeSlot(
             animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
             label = "topologyNodeAlpha"
         )
+        val scale by animateFloatAsState(
+            targetValue = if (node.id == selectedNodeId) 1.02f else 1f,
+            animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+            label = "topologyNodeScale"
+        )
         val testResult = when (node) {
             is TopologyNode.Physical -> testResults[node.channel.id]
             is TopologyNode.Vpn -> testResults[node.channel.id]
@@ -877,6 +1018,10 @@ private fun NodeSlot(
             modifier = modifier
                 .alpha(alpha)
                 .onGloballyPositioned { anchors.placeNode(node.id, it) }
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                }
         )
     }
 }
@@ -1010,6 +1155,22 @@ private fun TopologyNodeCard(
         else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
     }
 
+    val animatedContainer by animateColorAsState(
+        targetValue = container,
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "topologyCardContainer"
+    )
+    val animatedBorder by animateColorAsState(
+        targetValue = border,
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "topologyCardBorder"
+    )
+    val animatedBorderWidth by animateDpAsState(
+        targetValue = if (selected || active) 2.dp else 1.dp,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "topologyCardBorderWidth"
+    )
+
     Surface(
         modifier = modifier
             .alpha(if (offline) 0.68f else 1f)
@@ -1019,13 +1180,13 @@ private fun TopologyNodeCard(
             .then(if (offline) Modifier.drawWithContent {
                 drawContent()
                 drawRoundRect(
-                    color = border, cornerRadius = CornerRadius(16.dp.toPx()),
+                    color = animatedBorder, cornerRadius = CornerRadius(16.dp.toPx()),
                     style = Stroke(width = 2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx())))
                 )
             } else Modifier),
         shape = MaterialTheme.shapes.large,
-        color = container,
-        border = if (offline) null else BorderStroke(if (selected || active) 2.dp else 1.dp, border),
+        color = animatedContainer,
+        border = if (offline) null else BorderStroke(animatedBorderWidth, animatedBorder),
         tonalElevation = 0.dp
     ) {
         Column(

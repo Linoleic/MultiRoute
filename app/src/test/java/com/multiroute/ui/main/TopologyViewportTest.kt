@@ -177,4 +177,30 @@ class TopologyViewportTest {
         )
         assertEquals(Offset.Zero, allAxesFit.offset)
     }
+
+    @Test
+    fun lerpToInterpolatesScaleAndOffsetIncludingOvershoot() {
+        val start = TopologyViewport(scale = 0.5f, offset = Offset(0f, 0f))
+        val end = TopologyViewport(scale = 1.5f, offset = Offset(-100f, -200f))
+
+        assertEquals(start, start.lerpTo(end, 0f))
+        assertEquals(end, start.lerpTo(end, 1f))
+        assertEquals(TopologyViewport(scale = 1f, offset = Offset(-50f, -100f)), start.lerpTo(end, 0.5f))
+    }
+
+    @Test
+    fun doubleTapTargetZoomsToActualSizeOrDetailAndResetsWhenZoomed() {
+        val viewport = IntSize(width = 400, height = 600)
+        val oversized = IntSize(width = 800, height = 1200)
+        val fitOversized = TopologyViewport.fit(viewport, oversized)
+        val zoomedToActual = fitOversized.doubleTapTarget(Offset(200f, 300f), viewport, oversized)
+        assertEquals(1f, zoomedToActual!!.scale, 0.001f)
+        assertEquals(null, zoomedToActual.doubleTapTarget(Offset(200f, 300f), viewport, oversized))
+
+        val normal = IntSize(width = 400, height = 600)
+        val fitNormal = TopologyViewport.fit(viewport, normal)
+        val zoomedDetail = fitNormal.doubleTapTarget(Offset(100f, 150f), viewport, normal)
+        assertEquals(TopologyViewport.DOUBLE_TAP_ZOOM_SCALE, zoomedDetail!!.scale, 0.001f)
+        assertEquals(null, zoomedDetail.doubleTapTarget(Offset(100f, 150f), viewport, normal))
+    }
 }
