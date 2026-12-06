@@ -98,6 +98,8 @@ object ConfigTransfer {
         val channelBackups = RouteConfigProvider.getChannelBackupMap(context)
         val multiVpnPackages = RouteConfigProvider.getMultiVpnSecondaryPackages(context)
         val multiVpnCidrPackages = RouteConfigProvider.getMultiVpnCidrPassthroughPackages(context)
+        val multiVpnCidrHotspotPackages = RouteConfigProvider.getMultiVpnCidrHotspotPackages(context)
+        val multiVpnCidrOverrides = RouteConfigProvider.getMultiVpnCidrOverrides(context)
         val vpnHidePackages = RouteConfigProvider.getVpnHidePackages(context)
         val settingsObj = JSONObject()
             .put("dnsFollowsChannel", RouteConfigProvider.isDnsFollowsChannel(context))
@@ -115,6 +117,15 @@ object ConfigTransfer {
         }
         if (multiVpnCidrPackages.isNotEmpty()) {
             settingsObj.put("multiVpnCidrPassthroughPackages", JSONArray(multiVpnCidrPackages.sorted()))
+        }
+        if (multiVpnCidrHotspotPackages.isNotEmpty()) {
+            settingsObj.put("multiVpnCidrHotspotPackages", JSONArray(multiVpnCidrHotspotPackages.sorted()))
+        }
+        if (multiVpnCidrOverrides.isNotEmpty()) {
+            settingsObj.put(
+                "multiVpnCidrOverrides",
+                JSONObject(RouteConfigProvider.encodeMultiVpnCidrOverridesJson(multiVpnCidrOverrides))
+            )
         }
         if (vpnHidePackages.isNotEmpty()) {
             settingsObj.put("vpnHidePackages", JSONArray(vpnHidePackages.sorted()))
@@ -221,6 +232,18 @@ object ConfigTransfer {
                     .filter(com.multiroute.hook.MultiVpnPolicy::isValidPackageName)
                     .toSortedSet()
                 values[RouteConfigProvider.KEY_MULTI_VPN_CIDR_PASSTHROUGH_PACKAGES] = pkgs
+            }
+            if (s.has("multiVpnCidrHotspotPackages")) {
+                val pkgs = s.stringArray("multiVpnCidrHotspotPackages")
+                    .map { it.trim() }
+                    .filter(com.multiroute.hook.MultiVpnPolicy::isValidPackageName)
+                    .toSortedSet()
+                values[RouteConfigProvider.KEY_MULTI_VPN_CIDR_HOTSPOT_PACKAGES] = pkgs
+            }
+            if (s.has("multiVpnCidrOverrides")) {
+                val parsedOverrides = RouteConfigProvider.parseMultiVpnCidrOverridesJson(s.obj("multiVpnCidrOverrides").toString())
+                val encoded = RouteConfigProvider.encodeMultiVpnCidrOverridesJson(parsedOverrides)
+                values[RouteConfigProvider.KEY_MULTI_VPN_CIDR_OVERRIDES] = encoded
             }
             if (s.has("vpnHidePackages")) {
                 val pkgs = s.stringArray("vpnHidePackages")

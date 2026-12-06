@@ -385,11 +385,28 @@ class ConfigTransferTest {
                 .put("multiVpnEnabled", true)
                 .put("multiVpnSecondaryPackages", JSONArray(listOf("com.tailscale.ipn")))
                 .put("multiVpnCidrPassthroughPackages", JSONArray(listOf("com.tailscale.ipn", "bad pkg!")))
+                .put("multiVpnCidrHotspotPackages", JSONArray(listOf("com.tailscale.ipn")))
+                .put(
+                    "multiVpnCidrOverrides",
+                    JSONObject().put(
+                        "com.tailscale.ipn",
+                        JSONObject()
+                            .put("extra", JSONArray(listOf("100.64.0.0/10")))
+                            .put("exclude", JSONArray(listOf("192.168.1.0/24", "0.0.0.0/0")))
+                    )
+                )
         )
         val parsed = ConfigTransfer.parse(doc.toString())!!
         val routingSettings = parsed.rulesSettings[ConfigTransfer.Section.ROUTING]!!
         @Suppress("UNCHECKED_CAST")
         val cidrPkgs = routingSettings[RouteConfigProvider.KEY_MULTI_VPN_CIDR_PASSTHROUGH_PACKAGES] as Set<String>
         assertEquals(setOf("com.tailscale.ipn"), cidrPkgs)
+        @Suppress("UNCHECKED_CAST")
+        val hotspotPkgs = routingSettings[RouteConfigProvider.KEY_MULTI_VPN_CIDR_HOTSPOT_PACKAGES] as Set<String>
+        assertEquals(setOf("com.tailscale.ipn"), hotspotPkgs)
+        val overridesJson = routingSettings[RouteConfigProvider.KEY_MULTI_VPN_CIDR_OVERRIDES] as String
+        val decodedOverrides = RouteConfigProvider.parseMultiVpnCidrOverridesJson(overridesJson)
+        assertEquals(listOf("100.64.0.0/10"), decodedOverrides["com.tailscale.ipn"]?.extraCidrs)
+        assertEquals(listOf("192.168.1.0/24"), decodedOverrides["com.tailscale.ipn"]?.excludeCidrs)
     }
 }

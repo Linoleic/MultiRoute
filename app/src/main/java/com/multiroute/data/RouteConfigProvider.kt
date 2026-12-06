@@ -12,6 +12,8 @@ import com.multiroute.model.CHANNEL_DEFAULT
 import com.multiroute.util.ChannelFailoverResolver
 import com.multiroute.util.RouteRuleBuilder
 import com.multiroute.util.SuHelper
+import com.multiroute.util.VpnIntranetPassthroughPolicy
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -99,6 +101,8 @@ class RouteConfigProvider : ContentProvider() {
         const val KEY_MULTI_VPN_ENABLED = "multi_vpn_enabled"
         const val KEY_MULTI_VPN_SECONDARY_PACKAGES = "multi_vpn_secondary_packages"
         const val KEY_MULTI_VPN_CIDR_PASSTHROUGH_PACKAGES = "multi_vpn_cidr_passthrough_packages"
+        const val KEY_MULTI_VPN_CIDR_HOTSPOT_PACKAGES = "multi_vpn_cidr_hotspot_packages"
+        const val KEY_MULTI_VPN_CIDR_OVERRIDES = "multi_vpn_cidr_overrides"
         const val KEY_VPN_HIDE_ENABLED = "vpn_hide_enabled"
         const val KEY_VPN_HIDE_PACKAGES = "vpn_hide_packages"
 
@@ -145,6 +149,97 @@ class RouteConfigProvider : ContentProvider() {
                 .toSortedSet()
             context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit()
                 .putStringSet(KEY_MULTI_VPN_CIDR_PASSTHROUGH_PACKAGES, sanitized)
+                .apply()
+        }
+
+        fun getMultiVpnCidrHotspotPackages(context: Context): Set<String> {
+            val raw = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                .getStringSet(KEY_MULTI_VPN_CIDR_HOTSPOT_PACKAGES, emptySet())
+                .orEmpty()
+            return raw.map { it.trim() }
+                .filter(com.multiroute.hook.MultiVpnPolicy::isValidPackageName)
+                .toSortedSet()
+        }
+
+        fun setMultiVpnCidrHotspotPackages(context: Context, packages: Set<String>) {
+            val sanitized = packages.map { it.trim() }
+                .filter(com.multiroute.hook.MultiVpnPolicy::isValidPackageName)
+                .toSortedSet()
+            context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit()
+                .putStringSet(KEY_MULTI_VPN_CIDR_HOTSPOT_PACKAGES, sanitized)
+                .apply()
+        }
+
+        fun parseMultiVpnCidrOverridesJson(raw: String?): Map<String, VpnIntranetPassthroughPolicy.CidrOverrideConfig> {
+            if (raw.isNullOrBlank()) return emptyMap()
+            return runCatching {
+                val root = JSONObject(raw)
+                val result = linkedMapOf<String, VpnIntranetPassthroughPolicy.CidrOverrideConfig>()
+                val keys = root.keys()
+                while (keys.hasNext()) {
+                    val pkg = keys.next().trim()
+                    if (!com.multiroute.hook.MultiVpnPolicy.isValidPackageName(pkg)) continue
+                    val obj = root.optJSONObject(pkg) ?: continue
+                    val extraRaw = obj.optJSONArray("extra")
+                    val excludeRaw = obj.optJSONArray("exclude")
+                    val extraList = buildList {
+                        if (extraRaw != null) {
+                            for (i in 0 until extraRaw.length()) add(extraRaw.optString(i, ""))
+                        }
+                    }
+                    val excludeList = buildList {
+                        if (excludeRaw != null) {
+                            for (i in 0 until excludeRaw.length()) add(excludeRaw.optString(i, ""))
+                        }
+                    }
+                    val (validExtra, _) = VpnIntranetPassthroughPolicy.parseCidrList(extraList.joinToString("\n"))
+                    val (validExclude, _) = VpnIntranetPassthroughPolicy.parseCidrList(excludeList.joinToString("\n"))
+                    val cfg = VpnIntranetPassthroughPolicy.CidrOverrideConfig(
+                        extraCidrs = validExtra,
+                        excludeCidrs = validExclude
+                    )
+                    if (!cfg.isEmpty) {
+                        result[pkg] = cfg
+                    }
+                }
+                result
+            }.getOrDefault(emptyMap())
+        }
+
+        fun encodeMultiVpnCidrOverridesJson(
+            overrides: Map<String, VpnIntranetPassthroughPolicy.CidrOverrideConfig>
+        ): String {
+            val root = JSONObject()
+            for ((pkg, cfg) in overrides.toSortedMap()) {
+                val cleanPkg = pkg.trim()
+                if (!com.multiroute.hook.MultiVpnPolicy.isValidPackageName(cleanPkg)) continue
+                val (validExtra, _) = VpnIntranetPassthroughPolicy.parseCidrList(cfg.extraCidrs.joinToString("\n"))
+                val (validExclude, _) = VpnIntranetPassthroughPolicy.parseCidrList(cfg.excludeCidrs.joinToString("\n"))
+                if (validExtra.isEmpty() && validExclude.isEmpty()) continue
+                val obj = JSONObject()
+                if (validExtra.isNotEmpty()) obj.put("extra", JSONArray(validExtra))
+                if (validExclude.isNotEmpty()) obj.put("exclude", JSONArray(validExclude))
+                root.put(cleanPkg, obj)
+            }
+            return root.toString()
+        }
+
+        fun getMultiVpnCidrOverrides(context: Context): Map<String, VpnIntranetPassthroughPolicy.CidrOverrideConfig> {
+            val raw = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                .getString(KEY_MULTI_VPN_CIDR_OVERRIDES, null)
+            return parseMultiVpnCidrOverridesJson(raw)
+        }
+
+        fun setMultiVpnCidrOverrides(
+            context: Context,
+            overrides: Map<String, VpnIntranetPassthroughPolicy.CidrOverrideConfig>
+        ) {
+            val encoded = encodeMultiVpnCidrOverridesJson(overrides)
+            context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit()
+                .apply {
+                    if (encoded == "{}") remove(KEY_MULTI_VPN_CIDR_OVERRIDES)
+                    else putString(KEY_MULTI_VPN_CIDR_OVERRIDES, encoded)
+                }
                 .apply()
         }
 

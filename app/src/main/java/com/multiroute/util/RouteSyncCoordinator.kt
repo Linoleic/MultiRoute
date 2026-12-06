@@ -422,6 +422,7 @@ internal class RouteSyncCoordinator(
 
     private fun resolveVpnCidrPassthroughTargets(
         context: Context,
+        runtimeChannels: List<com.multiroute.model.NetworkChannel>,
         vpnChannels: Map<String, com.multiroute.model.NetworkChannel>
     ): List<VpnIntranetPassthroughPolicy.VpnPassthroughTarget> {
         if (!RouteConfigProvider.isMultiVpnEnabled(context) || ScenarioStore.isRoutingPaused(context)) {
@@ -431,6 +432,8 @@ internal class RouteSyncCoordinator(
             RouteConfigProvider.getMultiVpnCidrPassthroughPackages(context)
         if (eligiblePackages.isEmpty() || vpnChannels.isEmpty()) return emptyList()
 
+        val localLanPrefixes = VpnIntranetPassthroughPolicy.extractLocalLanPrefixes(runtimeChannels)
+        val overrides = RouteConfigProvider.getMultiVpnCidrOverrides(context)
         val targets = mutableListOf<VpnIntranetPassthroughPolicy.VpnPassthroughTarget>()
         for ((iface, ch) in vpnChannels.toSortedMap()) {
             val ownerPkg = ch.vpnOwnerPackage ?: continue
@@ -450,14 +453,21 @@ internal class RouteSyncCoordinator(
                 )
                 v4 + v6
             }
+            val override = overrides[ownerPkg]
             val assessment = VpnIntranetPassthroughPolicy.assessRoutes(
                 routes = routes,
                 dnsServers = ch.dnsServers,
-                linkAddresses = ch.allIpAddresses
+                linkAddresses = ch.allIpAddresses,
+                localLanPrefixes = localLanPrefixes,
+                extraCidrs = override?.extraCidrs.orEmpty(),
+                excludeCidrs = override?.excludeCidrs.orEmpty()
             )
             if (assessment.isGlobalVpn) {
                 Log.w(TAG, "Skipping CIDR passthrough for $iface ($ownerPkg): global route detected")
                 continue
+            }
+            if (assessment.conflictedPrefixes.isNotEmpty()) {
+                Log.i(TAG, "Avoided local LAN conflict for $iface ($ownerPkg): ${assessment.conflictedPrefixes}")
             }
             if (assessment.isEligibleForPassthrough) {
                 targets.add(
@@ -508,7 +518,7 @@ internal class RouteSyncCoordinator(
         val scenario = resolveScenarioProfile(context, baseUidRules, profiles)
         val runtimeChannels = NetworkUtils.getActiveChannels(context)
         val vpnChannels = runtimeChannels.filter { it.isVpn }.associateBy { it.interfaceName }
-        val vpnCidrTargets = resolveVpnCidrPassthroughTargets(context, vpnChannels)
+        val vpnCidrTargets = resolveVpnCidrPassthroughTargets(context, runtimeChannels, vpnChannels)
         if (vpnCidrTargets.isNotEmpty()) {
             Log.i(
                 TAG,
@@ -621,6 +631,11 @@ internal class RouteSyncCoordinator(
                 shell.executeCommand("rm -f /data/adb/service.d/00-multiroute-restore.sh")
             }
             notifyRouteRulesChanged(context)
+            runCatching {
+                com.multiroute.hotspot.HotspotPolicyReconciler.reconcileFromBackground(context, force = false)
+            }.onFailure {
+                Log.w(TAG, "Background hotspot policy reconcile failed: ${it.message}")
+            }
             return bootOk
         }
 

@@ -1,5 +1,8 @@
 package com.multiroute.util
 
+import com.multiroute.model.NetworkChannel
+import java.net.InetAddress
+
 /**
  * Pure JVM policy and formatting helpers for secondary-VPN intranet CIDR passthrough and
  * MagicDNS / intranet domain snippet generation.
@@ -12,10 +15,20 @@ object VpnIntranetPassthroughPolicy {
 
     private val DOMAIN_REGEX = Regex("""^[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*\.[a-zA-Z]{2,}$""")
 
+    data class CidrOverrideConfig(
+        val extraCidrs: List<String> = emptyList(),
+        val excludeCidrs: List<String> = emptyList()
+    ) {
+        val isEmpty: Boolean get() = extraCidrs.isEmpty() && excludeCidrs.isEmpty()
+    }
+
     data class VpnRouteAssessment(
         val prefixes: List<String>,
         val hasDefaultRoute: Boolean,
-        val coversBroadPublicSpace: Boolean
+        val coversBroadPublicSpace: Boolean,
+        val conflictedPrefixes: List<String> = emptyList(),
+        val excludedPrefixes: List<String> = emptyList(),
+        val extraPrefixesApplied: List<String> = emptyList()
     ) {
         val isGlobalVpn: Boolean get() = hasDefaultRoute || coversBroadPublicSpace
         val isEligibleForPassthrough: Boolean get() = !isGlobalVpn && prefixes.isNotEmpty()
@@ -62,10 +75,108 @@ object VpnIntranetPassthroughPolicy {
             (a == 100 && b in 64..127)
     }
 
+    fun cidrsOverlap(a: String, b: String): Boolean {
+        val normA = normalizePrefix(a) ?: return false
+        val normB = normalizePrefix(b) ?: return false
+        val isV6A = ':' in normA
+        val isV6B = ':' in normB
+        if (isV6A != isV6B) return false
+
+        val lenA = normA.substringAfter('/').toIntOrNull() ?: return false
+        val lenB = normB.substringAfter('/').toIntOrNull() ?: return false
+        val commonLen = minOf(lenA, lenB)
+        if (commonLen == 0) return true
+
+        val hostA = normA.substringBefore('/')
+        val hostB = normB.substringBefore('/')
+        return if (!isV6A) {
+            val valA = ipv4ToLong(hostA) ?: return false
+            val valB = ipv4ToLong(hostB) ?: return false
+            val mask = (0xFFFFFFFFL shl (32 - commonLen)) and 0xFFFFFFFFL
+            (valA and mask) == (valB and mask)
+        } else {
+            val bytesA = runCatching { InetAddress.getByName(hostA).address }.getOrNull() ?: return false
+            val bytesB = runCatching { InetAddress.getByName(hostB).address }.getOrNull() ?: return false
+            if (bytesA.size != 16 || bytesB.size != 16) return false
+            val fullBytes = commonLen / 8
+            for (i in 0 until fullBytes) {
+                if (bytesA[i] != bytesB[i]) return false
+            }
+            val remBits = commonLen % 8
+            if (remBits > 0) {
+                val mask = (0xFF shl (8 - remBits)) and 0xFF
+                if ((bytesA[fullBytes].toInt() and mask) != (bytesB[fullBytes].toInt() and mask)) {
+                    return false
+                }
+            }
+            true
+        }
+    }
+
+    fun networkPrefixOf(cidr: String): String? {
+        val normalized = normalizePrefix(cidr) ?: return null
+        if (isFilteredPrefix(normalized)) return null
+        val prefixLen = normalized.substringAfter('/').toIntOrNull() ?: return null
+        val host = normalized.substringBefore('/')
+        return if (':' in normalized) {
+            if (prefixLen !in 1..126) return null
+            val bytes = runCatching { InetAddress.getByName(host).address }.getOrNull() ?: return null
+            if (bytes.size != 16) return null
+            val out = bytes.copyOf()
+            val fullBytes = prefixLen / 8
+            val remBits = prefixLen % 8
+            if (fullBytes < 16) {
+                if (remBits > 0) {
+                    val mask = (0xFF shl (8 - remBits)) and 0xFF
+                    out[fullBytes] = (out[fullBytes].toInt() and mask).toByte()
+                    for (i in (fullBytes + 1) until 16) out[i] = 0
+                } else {
+                    for (i in fullBytes until 16) out[i] = 0
+                }
+            }
+            val addrText = runCatching { InetAddress.getByAddress(out).hostAddress }.getOrNull() ?: return null
+            "$addrText/$prefixLen".lowercase().takeIf(RouteRuleBuilder::isValidPrefix)
+        } else {
+            if (prefixLen !in 1..31) return null
+            val ipLong = ipv4ToLong(host) ?: return null
+            val mask = (0xFFFFFFFFL shl (32 - prefixLen)) and 0xFFFFFFFFL
+            val net = ipLong and mask
+            "${(net ushr 24) and 0xFF}.${(net ushr 16) and 0xFF}.${(net ushr 8) and 0xFF}.${net and 0xFF}/$prefixLen"
+        }
+    }
+
+    fun extractLocalLanPrefixes(channels: Collection<NetworkChannel>): List<String> =
+        channels.asSequence()
+            .filter { !it.isVpn && !it.isHotspot && (it.transportType == "WLAN" || it.transportType == "ethernet") }
+            .flatMap { it.allIpAddresses.asSequence() }
+            .mapNotNull(::networkPrefixOf)
+            .distinct()
+            .sortedWith(compareBy<String>({ ':' in it }, { it }))
+            .toList()
+
+    fun parseCidrList(raw: String): Pair<List<String>, List<String>> {
+        val valid = linkedSetOf<String>()
+        val invalid = mutableListOf<String>()
+        for (token in raw.split('\n', '\r', ',', ';', ' ', '\t')) {
+            val trimmed = token.trim()
+            if (trimmed.isEmpty()) continue
+            val normalized = normalizePrefix(trimmed)
+            if (normalized == null || isFilteredPrefix(normalized)) {
+                invalid.add(trimmed)
+            } else {
+                valid.add(normalized)
+            }
+        }
+        return valid.toList() to invalid
+    }
+
     fun assessRoutes(
         routes: Collection<String>,
         dnsServers: Collection<String> = emptyList(),
-        linkAddresses: Collection<String> = emptyList()
+        linkAddresses: Collection<String> = emptyList(),
+        localLanPrefixes: Collection<String> = emptyList(),
+        extraCidrs: Collection<String> = emptyList(),
+        excludeCidrs: Collection<String> = emptyList()
     ): VpnRouteAssessment {
         var hasDefaultRoute = false
         var coversBroadPublicSpace = false
@@ -127,14 +238,45 @@ object VpnIntranetPassthroughPolicy {
             }
         }
 
-        val sorted = candidates
+        val extraApplied = mutableListOf<String>()
+        for (rawExtra in extraCidrs) {
+            val normalized = normalizePrefix(rawExtra) ?: continue
+            if (isFilteredPrefix(normalized) || normalized in ownHostPrefixes) continue
+            if (candidates.add(normalized)) {
+                extraApplied.add(normalized)
+            }
+        }
+
+        val normalizedExcludes = excludeCidrs
+            .mapNotNull(::normalizePrefix)
+            .filterNot(::isFilteredPrefix)
+        val normalizedLans = localLanPrefixes
+            .mapNotNull(::normalizePrefix)
+            .filterNot(::isFilteredPrefix)
+
+        val excluded = mutableListOf<String>()
+        val conflicted = mutableListOf<String>()
+        val kept = mutableListOf<String>()
+
+        for (prefix in candidates) {
+            when {
+                normalizedExcludes.any { cidrsOverlap(prefix, it) } -> excluded.add(prefix)
+                normalizedLans.any { cidrsOverlap(prefix, it) } -> conflicted.add(prefix)
+                else -> kept.add(prefix)
+            }
+        }
+
+        val sorted = kept
             .sortedWith(compareBy<String>({ ':' in it }, { it }))
             .take(MAX_PREFIXES_PER_VPN)
 
         return VpnRouteAssessment(
             prefixes = sorted,
             hasDefaultRoute = false,
-            coversBroadPublicSpace = false
+            coversBroadPublicSpace = false,
+            conflictedPrefixes = conflicted.sortedWith(compareBy<String>({ ':' in it }, { it })),
+            excludedPrefixes = excluded.sortedWith(compareBy<String>({ ':' in it }, { it })),
+            extraPrefixesApplied = extraApplied.filter { it in sorted }.sortedWith(compareBy<String>({ ':' in it }, { it }))
         )
     }
 
@@ -235,6 +377,14 @@ object VpnIntranetPassthroughPolicy {
             a == 127 ||
             (a == 169 && b == 254) ||
             a in 224..239
+    }
+
+    private fun ipv4ToLong(ip: String): Long? {
+        val octets = parseIpv4Octets(ip) ?: return null
+        return ((octets[0].toLong() shl 24) or
+            (octets[1].toLong() shl 16) or
+            (octets[2].toLong() shl 8) or
+            octets[3].toLong()) and 0xFFFFFFFFL
     }
 
     private fun parseIpv4Octets(ip: String): IntArray? {

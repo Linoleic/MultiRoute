@@ -109,4 +109,33 @@ class VpnIntranetPassthroughPolicyTest {
         assertTrue(snippets.singBoxJson.contains("\"domain_suffix\": [\"taile86e72.ts.net\", \"corp.internal\"]"))
         assertTrue(snippets.singBoxJson.contains("\"address\": \"100.100.100.100\""))
     }
+
+    @Test
+    fun cidrOverlapAndNetworkPrefixAndLanConflictAvoidance() {
+        assertTrue(VpnIntranetPassthroughPolicy.cidrsOverlap("192.168.1.5/32", "192.168.1.0/24"))
+        assertTrue(VpnIntranetPassthroughPolicy.cidrsOverlap("192.168.0.0/16", "192.168.1.0/24"))
+        assertFalse(VpnIntranetPassthroughPolicy.cidrsOverlap("192.168.2.0/24", "192.168.1.0/24"))
+        assertTrue(VpnIntranetPassthroughPolicy.cidrsOverlap("fd7a:115c:a1e0::53/128", "fd7a:115c:a1e0::/48"))
+        assertFalse(VpnIntranetPassthroughPolicy.cidrsOverlap("10.0.0.0/8", "fd7a:115c:a1e0::/48"))
+
+        assertEquals("192.168.1.0/24", VpnIntranetPassthroughPolicy.networkPrefixOf("192.168.1.42/24"))
+        assertNull(VpnIntranetPassthroughPolicy.networkPrefixOf("192.168.1.42/32"))
+        assertNull(VpnIntranetPassthroughPolicy.networkPrefixOf("169.254.1.2/16"))
+
+        val (valid, invalid) = VpnIntranetPassthroughPolicy.parseCidrList("100.64.0.0/10, 10.1.2.3\n0.0.0.0/0, bad_cidr")
+        assertEquals(listOf("100.64.0.0/10", "10.1.2.3/32"), valid)
+        assertEquals(listOf("0.0.0.0/0", "bad_cidr"), invalid)
+
+        val assessed = VpnIntranetPassthroughPolicy.assessRoutes(
+            routes = listOf("192.168.1.0/24", "10.8.0.0/16", "100.67.4.106/32"),
+            localLanPrefixes = listOf("192.168.1.0/24"),
+            extraCidrs = listOf("100.64.0.0/10"),
+            excludeCidrs = listOf("10.8.0.0/16")
+        )
+        assertFalse(assessed.isGlobalVpn)
+        assertEquals(listOf("100.64.0.0/10", "100.67.4.106/32"), assessed.prefixes)
+        assertEquals(listOf("192.168.1.0/24"), assessed.conflictedPrefixes)
+        assertEquals(listOf("10.8.0.0/16"), assessed.excludedPrefixes)
+        assertEquals(listOf("100.64.0.0/10"), assessed.extraPrefixesApplied)
+    }
 }
