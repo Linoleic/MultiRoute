@@ -553,6 +553,10 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     fun setMultiVpnSecondaryPackages(packages: Set<String>) = envDelegate.setMultiVpnSecondaryPackages(packages)
     fun setMultiVpnCidrPassthrough(packageName: String, enabled: Boolean) =
         envDelegate.setMultiVpnCidrPassthrough(packageName, enabled)
+    fun setMultiVpnCidrHotspot(packageName: String, enabled: Boolean) =
+        envDelegate.setMultiVpnCidrHotspot(packageName, enabled)
+    fun setMultiVpnCidrOverride(packageName: String, extraCidrs: List<String>, excludeCidrs: List<String>) =
+        envDelegate.setMultiVpnCidrOverride(packageName, extraCidrs, excludeCidrs)
     fun setVpnHideEnabled(enabled: Boolean) = envDelegate.setVpnHideEnabled(enabled)
     fun setVpnHidePackages(packages: Set<String>) = envDelegate.setVpnHidePackages(packages)
 

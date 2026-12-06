@@ -646,30 +646,94 @@ internal fun NetworkSettingsPanel(uiState: MainUiState, viewModel: MainScreenVie
                                             pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
                                         }.getOrDefault(pkg)
                                     }
-                                    Row(
+                                    val cidrOn = pkg in uiState.multiVpnCidrPassthroughPackages
+                                    val hotspotOn = pkg in uiState.multiVpnCidrHotspotPackages
+                                    val overrideCfg = uiState.multiVpnCidrOverrides[pkg]
+                                        ?: com.multiroute.util.VpnIntranetPassthroughPolicy.CidrOverrideConfig()
+                                    var showOverrideDialog by remember(pkg) { mutableStateOf(false) }
+
+                                    Column(
                                         modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
-                                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                                            Text(
-                                                text = label,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = pkg,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.outline,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                                Text(
+                                                    text = label,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = pkg,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.outline,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            Switch(
+                                                checked = cidrOn,
+                                                onCheckedChange = { checked ->
+                                                    viewModel.setMultiVpnCidrPassthrough(pkg, checked)
+                                                }
                                             )
                                         }
-                                        Switch(
-                                            checked = pkg in uiState.multiVpnCidrPassthroughPackages,
-                                            onCheckedChange = { checked ->
-                                                viewModel.setMultiVpnCidrPassthrough(pkg, checked)
+                                        if (cidrOn) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Switch(
+                                                        checked = hotspotOn,
+                                                        onCheckedChange = { checked ->
+                                                            viewModel.setMultiVpnCidrHotspot(pkg, checked)
+                                                        }
+                                                    )
+                                                    Text(
+                                                        text = stringResource(R.string.vpn_cidr_hotspot_short),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                TextButton(
+                                                    onClick = { showOverrideDialog = true },
+                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                                ) {
+                                                    Text(
+                                                        text = if (overrideCfg.isEmpty) {
+                                                            stringResource(R.string.vpn_cidr_override_btn)
+                                                        } else {
+                                                            stringResource(
+                                                                R.string.vpn_cidr_override_summary,
+                                                                overrideCfg.extraCidrs.size,
+                                                                overrideCfg.excludeCidrs.size
+                                                            )
+                                                        },
+                                                        style = MaterialTheme.typography.labelSmall
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if (showOverrideDialog) {
+                                        VpnCidrOverrideDialog(
+                                            appLabel = label,
+                                            initialConfig = overrideCfg,
+                                            showTailscaleQuickChip = pkg.contains("tailscale", ignoreCase = true),
+                                            onDismiss = { showOverrideDialog = false },
+                                            onSave = { extra, exclude ->
+                                                showOverrideDialog = false
+                                                viewModel.setMultiVpnCidrOverride(pkg, extra, exclude)
                                             }
                                         )
                                     }

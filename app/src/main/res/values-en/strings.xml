@@ -1360,4 +1360,19 @@
     <string name="vpn_dns_copy_singbox">Copy sing-box snippet</string>
     <string name="vpn_dns_copied_clash">Copied Clash DNS snippet</string>
     <string name="vpn_dns_copied_singbox">Copied sing-box DNS snippet</string>
+    <string name="vpn_cidr_conflict_avoided">Auto-avoided local LAN conflict: %1$s</string>
+    <string name="vpn_cidr_hotspot_title">Allow hotspot clients to reach intranet</string>
+    <string name="vpn_cidr_hotspot_desc">Tethered devices can reach %1$d IPv4 intranet prefixes</string>
+    <string name="vpn_cidr_hotspot_desc_off">Let hotspot clients reach these IPv4 intranet prefixes directly</string>
+    <string name="vpn_cidr_hotspot_short">Hotspot</string>
+    <string name="vpn_cidr_override_btn">Custom CIDRs</string>
+    <string name="vpn_cidr_override_summary">Extra %1$d · Excluded %2$d</string>
+    <string name="vpn_cidr_override_dialog_title">Custom CIDRs · %1$s</string>
+    <string name="vpn_cidr_override_extra_label">Extra CIDRs</string>
+    <string name="vpn_cidr_override_extra_hint">Newline or comma separated, e.g. 100.64.0.0/10</string>
+    <string name="vpn_cidr_override_exclude_label">Exclude CIDRs</string>
+    <string name="vpn_cidr_override_exclude_hint">Newline or comma separated, e.g. 192.168.1.0/24</string>
+    <string name="vpn_cidr_override_chip_tailscale">+ 100.64.0.0/10 (Tailscale)</string>
+    <string name="vpn_cidr_override_invalid">Invalid or disallowed CIDR: %1$s</string>
+    <string name="vpn_cidr_override_clear">Clear</string>
 </resources>

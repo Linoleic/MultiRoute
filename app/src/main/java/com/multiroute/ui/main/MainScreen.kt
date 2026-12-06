@@ -554,8 +554,16 @@ fun MainScreen(
                             isMultiVpnEnabled = uiState.isMultiVpnEnabled,
                             multiVpnSecondaryPackages = uiState.multiVpnSecondaryPackages,
                             multiVpnCidrPassthroughPackages = uiState.multiVpnCidrPassthroughPackages,
+                            multiVpnCidrHotspotPackages = uiState.multiVpnCidrHotspotPackages,
+                            multiVpnCidrOverrides = uiState.multiVpnCidrOverrides,
                             onToggleVpnCidrPassthrough = { pkg, enabled ->
                                 viewModel.setMultiVpnCidrPassthrough(pkg, enabled)
+                            },
+                            onToggleVpnCidrHotspot = { pkg, enabled ->
+                                viewModel.setMultiVpnCidrHotspot(pkg, enabled)
+                            },
+                            onSaveVpnCidrOverride = { pkg, extra, exclude ->
+                                viewModel.setMultiVpnCidrOverride(pkg, extra, exclude)
                             },
                             onChangeHotspotUpstream = if (channel.isHotspot) {
                                 {

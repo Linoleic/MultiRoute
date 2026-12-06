@@ -1355,4 +1355,19 @@
     <string name="vpn_dns_copy_singbox">复制 sing-box 配置</string>
     <string name="vpn_dns_copied_clash">已复制 Clash DNS 分流片段</string>
     <string name="vpn_dns_copied_singbox">已复制 sing-box DNS 分流片段</string>
+    <string name="vpn_cidr_conflict_avoided">已自动避让本地局域网冲突：%1$s</string>
+    <string name="vpn_cidr_hotspot_title">热点设备也穿透此内网</string>
+    <string name="vpn_cidr_hotspot_desc">已允许热点下挂设备穿透 %1$d 条 IPv4 内网前缀</string>
+    <string name="vpn_cidr_hotspot_desc_off">开启后连入手机热点的设备也可直连这些 IPv4 内网前缀</string>
+    <string name="vpn_cidr_hotspot_short">热点穿透</string>
+    <string name="vpn_cidr_override_btn">自定义网段</string>
+    <string name="vpn_cidr_override_summary">附加 %1$d 条 · 排除 %2$d 条</string>
+    <string name="vpn_cidr_override_dialog_title">自定义内网网段 · %1$s</string>
+    <string name="vpn_cidr_override_extra_label">附加穿透网段</string>
+    <string name="vpn_cidr_override_extra_hint">每行或逗号分隔，如 100.64.0.0/10</string>
+    <string name="vpn_cidr_override_exclude_label">排除网段</string>
+    <string name="vpn_cidr_override_exclude_hint">每行或逗号分隔，如 192.168.1.0/24</string>
+    <string name="vpn_cidr_override_chip_tailscale">+ 100.64.0.0/10 (Tailscale)</string>
+    <string name="vpn_cidr_override_invalid">无效或不允许的网段：%1$s</string>
+    <string name="vpn_cidr_override_clear">清空</string>
 </resources>

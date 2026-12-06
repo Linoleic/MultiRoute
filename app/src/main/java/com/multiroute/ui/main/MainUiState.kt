@@ -150,6 +150,8 @@ data class SystemEnvUiState(
     val isMultiVpnEnabled: Boolean = false,
     val multiVpnSecondaryPackages: Set<String> = emptySet(),
     val multiVpnCidrPassthroughPackages: Set<String> = emptySet(),
+    val multiVpnCidrHotspotPackages: Set<String> = emptySet(),
+    val multiVpnCidrOverrides: Map<String, com.multiroute.util.VpnIntranetPassthroughPolicy.CidrOverrideConfig> = emptyMap(),
     val isVpnHideEnabled: Boolean = false,
     val vpnHidePackages: Set<String> = emptySet(),
     val diagnosticInfo: DiagnosticInfo? = null,
@@ -254,6 +256,9 @@ data class MainUiState(
     val isMultiVpnEnabled: Boolean get() = env.isMultiVpnEnabled
     val multiVpnSecondaryPackages: Set<String> get() = env.multiVpnSecondaryPackages
     val multiVpnCidrPassthroughPackages: Set<String> get() = env.multiVpnCidrPassthroughPackages
+    val multiVpnCidrHotspotPackages: Set<String> get() = env.multiVpnCidrHotspotPackages
+    val multiVpnCidrOverrides: Map<String, com.multiroute.util.VpnIntranetPassthroughPolicy.CidrOverrideConfig>
+        get() = env.multiVpnCidrOverrides
     val isVpnHideEnabled: Boolean get() = env.isVpnHideEnabled
     val vpnHidePackages: Set<String> get() = env.vpnHidePackages
     val diagnosticInfo: DiagnosticInfo? get() = env.diagnosticInfo

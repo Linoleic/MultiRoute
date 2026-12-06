@@ -13,6 +13,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -63,7 +67,11 @@ internal fun ChannelDetailBottomSheet(
     isMultiVpnEnabled: Boolean = false,
     multiVpnSecondaryPackages: Set<String> = emptySet(),
     multiVpnCidrPassthroughPackages: Set<String> = emptySet(),
+    multiVpnCidrHotspotPackages: Set<String> = emptySet(),
+    multiVpnCidrOverrides: Map<String, VpnIntranetPassthroughPolicy.CidrOverrideConfig> = emptyMap(),
     onToggleVpnCidrPassthrough: ((String, Boolean) -> Unit)? = null,
+    onToggleVpnCidrHotspot: ((String, Boolean) -> Unit)? = null,
+    onSaveVpnCidrOverride: ((String, List<String>, List<String>) -> Unit)? = null,
     onChangeHotspotUpstream: (() -> Unit)? = null,
     onOpenHotspotSettings: (() -> Unit)? = null,
     onChangeVpnUpstream: (() -> Unit)? = null,
@@ -101,7 +109,11 @@ internal fun ChannelDetailBottomSheet(
             isMultiVpnEnabled = isMultiVpnEnabled,
             multiVpnSecondaryPackages = multiVpnSecondaryPackages,
             multiVpnCidrPassthroughPackages = multiVpnCidrPassthroughPackages,
+            multiVpnCidrHotspotPackages = multiVpnCidrHotspotPackages,
+            multiVpnCidrOverrides = multiVpnCidrOverrides,
             onToggleVpnCidrPassthrough = onToggleVpnCidrPassthrough,
+            onToggleVpnCidrHotspot = onToggleVpnCidrHotspot,
+            onSaveVpnCidrOverride = onSaveVpnCidrOverride,
             onChangeHotspotUpstream = onChangeHotspotUpstream,
             onOpenHotspotSettings = onOpenHotspotSettings,
             showCloseButton = true,
@@ -139,7 +151,11 @@ internal fun ChannelDetailContent(
     isMultiVpnEnabled: Boolean = false,
     multiVpnSecondaryPackages: Set<String> = emptySet(),
     multiVpnCidrPassthroughPackages: Set<String> = emptySet(),
+    multiVpnCidrHotspotPackages: Set<String> = emptySet(),
+    multiVpnCidrOverrides: Map<String, VpnIntranetPassthroughPolicy.CidrOverrideConfig> = emptyMap(),
     onToggleVpnCidrPassthrough: ((String, Boolean) -> Unit)? = null,
+    onToggleVpnCidrHotspot: ((String, Boolean) -> Unit)? = null,
+    onSaveVpnCidrOverride: ((String, List<String>, List<String>) -> Unit)? = null,
     onChangeHotspotUpstream: (() -> Unit)? = null,
     onOpenHotspotSettings: (() -> Unit)? = null,
     showCloseButton: Boolean = true,
@@ -414,12 +430,22 @@ internal fun ChannelDetailContent(
                 secondaryOwnerPkg in multiVpnSecondaryPackages
             ) {
                 val ctx = LocalContext.current
+                val localLanPrefixes = VpnIntranetPassthroughPolicy.extractLocalLanPrefixes(channels)
+                val overrideCfg = multiVpnCidrOverrides[secondaryOwnerPkg]
+                    ?: VpnIntranetPassthroughPolicy.CidrOverrideConfig()
                 val assessment = VpnIntranetPassthroughPolicy.assessRoutes(
                     routes = channel.vpnRoutePrefixes,
                     dnsServers = channel.dnsServers,
-                    linkAddresses = channel.allIpAddresses
+                    linkAddresses = channel.allIpAddresses,
+                    localLanPrefixes = localLanPrefixes,
+                    extraCidrs = overrideCfg.extraCidrs,
+                    excludeCidrs = overrideCfg.excludeCidrs
                 )
                 val passthroughEnabled = secondaryOwnerPkg in multiVpnCidrPassthroughPackages
+                val hotspotEnabled = secondaryOwnerPkg in multiVpnCidrHotspotPackages
+                val ipv4PrefixCount = assessment.prefixes.count { !it.contains(':') }
+                var showOverrideDialog by remember(secondaryOwnerPkg) { mutableStateOf(false) }
+
                 val statusText = when {
                     assessment.isGlobalVpn -> stringResource(R.string.vpn_cidr_status_global_paused)
                     passthroughEnabled && assessment.prefixes.isNotEmpty() ->
@@ -471,6 +497,16 @@ internal fun ChannelDetailContent(
                                 }
                             )
                         }
+                        if (assessment.conflictedPrefixes.isNotEmpty()) {
+                            Text(
+                                text = stringResource(
+                                    R.string.vpn_cidr_conflict_avoided,
+                                    assessment.conflictedPrefixes.joinToString(", ")
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.tertiary
+                            )
+                        }
                         if (assessment.prefixes.isNotEmpty()) {
                             val shown = assessment.prefixes.take(8)
                             val overflow = assessment.prefixes.size - shown.size
@@ -485,6 +521,67 @@ internal fun ChannelDetailContent(
                                 style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                                 color = MaterialTheme.colorScheme.onSurface
                             )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = if (overrideCfg.isEmpty) {
+                                    ""
+                                } else {
+                                    stringResource(
+                                        R.string.vpn_cidr_override_summary,
+                                        overrideCfg.extraCidrs.size,
+                                        overrideCfg.excludeCidrs.size
+                                    )
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.outline,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (onSaveVpnCidrOverride != null) {
+                                OutlinedButton(
+                                    onClick = { showOverrideDialog = true },
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.vpn_cidr_override_btn),
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                }
+                            }
+                        }
+                        if (passthroughEnabled && !assessment.isGlobalVpn) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                    Text(
+                                        text = stringResource(R.string.vpn_cidr_hotspot_title),
+                                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
+                                    )
+                                    Text(
+                                        text = if (hotspotEnabled) {
+                                            stringResource(R.string.vpn_cidr_hotspot_desc, ipv4PrefixCount)
+                                        } else {
+                                            stringResource(R.string.vpn_cidr_hotspot_desc_off)
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.outline
+                                    )
+                                }
+                                Switch(
+                                    checked = hotspotEnabled,
+                                    onCheckedChange = { checked ->
+                                        onToggleVpnCidrHotspot?.invoke(secondaryOwnerPkg, checked)
+                                    }
+                                )
+                            }
                         }
                         if (snippets != null) {
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
@@ -540,6 +637,22 @@ internal fun ChannelDetailContent(
                             }
                         }
                     }
+                }
+                if (showOverrideDialog) {
+                    val appLabel = channel.vpnAppLabel ?: secondaryOwnerPkg
+                    val showTailscaleChip = secondaryOwnerPkg.contains("tailscale", ignoreCase = true) ||
+                        (channel.domains?.contains("ts.net", ignoreCase = true) == true) ||
+                        channel.allIpAddresses.any { it.startsWith("100.") }
+                    VpnCidrOverrideDialog(
+                        appLabel = appLabel,
+                        initialConfig = overrideCfg,
+                        showTailscaleQuickChip = showTailscaleChip,
+                        onDismiss = { showOverrideDialog = false },
+                        onSave = { extra, exclude ->
+                            showOverrideDialog = false
+                            onSaveVpnCidrOverride?.invoke(secondaryOwnerPkg, extra, exclude)
+                        }
+                    )
                 }
             }
 
@@ -955,4 +1068,100 @@ fun DetailPropertyRow(label: String, value: String, onChange: (() -> Unit)? = nu
             }
         }
     }
+}
+
+@Composable
+internal fun VpnCidrOverrideDialog(
+    appLabel: String,
+    initialConfig: VpnIntranetPassthroughPolicy.CidrOverrideConfig,
+    showTailscaleQuickChip: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (extraCidrs: List<String>, excludeCidrs: List<String>) -> Unit
+) {
+    var extraText by remember(initialConfig) { mutableStateOf(initialConfig.extraCidrs.joinToString("\n")) }
+    var excludeText by remember(initialConfig) { mutableStateOf(initialConfig.excludeCidrs.joinToString("\n")) }
+    val (validExtra, invalidExtra) = remember(extraText) {
+        VpnIntranetPassthroughPolicy.parseCidrList(extraText)
+    }
+    val (validExclude, invalidExclude) = remember(excludeText) {
+        VpnIntranetPassthroughPolicy.parseCidrList(excludeText)
+    }
+    val invalidTokens = invalidExtra + invalidExclude
+    val hasError = invalidTokens.isNotEmpty()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = stringResource(R.string.vpn_cidr_override_dialog_title, appLabel),
+                style = MaterialTheme.typography.titleMedium
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = extraText,
+                    onValueChange = { extraText = it },
+                    label = { Text(stringResource(R.string.vpn_cidr_override_extra_label)) },
+                    placeholder = { Text(stringResource(R.string.vpn_cidr_override_extra_hint)) },
+                    minLines = 2,
+                    maxLines = 4,
+                    isError = invalidExtra.isNotEmpty(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (showTailscaleQuickChip && "100.64.0.0/10" !in validExtra) {
+                    AssistChip(
+                        onClick = {
+                            extraText = if (extraText.isBlank()) "100.64.0.0/10"
+                            else extraText.trimEnd() + "\n100.64.0.0/10"
+                        },
+                        label = { Text(stringResource(R.string.vpn_cidr_override_chip_tailscale)) }
+                    )
+                }
+                OutlinedTextField(
+                    value = excludeText,
+                    onValueChange = { excludeText = it },
+                    label = { Text(stringResource(R.string.vpn_cidr_override_exclude_label)) },
+                    placeholder = { Text(stringResource(R.string.vpn_cidr_override_exclude_hint)) },
+                    minLines = 2,
+                    maxLines = 4,
+                    isError = invalidExclude.isNotEmpty(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (hasError) {
+                    Text(
+                        text = stringResource(R.string.vpn_cidr_override_invalid, invalidTokens.joinToString(", ")),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onSave(validExtra, validExclude) },
+                enabled = !hasError
+            ) {
+                Text(stringResource(R.string.ui_save_apply))
+            }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (extraText.isNotBlank() || excludeText.isNotBlank()) {
+                    TextButton(onClick = { extraText = ""; excludeText = "" }) {
+                        Text(stringResource(R.string.vpn_cidr_override_clear))
+                    }
+                }
+                TextButton(onClick = onDismiss) {
+                    Text(stringResource(R.string.ui_cancel))
+                }
+            }
+        }
+    )
 }

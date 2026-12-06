@@ -341,6 +341,8 @@ internal class EnvironmentAndChannelDelegate(
                             isMultiVpnEnabled = RouteConfigProvider.isMultiVpnEnabled(application),
                             multiVpnSecondaryPackages = RouteConfigProvider.getMultiVpnSecondaryPackages(application),
                             multiVpnCidrPassthroughPackages = RouteConfigProvider.getMultiVpnCidrPassthroughPackages(application),
+                            multiVpnCidrHotspotPackages = RouteConfigProvider.getMultiVpnCidrHotspotPackages(application),
+                            multiVpnCidrOverrides = RouteConfigProvider.getMultiVpnCidrOverrides(application),
                             isVpnHideEnabled = RouteConfigProvider.isVpnHideEnabled(application),
                             vpnHidePackages = RouteConfigProvider.getVpnHidePackages(application),
                             diagnosticInfo = diag,
@@ -624,6 +626,9 @@ internal class EnvironmentAndChannelDelegate(
                 if (RouteConfigProvider.getMultiVpnCidrPassthroughPackages(application).isNotEmpty()) {
                     SuHelper.syncAllRouteRules(application)
                 }
+                if (RouteConfigProvider.getMultiVpnCidrHotspotPackages(application).isNotEmpty()) {
+                    com.multiroute.hotspot.HotspotPolicyReconciler.reconcileFromBackground(application, force = true)
+                }
             }
             refreshEnvironment()
         }
@@ -639,6 +644,9 @@ internal class EnvironmentAndChannelDelegate(
                 if (RouteConfigProvider.getMultiVpnCidrPassthroughPackages(application).isNotEmpty()) {
                     SuHelper.syncAllRouteRules(application)
                 }
+                if (RouteConfigProvider.getMultiVpnCidrHotspotPackages(application).isNotEmpty()) {
+                    com.multiroute.hotspot.HotspotPolicyReconciler.reconcileFromBackground(application, force = true)
+                }
             }
             refreshEnvironment()
         }
@@ -651,7 +659,51 @@ internal class EnvironmentAndChannelDelegate(
             RouteConfigProvider.setMultiVpnCidrPassthroughPackages(application, current)
             val saved = RouteConfigProvider.getMultiVpnCidrPassthroughPackages(application)
             uiStateFlow.update { it.copy(env = it.env.copy(multiVpnCidrPassthroughPackages = saved)) }
-            withContext(Dispatchers.IO) { SuHelper.syncAllRouteRules(application) }
+            withContext(Dispatchers.IO) {
+                SuHelper.syncAllRouteRules(application)
+                if (RouteConfigProvider.getMultiVpnCidrHotspotPackages(application).isNotEmpty()) {
+                    com.multiroute.hotspot.HotspotPolicyReconciler.reconcileFromBackground(application, force = true)
+                }
+            }
+            refreshEnvironment()
+        }
+    }
+
+    fun setMultiVpnCidrHotspot(packageName: String, enabled: Boolean) {
+        scope.launch {
+            val current = RouteConfigProvider.getMultiVpnCidrHotspotPackages(application).toMutableSet()
+            if (enabled) current.add(packageName) else current.remove(packageName)
+            RouteConfigProvider.setMultiVpnCidrHotspotPackages(application, current)
+            val saved = RouteConfigProvider.getMultiVpnCidrHotspotPackages(application)
+            uiStateFlow.update { it.copy(env = it.env.copy(multiVpnCidrHotspotPackages = saved)) }
+            withContext(Dispatchers.IO) {
+                com.multiroute.hotspot.HotspotPolicyReconciler.reconcileFromBackground(application, force = true)
+            }
+            refreshEnvironment()
+        }
+    }
+
+    fun setMultiVpnCidrOverride(
+        packageName: String,
+        extraCidrs: List<String>,
+        excludeCidrs: List<String>
+    ) {
+        scope.launch {
+            val current = RouteConfigProvider.getMultiVpnCidrOverrides(application).toMutableMap()
+            val cfg = com.multiroute.util.VpnIntranetPassthroughPolicy.CidrOverrideConfig(
+                extraCidrs = extraCidrs,
+                excludeCidrs = excludeCidrs
+            )
+            if (cfg.isEmpty) current.remove(packageName) else current[packageName] = cfg
+            RouteConfigProvider.setMultiVpnCidrOverrides(application, current)
+            val saved = RouteConfigProvider.getMultiVpnCidrOverrides(application)
+            uiStateFlow.update { it.copy(env = it.env.copy(multiVpnCidrOverrides = saved)) }
+            withContext(Dispatchers.IO) {
+                SuHelper.syncAllRouteRules(application)
+                if (RouteConfigProvider.getMultiVpnCidrHotspotPackages(application).isNotEmpty()) {
+                    com.multiroute.hotspot.HotspotPolicyReconciler.reconcileFromBackground(application, force = true)
+                }
+            }
             refreshEnvironment()
         }
     }
