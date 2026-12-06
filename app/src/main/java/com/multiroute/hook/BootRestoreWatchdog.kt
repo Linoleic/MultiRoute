@@ -480,8 +480,12 @@ internal class BootRestoreWatchdog(
             val handler = Handler(Looper.getMainLooper())
             val worker = Executors.newSingleThreadExecutor { Thread(it, "MultiRoute-VpnSync") }
             val interfaces = mutableMapOf<Network, String>()
+            val routeSignatures = mutableMapOf<Network, String>()
             val changed = mutableSetOf<String>()
             var syncInFlight = false
+            fun routeSignature(properties: LinkProperties): String =
+                properties.routes.map { it.toString() }.sorted().joinToString("|") +
+                    "#" + properties.dnsServers.mapNotNull { it.hostAddress }.sorted().joinToString(",")
             lateinit var reconcile: Runnable
             reconcile = Runnable {
                 if (syncInFlight) return@Runnable
@@ -541,7 +545,11 @@ internal class BootRestoreWatchdog(
                     .build(),
                 object : ConnectivityManager.NetworkCallback() {
                     override fun onAvailable(network: Network) {
-                        val current = runCatching { cm.getLinkProperties(network)?.interfaceName }.getOrNull()
+                        val lp = runCatching { cm.getLinkProperties(network) }.getOrNull()
+                        val current = lp?.interfaceName
+                        if (lp != null) {
+                            routeSignatures[network] = routeSignature(lp)
+                        }
                         if (current != null) {
                             val previous = interfaces.put(network, current)
                             activeVpnCount = interfaces.size
@@ -557,14 +565,17 @@ internal class BootRestoreWatchdog(
                     override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) {
                         val current = properties.interfaceName
                         val previous = if (current == null) interfaces.remove(network) else interfaces.put(network, current)
+                        val sig = routeSignature(properties)
+                        val prevSig = routeSignatures.put(network, sig)
                         activeVpnCount = interfaces.size
-                        if (previous == current) return
+                        if (previous == current && prevSig == sig) return
                         queue(previous)
                         queue(current)
                     }
 
                     override fun onLost(network: Network) {
                         val lost = interfaces.remove(network)
+                        routeSignatures.remove(network)
                         activeVpnCount = interfaces.size
                         queue(lost ?: "vpn:lost")
                     }

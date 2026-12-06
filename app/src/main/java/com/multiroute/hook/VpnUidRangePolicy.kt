@@ -138,7 +138,32 @@ internal object VpnUidRangePolicy {
             injected.add(uid)
         }
 
-        val effectiveExcludedUids = excludedUids + otherActiveVpnOwnerUids.filter { it != ownerUid }
+        val otherOwnerAppIds = otherActiveVpnOwnerUids
+            .asSequence()
+            .filter { it >= 10000 }
+            .map { it % PER_USER_RANGE }
+            .filter { it != ownerUid % PER_USER_RANGE }
+            .toSet()
+        val expandedOtherOwnerUids = linkedSetOf<Int>()
+        for (uid in otherActiveVpnOwnerUids) {
+            if (uid != ownerUid) expandedOtherOwnerUids.add(uid)
+        }
+        if (otherOwnerAppIds.isNotEmpty()) {
+            for (range in nativeRanges) {
+                if (range.isEmpty()) continue
+                val minUser = range.first / PER_USER_RANGE
+                val maxUser = range.last / PER_USER_RANGE
+                for (userId in minUser..maxUser) {
+                    for (appId in otherOwnerAppIds) {
+                        val candidate = userId * PER_USER_RANGE + appId
+                        if (candidate != ownerUid && candidate in range) {
+                            expandedOtherOwnerUids.add(candidate)
+                        }
+                    }
+                }
+            }
+        }
+        val effectiveExcludedUids = excludedUids + expandedOtherOwnerUids
         val excluded = effectiveExcludedUids
             .asSequence()
             .filter { uid ->
