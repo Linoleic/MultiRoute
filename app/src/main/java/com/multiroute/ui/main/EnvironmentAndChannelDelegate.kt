@@ -340,6 +340,7 @@ internal class EnvironmentAndChannelDelegate(
                             isChannelHealthAutoProbeEnabled = RouteConfigProvider.isChannelHealthAutoProbeEnabled(application),
                             isMultiVpnEnabled = RouteConfigProvider.isMultiVpnEnabled(application),
                             multiVpnSecondaryPackages = RouteConfigProvider.getMultiVpnSecondaryPackages(application),
+                            multiVpnCidrPassthroughPackages = RouteConfigProvider.getMultiVpnCidrPassthroughPackages(application),
                             isVpnHideEnabled = RouteConfigProvider.isVpnHideEnabled(application),
                             vpnHidePackages = RouteConfigProvider.getVpnHidePackages(application),
                             diagnosticInfo = diag,
@@ -618,7 +619,12 @@ internal class EnvironmentAndChannelDelegate(
         scope.launch {
             RouteConfigProvider.setMultiVpnEnabled(application, enabled)
             uiStateFlow.update { it.copy(env = it.env.copy(isMultiVpnEnabled = enabled)) }
-            withContext(Dispatchers.IO) { SuHelper.syncMultiVpnConfig(application) }
+            withContext(Dispatchers.IO) {
+                SuHelper.syncMultiVpnConfig(application)
+                if (RouteConfigProvider.getMultiVpnCidrPassthroughPackages(application).isNotEmpty()) {
+                    SuHelper.syncAllRouteRules(application)
+                }
+            }
             refreshEnvironment()
         }
     }
@@ -628,7 +634,24 @@ internal class EnvironmentAndChannelDelegate(
             RouteConfigProvider.setMultiVpnSecondaryPackages(application, packages)
             val saved = RouteConfigProvider.getMultiVpnSecondaryPackages(application)
             uiStateFlow.update { it.copy(env = it.env.copy(multiVpnSecondaryPackages = saved)) }
-            withContext(Dispatchers.IO) { SuHelper.syncMultiVpnConfig(application) }
+            withContext(Dispatchers.IO) {
+                SuHelper.syncMultiVpnConfig(application)
+                if (RouteConfigProvider.getMultiVpnCidrPassthroughPackages(application).isNotEmpty()) {
+                    SuHelper.syncAllRouteRules(application)
+                }
+            }
+            refreshEnvironment()
+        }
+    }
+
+    fun setMultiVpnCidrPassthrough(packageName: String, enabled: Boolean) {
+        scope.launch {
+            val current = RouteConfigProvider.getMultiVpnCidrPassthroughPackages(application).toMutableSet()
+            if (enabled) current.add(packageName) else current.remove(packageName)
+            RouteConfigProvider.setMultiVpnCidrPassthroughPackages(application, current)
+            val saved = RouteConfigProvider.getMultiVpnCidrPassthroughPackages(application)
+            uiStateFlow.update { it.copy(env = it.env.copy(multiVpnCidrPassthroughPackages = saved)) }
+            withContext(Dispatchers.IO) { SuHelper.syncAllRouteRules(application) }
             refreshEnvironment()
         }
     }

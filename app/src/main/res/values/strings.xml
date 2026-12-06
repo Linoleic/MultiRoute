@@ -1338,4 +1338,21 @@
     <string name="test_server_probe_ok_no_vpn">连通正常（当前无在线 VPN，已通过默认网络试测）· %1$dms · %2$s</string>
     <string name="test_server_probe_failed">试测失败：%1$s</string>
     <string name="ui_url_error_strict">请输入有效的 http:// 或 https:// 地址（不含用户名密码）</string>
+    <string name="settings_multi_vpn_cidr_title">副 VPN 内网网段全局穿透（CIDR）</string>
+    <string name="settings_multi_vpn_cidr_desc">为无默认路由的副槽位 VPN（如 Tailscale / WireGuard）按目标网段生成高优先级穿透规则，所有应用可同时使用主 VPN 与内网隧道；检测到全局默认路由时自动暂停。</string>
+    <string name="channel_badge_vpn_primary">主槽位 VPN</string>
+    <string name="channel_badge_vpn_secondary">副槽位 VPN</string>
+    <string name="vpn_cidr_card_title">内网网段全局穿透（CIDR）</string>
+    <string name="vpn_cidr_status_active">已生效 · 全局穿透 %1$d 条非默认内网前缀</string>
+    <string name="vpn_cidr_status_global_paused">检测到全局默认路由（如 Exit Node），已自动暂停穿透</string>
+    <string name="vpn_cidr_status_ready">未开启 · 检测到 %1$d 条非默认内网前缀可穿透</string>
+    <string name="vpn_cidr_status_no_routes">未检测到可穿透的非默认内网前缀</string>
+    <string name="vpn_cidr_prefixes_label">识别到的非默认前缀</string>
+    <string name="vpn_cidr_prefixes_more">另有 %1$d 条</string>
+    <string name="vpn_dns_helper_title">内网域名 DNS 配置助手</string>
+    <string name="vpn_dns_helper_desc">域名后缀：%1$s · 内网 DNS：%2$s</string>
+    <string name="vpn_dns_copy_clash">复制 Clash 配置</string>
+    <string name="vpn_dns_copy_singbox">复制 sing-box 配置</string>
+    <string name="vpn_dns_copied_clash">已复制 Clash DNS 分流片段</string>
+    <string name="vpn_dns_copied_singbox">已复制 sing-box DNS 分流片段</string>
 </resources>

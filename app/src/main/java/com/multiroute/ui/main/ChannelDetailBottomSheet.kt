@@ -1,5 +1,9 @@
 package com.multiroute.ui.main
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -29,6 +33,7 @@ import com.multiroute.util.ChannelTrafficStats
 import com.multiroute.util.HotspotHookState
 import com.multiroute.util.HotspotUpstreamPolicy
 import com.multiroute.util.NetworkUtils
+import com.multiroute.util.VpnIntranetPassthroughPolicy
 import com.multiroute.wifi.DualWifiStatus
 import kotlinx.coroutines.flow.StateFlow
 
@@ -55,6 +60,10 @@ internal fun ChannelDetailBottomSheet(
     physicalVpnBypassWarning: PhysicalVpnBypassWarning? = null,
     hotspotStatus: DualWifiStatus? = null,
     hotspotState: com.multiroute.hotspot.HotspotManagementState? = null,
+    isMultiVpnEnabled: Boolean = false,
+    multiVpnSecondaryPackages: Set<String> = emptySet(),
+    multiVpnCidrPassthroughPackages: Set<String> = emptySet(),
+    onToggleVpnCidrPassthrough: ((String, Boolean) -> Unit)? = null,
     onChangeHotspotUpstream: (() -> Unit)? = null,
     onOpenHotspotSettings: (() -> Unit)? = null,
     onChangeVpnUpstream: (() -> Unit)? = null,
@@ -89,6 +98,10 @@ internal fun ChannelDetailBottomSheet(
             physicalVpnBypassWarning = physicalVpnBypassWarning,
             hotspotStatus = hotspotStatus,
             hotspotState = hotspotState,
+            isMultiVpnEnabled = isMultiVpnEnabled,
+            multiVpnSecondaryPackages = multiVpnSecondaryPackages,
+            multiVpnCidrPassthroughPackages = multiVpnCidrPassthroughPackages,
+            onToggleVpnCidrPassthrough = onToggleVpnCidrPassthrough,
             onChangeHotspotUpstream = onChangeHotspotUpstream,
             onOpenHotspotSettings = onOpenHotspotSettings,
             showCloseButton = true,
@@ -123,6 +136,10 @@ internal fun ChannelDetailContent(
     physicalVpnBypassWarning: PhysicalVpnBypassWarning? = null,
     hotspotStatus: DualWifiStatus? = null,
     hotspotState: com.multiroute.hotspot.HotspotManagementState? = null,
+    isMultiVpnEnabled: Boolean = false,
+    multiVpnSecondaryPackages: Set<String> = emptySet(),
+    multiVpnCidrPassthroughPackages: Set<String> = emptySet(),
+    onToggleVpnCidrPassthrough: ((String, Boolean) -> Unit)? = null,
     onChangeHotspotUpstream: (() -> Unit)? = null,
     onOpenHotspotSettings: (() -> Unit)? = null,
     showCloseButton: Boolean = true,
@@ -182,15 +199,31 @@ internal fun ChannelDetailContent(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     if (channel.isVpn) {
+                        val isSecondarySlot = isMultiVpnEnabled &&
+                            channel.vpnOwnerPackage != null &&
+                            channel.vpnOwnerPackage in multiVpnSecondaryPackages
+                        val vpnBadgeRes = when {
+                            isSecondarySlot -> R.string.channel_badge_vpn_secondary
+                            isMultiVpnEnabled && channels.count { it.isVpn } > 1 -> R.string.channel_badge_vpn_primary
+                            else -> R.string.channel_badge_vpn
+                        }
                         Surface(
                             shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.secondaryContainer
+                            color = if (isSecondarySlot) {
+                                MaterialTheme.colorScheme.tertiaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            }
                         ) {
                             Text(
-                                text = stringResource(com.multiroute.R.string.channel_badge_vpn),
+                                text = stringResource(vpnBadgeRes),
                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                                color = if (isSecondarySlot) {
+                                    MaterialTheme.colorScheme.onTertiaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                }
                             )
                         }
                     }
@@ -369,6 +402,142 @@ internal fun ChannelDetailContent(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.tertiary
                             )
+                        }
+                    }
+                }
+            }
+
+            val secondaryOwnerPkg = channel.vpnOwnerPackage
+            if (channel.isVpn &&
+                isMultiVpnEnabled &&
+                secondaryOwnerPkg != null &&
+                secondaryOwnerPkg in multiVpnSecondaryPackages
+            ) {
+                val ctx = LocalContext.current
+                val assessment = VpnIntranetPassthroughPolicy.assessRoutes(
+                    routes = channel.vpnRoutePrefixes,
+                    dnsServers = channel.dnsServers,
+                    linkAddresses = channel.allIpAddresses
+                )
+                val passthroughEnabled = secondaryOwnerPkg in multiVpnCidrPassthroughPackages
+                val statusText = when {
+                    assessment.isGlobalVpn -> stringResource(R.string.vpn_cidr_status_global_paused)
+                    passthroughEnabled && assessment.prefixes.isNotEmpty() ->
+                        stringResource(R.string.vpn_cidr_status_active, assessment.prefixes.size)
+                    assessment.prefixes.isNotEmpty() ->
+                        stringResource(R.string.vpn_cidr_status_ready, assessment.prefixes.size)
+                    else -> stringResource(R.string.vpn_cidr_status_no_routes)
+                }
+                val snippets = VpnIntranetPassthroughPolicy.buildDnsSnippets(
+                    domainsRaw = channel.domains,
+                    dnsServers = channel.dnsServers
+                )
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                Text(
+                                    text = stringResource(R.string.vpn_cidr_card_title),
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = statusText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (assessment.isGlobalVpn) {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
+                            }
+                            Switch(
+                                checked = passthroughEnabled,
+                                onCheckedChange = { checked ->
+                                    onToggleVpnCidrPassthrough?.invoke(secondaryOwnerPkg, checked)
+                                }
+                            )
+                        }
+                        if (assessment.prefixes.isNotEmpty()) {
+                            val shown = assessment.prefixes.take(8)
+                            val overflow = assessment.prefixes.size - shown.size
+                            Text(
+                                text = stringResource(R.string.vpn_cidr_prefixes_label),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.outline
+                            )
+                            Text(
+                                text = shown.joinToString("\n") +
+                                    if (overflow > 0) "\n" + stringResource(R.string.vpn_cidr_prefixes_more, overflow) else "",
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        if (snippets != null) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                            Text(
+                                text = stringResource(R.string.vpn_dns_helper_title),
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+                            )
+                            Text(
+                                text = stringResource(
+                                    R.string.vpn_dns_helper_desc,
+                                    snippets.domains.joinToString(", "),
+                                    snippets.dnsServers.joinToString(", ")
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FilledTonalButton(
+                                    onClick = {
+                                        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                        cm.setPrimaryClip(ClipData.newPlainText("clash-dns", snippets.clashYaml))
+                                        Toast.makeText(ctx, ctx.getString(R.string.vpn_dns_copied_clash), Toast.LENGTH_SHORT).show()
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.vpn_dns_copy_clash),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                FilledTonalButton(
+                                    onClick = {
+                                        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                        cm.setPrimaryClip(ClipData.newPlainText("singbox-dns", snippets.singBoxJson))
+                                        Toast.makeText(ctx, ctx.getString(R.string.vpn_dns_copied_singbox), Toast.LENGTH_SHORT).show()
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.vpn_dns_copy_singbox),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                         }
                     }
                 }

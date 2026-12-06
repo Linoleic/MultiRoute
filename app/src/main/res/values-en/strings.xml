@@ -1343,4 +1343,21 @@
     <string name="test_server_probe_ok_no_vpn">OK (no active VPN; tested via default network) · %1$dms · %2$s</string>
     <string name="test_server_probe_failed">Test failed: %1$s</string>
     <string name="ui_url_error_strict">Enter a valid http:// or https:// URL without credentials</string>
+    <string name="settings_multi_vpn_cidr_title">Secondary VPN Intranet Passthrough (CIDR)</string>
+    <string name="settings_multi_vpn_cidr_desc">Adds high-priority destination-prefix rules for non-global secondary VPNs (such as Tailscale or WireGuard) so all apps can reach intranet CIDRs alongside the primary VPN; auto-pauses if a global default route appears.</string>
+    <string name="channel_badge_vpn_primary">Primary VPN</string>
+    <string name="channel_badge_vpn_secondary">Secondary VPN</string>
+    <string name="vpn_cidr_card_title">Intranet CIDR Passthrough</string>
+    <string name="vpn_cidr_status_active">Active · Passing through %1$d non-default intranet prefixes</string>
+    <string name="vpn_cidr_status_global_paused">Global default route detected (e.g. Exit Node); passthrough auto-paused</string>
+    <string name="vpn_cidr_status_ready">Off · %1$d non-default intranet prefixes available</string>
+    <string name="vpn_cidr_status_no_routes">No non-default intranet prefixes detected</string>
+    <string name="vpn_cidr_prefixes_label">Detected non-default prefixes</string>
+    <string name="vpn_cidr_prefixes_more">+%1$d more</string>
+    <string name="vpn_dns_helper_title">Intranet Domain DNS Helper</string>
+    <string name="vpn_dns_helper_desc">Domains: %1$s · Intranet DNS: %2$s</string>
+    <string name="vpn_dns_copy_clash">Copy Clash snippet</string>
+    <string name="vpn_dns_copy_singbox">Copy sing-box snippet</string>
+    <string name="vpn_dns_copied_clash">Copied Clash DNS snippet</string>
+    <string name="vpn_dns_copied_singbox">Copied sing-box DNS snippet</string>
 </resources>

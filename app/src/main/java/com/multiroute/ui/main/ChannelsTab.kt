@@ -773,6 +773,12 @@ private fun ChannelInspector(
             physicalVpnBypassWarning = uiState.physicalVpnBypassWarning(channel),
             hotspotStatus = hotspotStatus,
             hotspotState = hotspotState,
+            isMultiVpnEnabled = uiState.isMultiVpnEnabled,
+            multiVpnSecondaryPackages = uiState.multiVpnSecondaryPackages,
+            multiVpnCidrPassthroughPackages = uiState.multiVpnCidrPassthroughPackages,
+            onToggleVpnCidrPassthrough = { pkg, enabled ->
+                viewModel.setMultiVpnCidrPassthrough(pkg, enabled)
+            },
             onChangeHotspotUpstream = if (channel.isHotspot && onSelectHotspot != null) onSelectHotspot else null,
             onOpenHotspotSettings = if (channel.isHotspot) ({ viewModel.openHotspotSettings() }) else null,
             showCloseButton = onDismiss != null,
