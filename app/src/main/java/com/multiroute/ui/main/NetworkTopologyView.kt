@@ -108,6 +108,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.sin
 
 internal enum class TopologyOrientation { VERTICAL, HORIZONTAL }
@@ -179,16 +180,14 @@ internal fun NetworkTopologyView(
         ).filter { it.second.isNotEmpty() }
     }
     val palette = rememberTopologyPalette()
-    val directEdgeCount = remember(topology) {
-        if (topology.relays.isEmpty()) 0 else {
-            val sourceIds = topology.sources.mapTo(mutableSetOf()) { it.id }
-            val egressIds = topology.egresses.mapTo(mutableSetOf()) { it.id }
-            topology.edges.count { it.from in sourceIds && it.to in egressIds }
-        }
-    }
+    val verticalDirectPlan = remember(topology) { planVerticalDirectEdges(topology) }
     val maxLayerSize = remember(layers) { layers.maxOfOrNull { it.second.size } ?: 0 }
     val contentWidth = if (orientation == TopologyOrientation.VERTICAL) {
-        TopologyCanvasMetrics.verticalMinWidthDp(maxLayerSize, directEdgeCount).dp
+        TopologyCanvasMetrics.verticalMinWidthDp(
+            maxLayerSize,
+            verticalDirectPlan.leftCount,
+            verticalDirectPlan.rightCount
+        ).dp
     } else {
         TopologyCanvasMetrics.minWidthDp(layers.size).dp
     }
@@ -237,6 +236,7 @@ internal fun NetworkTopologyView(
                 TopologyGraph(
                     topology = topology,
                     layers = layers,
+                    verticalDirectPlan = verticalDirectPlan,
                     orientation = orientation,
                     palette = palette,
                     trafficFlow = trafficFlow,
@@ -395,11 +395,43 @@ private data class EdgePillPlacement(
     val alpha: Float
 )
 
+private fun Path.addRoundedPolyline(points: List<TopoPoint>, cornerRadiusPx: Float) {
+    if (points.isEmpty()) return
+    moveTo(points.first().x, points.first().y)
+    if (points.size == 1) return
+    for (i in 1 until points.lastIndex) {
+        val prev = points[i - 1]
+        val curr = points[i]
+        val next = points[i + 1]
+        val dx1 = curr.x - prev.x
+        val dy1 = curr.y - prev.y
+        val dx2 = next.x - curr.x
+        val dy2 = next.y - curr.y
+        val len1 = hypot(dx1, dy1)
+        val len2 = hypot(dx2, dy2)
+        if (len1 < 0.5f || len2 < 0.5f) {
+            lineTo(curr.x, curr.y)
+            continue
+        }
+        val r = minOf(cornerRadiusPx, len1 * 0.45f, len2 * 0.45f)
+        val p1x = curr.x - (dx1 / len1) * r
+        val p1y = curr.y - (dy1 / len1) * r
+        val p2x = curr.x + (dx2 / len2) * r
+        val p2y = curr.y + (dy2 / len2) * r
+        lineTo(p1x, p1y)
+        quadraticTo(curr.x, curr.y, p2x, p2y)
+    }
+    lineTo(points.last().x, points.last().y)
+}
+
+private data class BuiltEdgeGeometry(val path: Path, val endPoint: Offset, val arrowAngle: Float)
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun TopologyGraph(
     topology: NetworkTopology,
     layers: List<Pair<Int, List<TopologyNode>>>,
+    verticalDirectPlan: VerticalDirectRoutingPlan,
     orientation: TopologyOrientation,
     palette: TopologyPalette,
     trafficFlow: StateFlow<Map<String, ChannelTrafficStats>>,
@@ -411,17 +443,13 @@ private fun TopologyGraph(
     val trace = remember(topology, selectedNodeId) { selectedNodeId?.let { traceConnectedGraph(topology, it) } }
     val outgoing = remember(topology.edges) { topology.edges.groupBy { it.from } }
     val incoming = remember(topology.edges) { topology.edges.groupBy { it.to } }
-    val directLanes = remember(topology, orientation) {
+    val horizontalDirectLanes = remember(topology) {
         if (topology.relays.isEmpty()) emptyMap() else {
             val sourceIds = topology.sources.mapTo(mutableSetOf()) { it.id }
             val egressIds = topology.egresses.mapTo(mutableSetOf()) { it.id }
             topology.edges.filter { it.from in sourceIds && it.to in egressIds }
                 .withIndex().associate { (index, edge) ->
-                    edge to if (orientation == TopologyOrientation.VERTICAL) {
-                        TopologyCanvasMetrics.verticalLaneOffsetDp(index)
-                    } else {
-                        TopologyCanvasMetrics.laneOffsetDp(index)
-                    }
+                    edge to TopologyCanvasMetrics.laneOffsetDp(index)
                 }
         }
     }
@@ -480,65 +508,129 @@ private fun TopologyGraph(
 
     val sidePadding = TopologyCanvasMetrics.SIDE_PADDING_DP.dp
     val colGap = TopologyCanvasMetrics.COLUMN_GAP_DP.dp
+    val leftCorridorDp = if (orientation == TopologyOrientation.VERTICAL) {
+        TopologyCanvasMetrics.verticalCorridorWidthDp(verticalDirectPlan.leftCount).dp
+    } else {
+        0.dp
+    }
     val rightCorridorDp = if (orientation == TopologyOrientation.VERTICAL) {
-        TopologyCanvasMetrics.verticalCorridorWidthDp(directLanes.size).dp
+        TopologyCanvasMetrics.verticalCorridorWidthDp(verticalDirectPlan.rightCount).dp
     } else {
         0.dp
     }
 
     Box(Modifier.fillMaxWidth().padding(horizontal = sidePadding, vertical = 4.dp)) {
-        val drawEdges: DrawScope.() -> Unit = {
-            val pills = mutableListOf<EdgePillPlacement>()
-            for (edge in topology.edges) {
-                val from = anchors.bounds[edge.from] ?: continue
-                val to = anchors.bounds[edge.to] ?: continue
-                val lane = directLanes[edge]
-                val path = Path()
-                var endPoint = Offset.Zero
-                var arrowAngle = 0f
+        fun DrawScope.buildEdgeGeometry(edge: TopologyEdge): BuiltEdgeGeometry? {
+            val from = anchors.bounds[edge.from] ?: return null
+            val to = anchors.bounds[edge.to] ?: return null
 
-                if (orientation == TopologyOrientation.HORIZONTAL) {
-                    val start = Offset(from.right, from.top + from.height * portFraction(edge, outgoing.getValue(edge.from)))
-                    val end = Offset(to.left, to.top + to.height * portFraction(edge, incoming.getValue(edge.to)))
-                    if (end.x <= start.x) continue
-                    endPoint = end
-                    arrowAngle = 0f
-                    path.moveTo(start.x, start.y)
+            if (orientation == TopologyOrientation.HORIZONTAL) {
+                val lane = horizontalDirectLanes[edge]
+                val start = Offset(from.right, from.top + from.height * portFraction(edge, outgoing.getValue(edge.from)))
+                val end = Offset(to.left, to.top + to.height * portFraction(edge, incoming.getValue(edge.to)))
+                if (end.x <= start.x) return null
+                val path = Path().apply {
+                    moveTo(start.x, start.y)
                     if (lane != null) {
                         val turn = colGap.toPx() / 3f
                         val laneY = lane.dp.toPx()
-                        path.cubicTo(start.x + turn, start.y, start.x + turn, laneY, start.x + 2 * turn, laneY)
-                        path.lineTo(end.x - 2 * turn, laneY)
-                        path.cubicTo(end.x - turn, laneY, end.x - turn, end.y, end.x, end.y)
+                        cubicTo(start.x + turn, start.y, start.x + turn, laneY, start.x + 2 * turn, laneY)
+                        lineTo(end.x - 2 * turn, laneY)
+                        cubicTo(end.x - turn, laneY, end.x - turn, end.y, end.x, end.y)
                     } else {
                         val bend = (end.x - start.x) / 2f
-                        path.cubicTo(start.x + bend, start.y, end.x - bend, end.y, end.x, end.y)
+                        cubicTo(start.x + bend, start.y, end.x - bend, end.y, end.x, end.y)
                     }
-                } else if (lane != null) {
-                    val start = Offset(from.right, from.top + from.height * portFraction(edge, outgoing.getValue(edge.from)))
-                    val end = Offset(to.right, to.top + to.height * portFraction(edge, incoming.getValue(edge.to)))
-                    val laneX = (size.width - rightCorridorDp.toPx() + lane.dp.toPx())
-                        .coerceIn(maxOf(from.right, to.right) + 8.dp.toPx(), size.width - 4.dp.toPx())
-                    val turn = 14.dp.toPx()
-                    endPoint = end
-                    arrowAngle = Math.PI.toFloat()
-                    path.moveTo(start.x, start.y)
-                    val cornerY = (start.y + turn).coerceAtMost((start.y + end.y) / 2f)
-                    val bottomY = (end.y - turn).coerceAtLeast(cornerY)
-                    path.cubicTo(start.x + turn, start.y, laneX, start.y, laneX, cornerY)
-                    path.lineTo(laneX, bottomY)
-                    path.cubicTo(laneX, end.y, end.x + turn, end.y, end.x, end.y)
-                } else {
-                    val start = Offset(from.left + from.width * portFraction(edge, outgoing.getValue(edge.from)), from.bottom)
-                    val end = Offset(to.left + to.width * portFraction(edge, incoming.getValue(edge.to)), to.top)
-                    if (end.y <= start.y) continue
-                    val midY = (start.y + end.y) / 2f
-                    endPoint = end
-                    arrowAngle = (Math.PI / 2.0).toFloat()
-                    path.moveTo(start.x, start.y)
-                    path.cubicTo(start.x, midY, end.x, midY, end.x, end.y)
                 }
+                return BuiltEdgeGeometry(path, end, 0f)
+            }
 
+            val directPlan = verticalDirectPlan.plans[edge]
+            if (directPlan != null) {
+                val outPeers = outgoing.getValue(edge.from)
+                    .filter { (verticalDirectPlan.plans[it]?.startPort ?: VerticalPortSide.BOTTOM) == directPlan.startPort }
+                    .sortedBy { peer ->
+                        when (directPlan.startPort) {
+                            VerticalPortSide.LEFT, VerticalPortSide.RIGHT -> anchors.bounds[peer.to]?.center?.y ?: 0f
+                            VerticalPortSide.BOTTOM, VerticalPortSide.TOP -> {
+                                when (verticalDirectPlan.plans[peer]?.side) {
+                                    VerticalCorridorSide.LEFT -> -1f
+                                    VerticalCorridorSide.RIGHT -> size.width + 1f
+                                    null -> anchors.bounds[peer.to]?.center?.x ?: 0f
+                                }
+                            }
+                        }
+                    }
+                val inPeers = incoming.getValue(edge.to)
+                    .filter { (verticalDirectPlan.plans[it]?.endPort ?: VerticalPortSide.TOP) == directPlan.endPort }
+                    .sortedBy { peer ->
+                        when (directPlan.endPort) {
+                            VerticalPortSide.LEFT, VerticalPortSide.RIGHT -> anchors.bounds[peer.from]?.center?.y ?: 0f
+                            VerticalPortSide.TOP, VerticalPortSide.BOTTOM -> {
+                                when (verticalDirectPlan.plans[peer]?.side) {
+                                    VerticalCorridorSide.LEFT -> -1f
+                                    VerticalCorridorSide.RIGHT -> size.width + 1f
+                                    null -> anchors.bounds[peer.from]?.center?.x ?: 0f
+                                }
+                            }
+                        }
+                    }
+                val srcRowBottom = topology.sources.mapNotNull { anchors.bounds[it.id]?.bottom }.maxOrNull() ?: from.bottom
+                val rlyRowBottom = topology.relays.mapNotNull { anchors.bounds[it.id]?.bottom }.maxOrNull() ?: srcRowBottom
+                val spec = computeVerticalDirectPath(
+                    plan = directPlan,
+                    routing = verticalDirectPlan,
+                    from = TopoRect(from.left, from.top, from.right, from.bottom),
+                    to = TopoRect(to.left, to.top, to.right, to.bottom),
+                    startFraction = portFraction(edge, outPeers),
+                    endFraction = portFraction(edge, inPeers),
+                    canvasWidth = size.width,
+                    leftCorridorPx = leftCorridorDp.toPx(),
+                    rightCorridorPx = rightCorridorDp.toPx(),
+                    sourceRowBottom = srcRowBottom,
+                    relayRowBottom = rlyRowBottom,
+                    layerGapPx = TopologyCanvasMetrics.VERTICAL_LAYER_GAP_DP.dp.toPx(),
+                    density = density
+                )
+                val path = Path().apply {
+                    addRoundedPolyline(spec.waypoints, cornerRadiusPx = 10.dp.toPx())
+                }
+                val lastPt = spec.waypoints.last()
+                return BuiltEdgeGeometry(path, Offset(lastPt.x, lastPt.y), spec.arrowAngleRad)
+            }
+
+            val outBottomPeers = outgoing.getValue(edge.from)
+                .filter { (verticalDirectPlan.plans[it]?.startPort ?: VerticalPortSide.BOTTOM) == VerticalPortSide.BOTTOM }
+                .sortedBy { peer ->
+                    when (verticalDirectPlan.plans[peer]?.side) {
+                        VerticalCorridorSide.LEFT -> -1f
+                        VerticalCorridorSide.RIGHT -> size.width + 1f
+                        null -> anchors.bounds[peer.to]?.center?.x ?: 0f
+                    }
+                }
+            val inTopPeers = incoming.getValue(edge.to)
+                .filter { (verticalDirectPlan.plans[it]?.endPort ?: VerticalPortSide.TOP) == VerticalPortSide.TOP }
+                .sortedBy { peer ->
+                    when (verticalDirectPlan.plans[peer]?.side) {
+                        VerticalCorridorSide.LEFT -> -1f
+                        VerticalCorridorSide.RIGHT -> size.width + 1f
+                        null -> anchors.bounds[peer.from]?.center?.x ?: 0f
+                    }
+                }
+            val start = Offset(from.left + from.width * portFraction(edge, outBottomPeers), from.bottom)
+            val end = Offset(to.left + to.width * portFraction(edge, inTopPeers), to.top)
+            if (end.y <= start.y) return null
+            val midY = (start.y + end.y) / 2f
+            val path = Path().apply {
+                moveTo(start.x, start.y)
+                cubicTo(start.x, midY, end.x, midY, end.x, end.y)
+            }
+            return BuiltEdgeGeometry(path, end, (Math.PI / 2.0).toFloat())
+        }
+
+        val drawEdges: DrawScope.() -> Unit = {
+            for (edge in topology.edges) {
+                val geom = buildEdgeGeometry(edge) ?: continue
                 val alpha = edgeAlpha.getValue(edge).value
                 val baseColor = palette.edgeColor(edge.style)
                 val color = baseColor.copy(alpha = alpha)
@@ -563,45 +655,53 @@ private fun TopologyGraph(
                     else -> null
                 }
                 drawPath(
-                    path = path,
+                    path = geom.path,
                     color = color,
                     style = Stroke(width = lineWidth.toPx(), cap = StrokeCap.Round, pathEffect = pathEffect)
                 )
                 drawArrowhead(
-                    tip = endPoint,
-                    angleRad = arrowAngle,
+                    tip = geom.endPoint,
+                    angleRad = geom.arrowAngle,
                     color = color,
                     lengthPx = 6.5.dp.toPx(),
                     halfWidthPx = 3.2.dp.toPx()
                 )
 
-                val needMeasure = edgeActive || focused
-                if (needMeasure) {
-                    pathMeasure.setPath(path.asAndroidPath(), false)
+                if (edgeActive) {
+                    pathMeasure.setPath(geom.path.asAndroidPath(), false)
                     val len = pathMeasure.length
                     if (len > 4f) {
-                        if (edgeActive) {
-                            for (offsetPhase in floatArrayOf(pulsePhase, (pulsePhase + 0.5f) % 1f)) {
-                                if (pathMeasure.getPosTan(len * offsetPhase, measurePos, measureTan)) {
-                                    val dot = Offset(measurePos[0], measurePos[1])
-                                    drawCircle(baseColor.copy(alpha = 0.25f * alpha), radius = 4.6.dp.toPx(), center = dot)
-                                    drawCircle(baseColor.copy(alpha = 0.96f * alpha), radius = 2.2.dp.toPx(), center = dot)
-                                }
-                            }
-                        }
-                        if (focused) {
-                            val label = edgeLabelStrings[edge]
-                            if (!label.isNullOrBlank() && pathMeasure.getPosTan(len * 0.5f, measurePos, measureTan)) {
-                                val measured = textMeasurer.measure(label, style = pillTextStyle)
-                                pills += EdgePillPlacement(
-                                    layoutResult = measured,
-                                    center = Offset(measurePos[0], measurePos[1]),
-                                    borderColor = baseColor.copy(alpha = 0.72f),
-                                    alpha = alpha
-                                )
+                        for (offsetPhase in floatArrayOf(pulsePhase, (pulsePhase + 0.5f) % 1f)) {
+                            if (pathMeasure.getPosTan(len * offsetPhase, measurePos, measureTan)) {
+                                val dot = Offset(measurePos[0], measurePos[1])
+                                drawCircle(baseColor.copy(alpha = 0.25f * alpha), radius = 4.6.dp.toPx(), center = dot)
+                                drawCircle(baseColor.copy(alpha = 0.96f * alpha), radius = 2.2.dp.toPx(), center = dot)
                             }
                         }
                     }
+                }
+            }
+        }
+
+        val drawEdgePills: DrawScope.() -> Unit = {
+            val focusedEdges = trace?.second.orEmpty()
+            val pills = mutableListOf<EdgePillPlacement>()
+            for (edge in focusedEdges) {
+                val label = edgeLabelStrings[edge] ?: continue
+                if (label.isBlank()) continue
+                val geom = buildEdgeGeometry(edge) ?: continue
+                pathMeasure.setPath(geom.path.asAndroidPath(), false)
+                val len = pathMeasure.length
+                if (len > 4f && pathMeasure.getPosTan(len * 0.5f, measurePos, measureTan)) {
+                    val alpha = edgeAlpha.getValue(edge).value
+                    val baseColor = palette.edgeColor(edge.style)
+                    val measured = textMeasurer.measure(label, style = pillTextStyle)
+                    pills += EdgePillPlacement(
+                        layoutResult = measured,
+                        center = Offset(measurePos[0], measurePos[1]),
+                        borderColor = baseColor.copy(alpha = 0.72f),
+                        alpha = alpha
+                    )
                 }
             }
 
@@ -652,7 +752,7 @@ private fun TopologyGraph(
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .padding(top = TopologyCanvasMetrics.laneHeightDp(directLanes.size).dp, bottom = 6.dp),
+                            .padding(top = TopologyCanvasMetrics.laneHeightDp(horizontalDirectLanes.size).dp, bottom = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(colGap)
                     ) {
                         for ((_, nodes) in layers) {
@@ -675,6 +775,9 @@ private fun TopologyGraph(
                             }
                         }
                     }
+                    if (trace != null) {
+                        Canvas(Modifier.matchParentSize()) { drawEdgePills() }
+                    }
                 }
             }
         } else {
@@ -683,7 +786,7 @@ private fun TopologyGraph(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(end = rightCorridorDp, bottom = 8.dp),
+                        .padding(start = leftCorridorDp, end = rightCorridorDp, bottom = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(TopologyCanvasMetrics.VERTICAL_LAYER_GAP_DP.dp)
                 ) {
                     for ((title, nodes) in layers) {
@@ -726,6 +829,9 @@ private fun TopologyGraph(
                             }
                         }
                     }
+                }
+                if (trace != null) {
+                    Canvas(Modifier.matchParentSize()) { drawEdgePills() }
                 }
             }
         }

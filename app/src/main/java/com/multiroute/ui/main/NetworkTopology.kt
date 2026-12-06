@@ -11,6 +11,8 @@ import com.multiroute.util.VpnIntranetPassthroughPolicy
 import com.multiroute.util.VpnTargets
 import com.multiroute.wifi.DualWifiStatus
 
+import kotlin.math.abs
+
 internal data class NetworkTopology(
     val sources: List<TopologyNode>,
     val relays: List<TopologyNode>,
@@ -30,21 +32,26 @@ internal object TopologyCanvasMetrics {
     fun minWidthDp(columnCount: Int): Int =
         SIDE_PADDING_DP * 2 + COLUMN_WIDTH_DP * columnCount + COLUMN_GAP_DP * (columnCount - 1)
 
-    fun verticalMinWidthDp(maxLayerSize: Int, directCount: Int = 0): Int {
+    fun verticalMinWidthDp(
+        maxLayerSize: Int,
+        leftDirectCount: Int = 0,
+        rightDirectCount: Int = 0
+    ): Int {
         if (maxLayerSize <= 2) return 0
         return SIDE_PADDING_DP * 2 +
             VERTICAL_CARD_MIN_WIDTH_DP * maxLayerSize +
             VERTICAL_CARD_GAP_DP * (maxLayerSize - 1) +
-            verticalCorridorWidthDp(directCount)
+            verticalCorridorWidthDp(leftDirectCount) +
+            verticalCorridorWidthDp(rightDirectCount)
     }
 
     fun laneOffsetDp(directIndex: Int): Int = 7 + directIndex * 6
 
     fun laneHeightDp(directCount: Int): Int = if (directCount == 0) 0 else 14 + directCount * 6
 
-    fun verticalCorridorWidthDp(directCount: Int): Int = if (directCount == 0) 0 else 18 + directCount * 7
+    fun verticalCorridorWidthDp(directCount: Int): Int = if (directCount == 0) 0 else 20 + directCount * 7
 
-    fun verticalLaneOffsetDp(directIndex: Int): Int = 9 + directIndex * 7
+    fun verticalLaneOffsetDp(directIndex: Int): Int = 12 + directIndex * 7
 }
 
 /** Effective per-app destinations for the current link observation, plus the selected plans. */
@@ -479,4 +486,258 @@ internal fun traceConnectedGraph(
     traverse(topology.edges.groupBy { it.to }) { it.from }
     traverse(topology.edges.groupBy { it.from }) { it.to }
     return connectedNodes to connectedEdges
+}
+
+internal enum class VerticalCorridorSide { LEFT, RIGHT }
+
+internal enum class VerticalPortSide { TOP, BOTTOM, LEFT, RIGHT }
+
+internal data class VerticalDirectEdgePlan(
+    val edge: TopologyEdge,
+    val side: VerticalCorridorSide,
+    val laneIndex: Int,
+    val startPort: VerticalPortSide,
+    val endPort: VerticalPortSide,
+    val topBusIndex: Int = -1,
+    val bottomBusIndex: Int = -1
+)
+
+internal data class VerticalDirectRoutingPlan(
+    val plans: Map<TopologyEdge, VerticalDirectEdgePlan> = emptyMap(),
+    val leftCount: Int = 0,
+    val rightCount: Int = 0,
+    val topBusCount: Int = 0,
+    val bottomBusCount: Int = 0
+)
+
+internal data class TopoPoint(val x: Float, val y: Float)
+
+internal data class TopoRect(val left: Float, val top: Float, val right: Float, val bottom: Float) {
+    val width: Float get() = right - left
+    val height: Float get() = bottom - top
+}
+
+internal data class VerticalDirectPathSpec(
+    val waypoints: List<TopoPoint>,
+    val arrowAngleRad: Float
+)
+
+internal fun planVerticalDirectEdges(topology: NetworkTopology): VerticalDirectRoutingPlan {
+    if (topology.relays.isEmpty()) return VerticalDirectRoutingPlan()
+    val sourceIndex = topology.sources.withIndex().associate { (i, n) -> n.id to i }
+    val egressIndex = topology.egresses.withIndex().associate { (i, n) -> n.id to i }
+    val directEdges = topology.edges.filter { it.from in sourceIndex && it.to in egressIndex }
+    if (directEdges.isEmpty()) return VerticalDirectRoutingPlan()
+
+    data class Draft(
+        val edge: TopologyEdge,
+        val srcIdx: Int,
+        val dstIdx: Int,
+        val srcPos: Float,
+        val dstPos: Float,
+        val avgPos: Float
+    )
+
+    val drafts = directEdges.map { edge ->
+        val sIdx = sourceIndex.getValue(edge.from)
+        val dIdx = egressIndex.getValue(edge.to)
+        val sPos = (sIdx + 0.5f) / topology.sources.size
+        val dPos = (dIdx + 0.5f) / topology.egresses.size
+        Draft(edge, sIdx, dIdx, sPos, dPos, (sPos + dPos) / 2f)
+    }
+
+    val sideByEdge = mutableMapOf<TopologyEdge, VerticalCorridorSide>()
+    var leftCount = 0
+    var rightCount = 0
+    for (draft in drafts) {
+        if (draft.avgPos < 0.499f) {
+            sideByEdge[draft.edge] = VerticalCorridorSide.LEFT
+            leftCount++
+        } else if (draft.avgPos > 0.501f) {
+            sideByEdge[draft.edge] = VerticalCorridorSide.RIGHT
+            rightCount++
+        }
+    }
+    for (draft in drafts) {
+        if (draft.edge in sideByEdge) continue
+        val side = when {
+            leftCount < rightCount -> VerticalCorridorSide.LEFT
+            rightCount < leftCount -> VerticalCorridorSide.RIGHT
+            draft.dstPos < draft.srcPos -> VerticalCorridorSide.LEFT
+            else -> VerticalCorridorSide.RIGHT
+        }
+        sideByEdge[draft.edge] = side
+        if (side == VerticalCorridorSide.LEFT) leftCount++ else rightCount++
+    }
+
+    data class PartialPlan(
+        val draft: Draft,
+        val side: VerticalCorridorSide,
+        val startPort: VerticalPortSide,
+        val endPort: VerticalPortSide,
+        val spanRank: Int
+    )
+
+    val partials = drafts.map { draft ->
+        val side = sideByEdge.getValue(draft.edge)
+        val startPort = when {
+            side == VerticalCorridorSide.LEFT && draft.srcIdx == 0 -> VerticalPortSide.LEFT
+            side == VerticalCorridorSide.RIGHT && draft.srcIdx == topology.sources.lastIndex -> VerticalPortSide.RIGHT
+            else -> VerticalPortSide.BOTTOM
+        }
+        val endPort = when {
+            side == VerticalCorridorSide.LEFT && draft.dstIdx == 0 -> VerticalPortSide.LEFT
+            side == VerticalCorridorSide.RIGHT && draft.dstIdx == topology.egresses.lastIndex -> VerticalPortSide.RIGHT
+            else -> VerticalPortSide.TOP
+        }
+        val spanRank = (if (startPort != VerticalPortSide.BOTTOM) 1 else 0) +
+            (if (endPort != VerticalPortSide.TOP) 1 else 0)
+        PartialPlan(draft, side, startPort, endPort, spanRank)
+    }
+
+    val laneByEdge = mutableMapOf<TopologyEdge, Int>()
+    for (side in VerticalCorridorSide.entries) {
+        val sorted = partials.filter { it.side == side }.sortedWith(
+            compareBy<PartialPlan>(
+                { it.spanRank },
+                { it.draft.srcIdx },
+                { it.draft.dstIdx },
+                { it.draft.edge.from },
+                { it.draft.edge.to },
+                { it.draft.edge.reason.ordinal }
+            )
+        )
+        sorted.forEachIndexed { index, item -> laneByEdge[item.draft.edge] = index }
+    }
+
+    val topBusByEdge = mutableMapOf<TopologyEdge, Int>()
+    val topBusSorted = partials.filter { it.startPort == VerticalPortSide.BOTTOM }.sortedWith(
+        compareBy<PartialPlan>(
+            { if (it.side == VerticalCorridorSide.LEFT) 0 else 1 },
+            { laneByEdge.getValue(it.draft.edge) },
+            { it.draft.srcIdx },
+            { it.draft.dstIdx },
+            { it.draft.edge.from },
+            { it.draft.edge.to }
+        )
+    )
+    topBusSorted.forEachIndexed { index, item -> topBusByEdge[item.draft.edge] = index }
+
+    val bottomBusByEdge = mutableMapOf<TopologyEdge, Int>()
+    val bottomBusSorted = partials.filter { it.endPort == VerticalPortSide.TOP }.sortedWith(
+        compareBy<PartialPlan>(
+            { if (it.side == VerticalCorridorSide.LEFT) 0 else 1 },
+            { laneByEdge.getValue(it.draft.edge) },
+            { it.draft.dstIdx },
+            { it.draft.srcIdx },
+            { it.draft.edge.from },
+            { it.draft.edge.to }
+        )
+    )
+    bottomBusSorted.forEachIndexed { index, item -> bottomBusByEdge[item.draft.edge] = index }
+
+    val plans = partials.associate { item ->
+        val edge = item.draft.edge
+        edge to VerticalDirectEdgePlan(
+            edge = edge,
+            side = item.side,
+            laneIndex = laneByEdge.getValue(edge),
+            startPort = item.startPort,
+            endPort = item.endPort,
+            topBusIndex = topBusByEdge[edge] ?: -1,
+            bottomBusIndex = bottomBusByEdge[edge] ?: -1
+        )
+    }
+
+    return VerticalDirectRoutingPlan(
+        plans = plans,
+        leftCount = leftCount,
+        rightCount = rightCount,
+        topBusCount = topBusSorted.size,
+        bottomBusCount = bottomBusSorted.size
+    )
+}
+
+internal fun computeVerticalDirectPath(
+    plan: VerticalDirectEdgePlan,
+    routing: VerticalDirectRoutingPlan,
+    from: TopoRect,
+    to: TopoRect,
+    startFraction: Float,
+    endFraction: Float,
+    canvasWidth: Float,
+    leftCorridorPx: Float,
+    rightCorridorPx: Float,
+    sourceRowBottom: Float,
+    relayRowBottom: Float,
+    layerGapPx: Float,
+    density: Float
+): VerticalDirectPathSpec {
+    val laneOffsetPx = TopologyCanvasMetrics.verticalLaneOffsetDp(plan.laneIndex) * density
+    val laneX = when (plan.side) {
+        VerticalCorridorSide.LEFT -> (leftCorridorPx - laneOffsetPx).coerceIn(
+            4f * density,
+            (leftCorridorPx - 6f * density).coerceAtLeast(4f * density)
+        )
+        VerticalCorridorSide.RIGHT -> {
+            val cardsRight = canvasWidth - rightCorridorPx
+            (cardsRight + laneOffsetPx).coerceIn(
+                (cardsRight + 6f * density).coerceAtMost(canvasWidth - 4f * density),
+                canvasWidth - 4f * density
+            )
+        }
+    }
+
+    fun busY(rowBottom: Float, busIndex: Int, busCount: Int): Float {
+        val minY = rowBottom + 10f * density
+        val maxY = (rowBottom + layerGapPx - 10f * density).coerceAtLeast(minY)
+        return minY + (busIndex + 1f) / (busCount.coerceAtLeast(1) + 1f) * (maxY - minY)
+    }
+
+    val waypoints = mutableListOf<TopoPoint>()
+    when (plan.startPort) {
+        VerticalPortSide.LEFT -> {
+            val startY = from.top + from.height * startFraction
+            waypoints += TopoPoint(from.left, startY)
+            waypoints += TopoPoint(laneX, startY)
+        }
+        VerticalPortSide.RIGHT -> {
+            val startY = from.top + from.height * startFraction
+            waypoints += TopoPoint(from.right, startY)
+            waypoints += TopoPoint(laneX, startY)
+        }
+        VerticalPortSide.BOTTOM, VerticalPortSide.TOP -> {
+            val startX = from.left + from.width * startFraction
+            val topY = busY(sourceRowBottom, plan.topBusIndex.coerceAtLeast(0), routing.topBusCount)
+            waypoints += TopoPoint(startX, from.bottom)
+            waypoints += TopoPoint(startX, topY)
+            waypoints += TopoPoint(laneX, topY)
+        }
+    }
+
+    val arrowAngleRad: Float
+    when (plan.endPort) {
+        VerticalPortSide.LEFT -> {
+            val endY = to.top + to.height * endFraction
+            waypoints += TopoPoint(laneX, endY)
+            waypoints += TopoPoint(to.left, endY)
+            arrowAngleRad = 0f
+        }
+        VerticalPortSide.RIGHT -> {
+            val endY = to.top + to.height * endFraction
+            waypoints += TopoPoint(laneX, endY)
+            waypoints += TopoPoint(to.right, endY)
+            arrowAngleRad = Math.PI.toFloat()
+        }
+        VerticalPortSide.TOP, VerticalPortSide.BOTTOM -> {
+            val endX = to.left + to.width * endFraction
+            val botY = busY(relayRowBottom, plan.bottomBusIndex.coerceAtLeast(0), routing.bottomBusCount)
+            waypoints += TopoPoint(laneX, botY)
+            waypoints += TopoPoint(endX, botY)
+            waypoints += TopoPoint(endX, to.top)
+            arrowAngleRad = (Math.PI / 2.0).toFloat()
+        }
+    }
+
+    return VerticalDirectPathSpec(waypoints = waypoints, arrowAngleRad = arrowAngleRad)
 }

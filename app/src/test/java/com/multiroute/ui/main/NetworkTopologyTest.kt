@@ -532,10 +532,382 @@ class NetworkTopologyTest {
         assertEquals(0, TopologyCanvasMetrics.verticalMinWidthDp(2))
         val w3 = TopologyCanvasMetrics.verticalMinWidthDp(3)
         val w4 = TopologyCanvasMetrics.verticalMinWidthDp(4)
-        val w4Corridor = TopologyCanvasMetrics.verticalMinWidthDp(4, directCount = 2)
+        val w4Corridor = TopologyCanvasMetrics.verticalMinWidthDp(4, rightDirectCount = 2)
+        val w4BothCorridors = TopologyCanvasMetrics.verticalMinWidthDp(4, leftDirectCount = 1, rightDirectCount = 2)
         assertTrue(w3 > 500)
         assertTrue(w4 > w3)
         assertTrue(w4Corridor > w4)
+        assertTrue(w4BothCorridors > w4Corridor)
+    }
+
+    @Test
+    fun scenarioA_secondaryTailscaleWithSingleRoutedAppAndDualSimAvoidsAllCards() {
+        val sim2 = cellular.copy(id = "sim_" + "b".repeat(64), interfaceName = "rmnet_data4", isDefault = true)
+        val sim1 = cellular.copy(id = "sim_" + "c".repeat(64), interfaceName = "rmnet_data5", isDefault = false)
+        val tailscaleKey = "vpn:com.tailscale.ipn"
+        val tailscale = channel("tun0").copy(
+            id = tailscaleKey,
+            isVpn = true,
+            vpnOwnerUid = 10569,
+            vpnOwnerPackage = "com.tailscale.ipn",
+            underlyingIface = sim2.interfaceName,
+            vpnRoutePrefixes = listOf("100.64.0.0/10", "fd7a:115c:a1e0::/48")
+        )
+        val graph = buildNetworkTopology(
+            channels = listOf(sim2, sim1, tailscale),
+            apps = listOf(app(1), app(2, tailscaleKey)),
+            vpnUpstreams = mapOf(tailscaleKey to VpnUpstreamSnapshot(sim2.id, "Tailscale")),
+            hotspotStatus = DualWifiStatus(),
+            proxyState = ProxyUpstreamUiState(),
+            transparentProxy = null,
+            supportedAndroidVpn = null,
+            multiVpnConfig = TopologyMultiVpnConfig(
+                enabled = true,
+                secondaryPackages = setOf("com.tailscale.ipn")
+            )
+        )
+        val plan = planVerticalDirectEdges(graph)
+        assertEquals(1, plan.leftCount)
+        assertEquals(0, plan.rightCount)
+        val defaultToSim2 = plan.plans.values.single()
+        assertEquals(VerticalCorridorSide.LEFT, defaultToSim2.side)
+        assertEquals(VerticalPortSide.LEFT, defaultToSim2.startPort)
+        assertEquals(VerticalPortSide.LEFT, defaultToSim2.endPort)
+        assertVerticalDirectPathsAvoidAllCards(graph)
+    }
+
+    @Test
+    fun scenarioB_primaryGlobalClashPlusSecondaryTailscaleAndDirectSimBypass() {
+        val primaryClashKey = "vpn:com.follow.clash"
+        val secondaryTailscaleKey = "vpn:com.tailscale.ipn"
+        val primaryClash = channel("tun0").copy(
+            id = primaryClashKey,
+            isVpn = true,
+            isDefault = true,
+            vpnOwnerUid = 10501,
+            vpnOwnerPackage = "com.follow.clash",
+            underlyingIface = wifi.interfaceName,
+            vpnRoutePrefixes = listOf("0.0.0.0/0"),
+            vpnHasDefaultRoute = true
+        )
+        val tailscale = channel("tun1").copy(
+            id = secondaryTailscaleKey,
+            isVpn = true,
+            vpnOwnerUid = 10569,
+            vpnOwnerPackage = "com.tailscale.ipn",
+            underlyingIface = cellular.interfaceName,
+            vpnRoutePrefixes = listOf("100.64.0.0/10")
+        )
+        val graph = buildNetworkTopology(
+            channels = listOf(wifi.copy(isDefault = false), cellular, primaryClash, tailscale),
+            apps = listOf(app(1), app(2, secondaryTailscaleKey), app(3, cellular.id)),
+            vpnUpstreams = mapOf(
+                primaryClashKey to VpnUpstreamSnapshot(wifi.id, "FlClash"),
+                secondaryTailscaleKey to VpnUpstreamSnapshot(cellular.id, "Tailscale")
+            ),
+            hotspotStatus = DualWifiStatus(),
+            proxyState = ProxyUpstreamUiState(),
+            transparentProxy = null,
+            supportedAndroidVpn = null,
+            multiVpnConfig = TopologyMultiVpnConfig(
+                enabled = true,
+                secondaryPackages = setOf("com.tailscale.ipn"),
+                cidrPassthroughPackages = setOf("com.tailscale.ipn")
+            )
+        )
+        val plan = planVerticalDirectEdges(graph)
+        assertEquals(1, plan.plans.size)
+        val bypassEdge = plan.plans.values.single()
+        assertEquals(TopologyEdgeReason.APP_RULE, bypassEdge.edge.reason)
+        assertEquals(VerticalCorridorSide.RIGHT, bypassEdge.side)
+        assertVerticalDirectPathsAvoidAllCards(graph)
+    }
+
+    @Test
+    fun scenarioC_crossDiagonalAndMiddleToMiddleBusRoutingAvoidsAllCards() {
+        val sim2 = cellular.copy(id = "sim_" + "d".repeat(64), interfaceName = "rmnet_data4")
+        val eth = channel("eth0")
+        val tailscaleKey = "vpn:com.tailscale.ipn"
+        val tailscale = channel("tun0").copy(
+            id = tailscaleKey,
+            isVpn = true,
+            vpnOwnerUid = 10569,
+            vpnOwnerPackage = "com.tailscale.ipn",
+            underlyingIface = wifi.interfaceName
+        )
+        val clashKey = "vpn:com.follow.clash"
+        val clash = channel("tun1").copy(
+            id = clashKey,
+            isVpn = true,
+            vpnOwnerUid = 10501,
+            vpnOwnerPackage = "com.follow.clash",
+            underlyingIface = eth.interfaceName
+        )
+        // 3 sources: DefaultApps(0 -> sim2 middle), RoutedApps(1 -> eth right), RoutedApps(2 -> wifi left)
+        val graph = buildNetworkTopology(
+            channels = listOf(wifi.copy(isDefault = false), sim2.copy(isDefault = true), eth, tailscale, clash),
+            apps = listOf(
+                app(1),
+                app(2, eth.id),
+                app(3, wifi.id)
+            ),
+            vpnUpstreams = mapOf(
+                tailscaleKey to VpnUpstreamSnapshot(wifi.id, "Tailscale"),
+                clashKey to VpnUpstreamSnapshot(eth.id, "FlClash")
+            ),
+            hotspotStatus = DualWifiStatus(),
+            proxyState = ProxyUpstreamUiState(),
+            transparentProxy = null,
+            supportedAndroidVpn = null
+        )
+        // Force DefaultApps -> sim2 (middle egress) by checking default goes to sim2, plus 2 cross-diagonal edges
+        val plan = planVerticalDirectEdges(graph)
+        assertEquals(3, plan.plans.size)
+        assertTrue(plan.topBusCount >= 1)
+        assertTrue(plan.bottomBusCount >= 1)
+        assertVerticalDirectPathsAvoidAllCards(graph, unevenHeights = true)
+    }
+
+    @Test
+    fun scenarioD_hotspotDirectAndCidrPassthroughWithKillSwitchNestsCleanly() {
+        val hotspotDownlink = channel("ap_br_wlan2").copy(isHotspot = true)
+        val tailscaleKey = "vpn:com.tailscale.ipn"
+        val tailscale = channel("tun1").copy(
+            id = tailscaleKey,
+            isVpn = true,
+            vpnOwnerUid = 10569,
+            vpnOwnerPackage = "com.tailscale.ipn",
+            underlyingIface = wifi.interfaceName,
+            vpnRoutePrefixes = listOf("100.64.0.0/10")
+        )
+        val hotspotStatus = DualWifiStatus(
+            isHotspotEnabled = true,
+            hotspotIface = hotspotDownlink.interfaceName,
+            hotspotUpstreamTarget = cellular.id,
+            hotspotUpstreamActive = wifi.interfaceName
+        )
+        val graph = buildNetworkTopology(
+            channels = listOf(wifi, cellular, tailscale, hotspotDownlink),
+            apps = listOf(app(1), app(2, cellular.id)),
+            vpnUpstreams = mapOf(tailscaleKey to VpnUpstreamSnapshot(wifi.id, "Tailscale")),
+            hotspotStatus = hotspotStatus,
+            proxyState = ProxyUpstreamUiState(),
+            transparentProxy = null,
+            supportedAndroidVpn = null,
+            multiVpnConfig = TopologyMultiVpnConfig(
+                enabled = true,
+                secondaryPackages = setOf("com.tailscale.ipn"),
+                cidrPassthroughPackages = setOf("com.tailscale.ipn"),
+                cidrHotspotPackages = setOf("com.tailscale.ipn")
+            ),
+            hotspotKillSwitchActive = true
+        )
+        val hotspotNode = graph.sources.filterIsInstance<TopologyNode.Hotspot>().single()
+        assertTrue(hotspotNode.killSwitchActive)
+        val plan = planVerticalDirectEdges(graph)
+        assertTrue(plan.plans.size >= 3)
+        assertVerticalDirectPathsAvoidAllCards(graph, unevenHeights = true)
+    }
+
+    @Test
+    fun scenarioE_activeFailoverAndOfflineTargetAndProxyGatewayAvoidsAllCards() {
+        val offlineTarget = "eth0"
+        val graph = buildNetworkTopology(
+            channels = listOf(wifi, cellular, vpn),
+            apps = listOf(app(1, wifi.id), app(2, vpn.id), app(3, offlineTarget)),
+            vpnUpstreams = mapOf(vpn.id to VpnUpstreamSnapshot(wifi.id, "Example VPN")),
+            hotspotStatus = DualWifiStatus(),
+            proxyState = ProxyUpstreamUiState(
+                profile = ProxyUpstreamProfile(9090, "Proxy", mapOf(wifi.id to "selected")),
+                selector = Selector("selected", setOf("selected")),
+                gatewayAppTargets = mapOf("app4" to cellular.id)
+            ),
+            transparentProxy = null,
+            supportedAndroidVpn = null,
+            channelBackups = mapOf(wifi.id to cellular.id, offlineTarget to cellular.id),
+            activeFailovers = mapOf(wifi.id to cellular.id, offlineTarget to cellular.id)
+        )
+        assertTrue(graph.edges.any { it.reason == TopologyEdgeReason.FAILOVER_ACTIVE })
+        assertTrue(graph.edges.any { it.reason == TopologyEdgeReason.OFFLINE })
+        assertVerticalDirectPathsAvoidAllCards(graph, unevenHeights = true)
+    }
+
+    @Test
+    fun scenarioF_fourConcurrentVpnsAndThreePhysicalEgressesWithBothCorridors() {
+        val sim2 = cellular.copy(id = "sim_" + "e".repeat(64), interfaceName = "rmnet_data4")
+        val wifi2 = channel("wlan1").copy(ssid = "R3G")
+        val vpns = (0 until 4).map { idx ->
+            channel("tun$idx").copy(
+                id = "vpn:com.vpn.app$idx",
+                isVpn = true,
+                isDefault = idx == 0,
+                vpnOwnerUid = 10500 + idx,
+                vpnOwnerPackage = "com.vpn.app$idx",
+                underlyingIface = if (idx % 2 == 0) wifi.interfaceName else wifi2.interfaceName,
+                vpnRoutePrefixes = if (idx == 0) listOf("0.0.0.0/0") else listOf("100.64.0.0/10")
+            )
+        }
+        val graph = buildNetworkTopology(
+            channels = listOf(sim2, wifi2, wifi.copy(isDefault = false)) + vpns,
+            apps = listOf(
+                app(1),
+                app(2, wifi.id),
+                app(3, sim2.id),
+                app(4, vpns[1].id)
+            ),
+            vpnUpstreams = vpns.associate {
+                it.id to VpnUpstreamSnapshot(if (it.underlyingIface == wifi.interfaceName) wifi.id else wifi2.id, it.vpnOwnerPackage)
+            },
+            hotspotStatus = DualWifiStatus(),
+            proxyState = ProxyUpstreamUiState(),
+            transparentProxy = null,
+            supportedAndroidVpn = null,
+            multiVpnConfig = TopologyMultiVpnConfig(
+                enabled = true,
+                secondaryPackages = vpns.drop(1).mapNotNull { it.vpnOwnerPackage }.toSet()
+            )
+        )
+        val plan = planVerticalDirectEdges(graph)
+        assertEquals(2, plan.plans.size)
+        assertEquals(1, plan.leftCount)
+        assertEquals(1, plan.rightCount)
+        val minW = TopologyCanvasMetrics.verticalMinWidthDp(4, plan.leftCount, plan.rightCount)
+        assertTrue(minW > TopologyCanvasMetrics.verticalMinWidthDp(4))
+        assertVerticalDirectPathsAvoidAllCards(graph, unevenHeights = true)
+    }
+
+    @Test
+    fun scenarioG_singleNodePerLayerAndTwoLayerNoRelayGraph() {
+        // 1x1x1 with direct edge
+        val singlePerLayer = topology(
+            channels = listOf(wifi, vpn),
+            apps = listOf(app(1)),
+            vpnUpstreams = mapOf(vpn.id to VpnUpstreamSnapshot(wifi.id, "Example VPN"))
+        )
+        val singlePlan = planVerticalDirectEdges(singlePerLayer)
+        assertEquals(1, singlePlan.plans.size)
+        assertVerticalDirectPathsAvoidAllCards(singlePerLayer)
+
+        // 2-layer graph without relays -> no corridors needed
+        val twoLayer = topology(
+            channels = listOf(wifi, cellular),
+            apps = listOf(app(1), app(2, cellular.id))
+        )
+        val twoLayerPlan = planVerticalDirectEdges(twoLayer)
+        assertTrue(twoLayerPlan.plans.isEmpty())
+        assertEquals(0, twoLayerPlan.leftCount)
+        assertEquals(0, twoLayerPlan.rightCount)
+    }
+
+    private fun assertVerticalDirectPathsAvoidAllCards(
+        topology: NetworkTopology,
+        unevenHeights: Boolean = false,
+        viewportWidthDp: Float = 400f
+    ) {
+        val density = 3f
+        val routing = planVerticalDirectEdges(topology)
+        if (routing.plans.isEmpty()) return
+
+        val layers = listOf(topology.sources, topology.relays, topology.egresses).filter { it.isNotEmpty() }
+        val maxLayerSize = layers.maxOfOrNull { it.size } ?: 0
+        val minWidthDp = TopologyCanvasMetrics.verticalMinWidthDp(maxLayerSize, routing.leftCount, routing.rightCount)
+        val graphWidthDp = maxOf(viewportWidthDp, minWidthDp.toFloat())
+        val canvasWidthDp = graphWidthDp - TopologyCanvasMetrics.SIDE_PADDING_DP * 2f
+        val leftCorridorDp = TopologyCanvasMetrics.verticalCorridorWidthDp(routing.leftCount).toFloat()
+        val rightCorridorDp = TopologyCanvasMetrics.verticalCorridorWidthDp(routing.rightCount).toFloat()
+        val cardsAreaWidthDp = canvasWidthDp - leftCorridorDp - rightCorridorDp
+        val layerGapDp = TopologyCanvasMetrics.VERTICAL_LAYER_GAP_DP.toFloat()
+        val cardGapDp = TopologyCanvasMetrics.VERTICAL_CARD_GAP_DP.toFloat()
+        val headerPlusGapDp = 28f
+
+        val rects = mutableMapOf<String, TopoRect>()
+        val rowBottoms = mutableListOf<Float>()
+        var yDp = 0f
+        layers.forEachIndexed { layerIdx, nodes ->
+            val cardsTopDp = yDp + headerPlusGapDp
+            val cardWidthDp = (cardsAreaWidthDp - cardGapDp * (nodes.size - 1)) / nodes.size
+            var maxBottomDp = cardsTopDp
+            nodes.forEachIndexed { nodeIdx, node ->
+                val heightDp = if (unevenHeights) 96f + ((layerIdx * 17 + nodeIdx * 29) % 44) else 108f
+                val leftDp = leftCorridorDp + nodeIdx * (cardWidthDp + cardGapDp)
+                val rect = TopoRect(
+                    left = leftDp * density,
+                    top = cardsTopDp * density,
+                    right = (leftDp + cardWidthDp) * density,
+                    bottom = (cardsTopDp + heightDp) * density
+                )
+                rects[node.id] = rect
+                maxBottomDp = maxOf(maxBottomDp, cardsTopDp + heightDp)
+            }
+            rowBottoms += maxBottomDp * density
+            yDp = maxBottomDp + layerGapDp
+        }
+
+        val canvasWidthPx = canvasWidthDp * density
+        val leftCorridorPx = leftCorridorDp * density
+        val rightCorridorPx = rightCorridorDp * density
+        val sourceRowBottom = rowBottoms.first()
+        val relayRowBottom = if (rowBottoms.size >= 2) rowBottoms[1] else sourceRowBottom
+        val layerGapPx = layerGapDp * density
+
+        val outgoingByPort = mutableMapOf<Pair<String, VerticalPortSide>, List<TopologyEdge>>()
+        val incomingByPort = mutableMapOf<Pair<String, VerticalPortSide>, List<TopologyEdge>>()
+        topology.edges.groupBy { it.from to (routing.plans[it]?.startPort ?: VerticalPortSide.BOTTOM) }
+            .forEach { (k, list) -> outgoingByPort[k] = list }
+        topology.edges.groupBy { it.to to (routing.plans[it]?.endPort ?: VerticalPortSide.TOP) }
+            .forEach { (k, list) -> incomingByPort[k] = list }
+
+        val eps = 0.5f
+        for ((edge, plan) in routing.plans) {
+            val from = rects.getValue(edge.from)
+            val to = rects.getValue(edge.to)
+            val outPeers = outgoingByPort.getValue(edge.from to plan.startPort)
+            val inPeers = incomingByPort.getValue(edge.to to plan.endPort)
+            val startFrac = 0.2f + 0.6f * (outPeers.indexOf(edge) + 0.5f) / outPeers.size
+            val endFrac = 0.2f + 0.6f * (inPeers.indexOf(edge) + 0.5f) / inPeers.size
+
+            val spec = computeVerticalDirectPath(
+                plan = plan,
+                routing = routing,
+                from = from,
+                to = to,
+                startFraction = startFrac,
+                endFraction = endFrac,
+                canvasWidth = canvasWidthPx,
+                leftCorridorPx = leftCorridorPx,
+                rightCorridorPx = rightCorridorPx,
+                sourceRowBottom = sourceRowBottom,
+                relayRowBottom = relayRowBottom,
+                layerGapPx = layerGapPx,
+                density = density
+            )
+            assertTrue("Expected at least 4 waypoints for $edge", spec.waypoints.size >= 4)
+
+            for (i in 0 until spec.waypoints.lastIndex) {
+                val p = spec.waypoints[i]
+                val q = spec.waypoints[i + 1]
+                val isHoriz = kotlin.math.abs(p.y - q.y) < 0.01f
+                val isVert = kotlin.math.abs(p.x - q.x) < 0.01f
+                assertTrue("Segment must be orthogonal for $edge: $p -> $q", isHoriz || isVert)
+
+                for ((nodeId, rect) in rects) {
+                    val isEndpoint = nodeId == edge.from || nodeId == edge.to
+                    val minX = minOf(p.x, q.x)
+                    val maxX = maxOf(p.x, q.x)
+                    val minY = minOf(p.y, q.y)
+                    val maxY = maxOf(p.y, q.y)
+                    if (isEndpoint) {
+                        val hitsInterior = maxX > rect.left + eps && minX < rect.right - eps &&
+                            maxY > rect.top + eps && minY < rect.bottom - eps
+                        assertFalse("Edge $edge penetrates endpoint $nodeId: $p -> $q vs $rect", hitsInterior)
+                    } else {
+                        val touchesCard = maxX >= rect.left - eps && minX <= rect.right + eps &&
+                            maxY >= rect.top - eps && minY <= rect.bottom + eps
+                        assertFalse("Edge $edge occluded by non-endpoint $nodeId: $p -> $q vs $rect", touchesCard)
+                    }
+                }
+            }
+        }
     }
 
     private fun channel(iface: String) = NetworkChannel(iface, iface, "WLAN", iface, ipAddress = null)
