@@ -1,0 +1,69 @@
+name: sync-xposed-docs
+
+# Keeps Xposed-Modules-Repo/io.github.linoleic.multiroute SUMMARY and README.md in sync
+# with xposed-repo/ whenever those files change on master/main.
+on:
+  push:
+    branches: [ master, main ]
+    paths:
+      - 'xposed-repo/**'
+      - '.github/scripts/validate_xposed_docs.py'
+      - '.github/workflows/sync-xposed-docs.yml'
+  pull_request:
+    paths:
+      - 'xposed-repo/**'
+      - '.github/scripts/validate_xposed_docs.py'
+      - '.github/workflows/sync-xposed-docs.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-xposed-docs
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Validate and sync Xposed repo docs
+    runs-on: ubuntu-latest
+    env:
+      LSPOSED_REPO_TOKEN: ${{ secrets.LSPOSED_REPO_TOKEN }}
+    steps:
+      - name: Checkout main repository
+        uses: actions/checkout@v7
+
+      - name: Validate Xposed docs and scripts
+        run: |
+          python3 -m unittest discover -s .github/scripts -p 'test_*.py'
+          python3 .github/scripts/validate_xposed_docs.py xposed-repo
+
+      - name: Warn if LSPOSED_REPO_TOKEN is not set
+        if: github.event_name != 'pull_request' && env.LSPOSED_REPO_TOKEN == ''
+        run: |
+          echo "::warning::LSPOSED_REPO_TOKEN is not set; skipping Xposed-Modules-Repo docs sync."
+
+      - name: Checkout Xposed-Modules-Repo
+        if: github.event_name != 'pull_request' && env.LSPOSED_REPO_TOKEN != ''
+        uses: actions/checkout@v7
+        with:
+          repository: Xposed-Modules-Repo/io.github.linoleic.multiroute
+          path: _xposed_target
+          token: ${{ env.LSPOSED_REPO_TOKEN }}
+
+      - name: Sync SUMMARY and README.md
+        if: github.event_name != 'pull_request' && env.LSPOSED_REPO_TOKEN != ''
+        run: |
+          set -euo pipefail
+          cp xposed-repo/SUMMARY _xposed_target/SUMMARY
+          cp xposed-repo/README.md _xposed_target/README.md
+          if [ -z "$(git -C _xposed_target status --porcelain -- SUMMARY README.md)" ]; then
+            echo "Xposed-Modules-Repo SUMMARY and README.md are already up to date."
+            exit 0
+          fi
+          git -C _xposed_target config user.name "github-actions[bot]"
+          git -C _xposed_target config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C _xposed_target add SUMMARY README.md
+          SHORT_SHA=$(git rev-parse --short HEAD)
+          git -C _xposed_target commit -m "docs: sync SUMMARY and README from Linoleic/MultiRoute@${SHORT_SHA}"
+          git -C _xposed_target push origin HEAD
