@@ -397,7 +397,23 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         }
         when (index) {
             1 -> refreshTransparentProxyDiagnostics()
+            2 -> if (_uiState.value.diagnosticInfo == null) envDelegate.refreshEnvironment()
             3 -> envDelegate.refreshEnvironment()
+        }
+    }
+
+    fun openToolsTabWithReturn(returnTab: Int = 1) {
+        _uiState.update {
+            it.copy(
+                navigation = it.navigation.copy(
+                    selectedTab = 2,
+                    requestedNetworkTool = null,
+                    networkToolReturnTab = returnTab
+                )
+            )
+        }
+        if (_uiState.value.diagnosticInfo == null) {
+            envDelegate.refreshEnvironment()
         }
     }
 

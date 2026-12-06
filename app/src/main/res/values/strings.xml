@@ -1333,6 +1333,12 @@
     <string name="hotspot_config_saved_restarted_hint">热点配置已保存并已重启热点生效</string>
     <string name="hotspot_isolation_toggle_title">AP 客户端隔离</string>
     <string name="hotspot_isolation_toggle_desc">阻断热点与 USB 共享设备间的转发互访（同频段二层隔离取决于驱动）</string>
+    <string name="vpn_mgmt_title">VPN 管理</string>
+    <string name="vpn_mgmt_tools_summary">管理多 VPN 共存、内网 CIDR 穿透与 VPN 隐藏</string>
+    <string name="vpn_mgmt_summary_multi_on">多 VPN 已开启（%1$d 副槽位）</string>
+    <string name="vpn_mgmt_summary_hide_on">VPN 隐藏已开启（%1$d 应用）</string>
+    <string name="vpn_mgmt_hook_ready_badge">Hook 就绪</string>
+    <string name="vpn_mgmt_hook_reboot_badge">需重启</string>
     <string name="settings_multi_vpn_section">同用户多 VPN 共存（实验性）</string>
     <string name="settings_multi_vpn_title">允许副槽位 VPN 共存</string>
     <string name="settings_multi_vpn_desc_ready">Hook 已就绪 · 选中的副槽位 VPN 将在独立通道运行，不抢占主 VPN</string>

@@ -61,7 +61,8 @@ fun ChannelsTab(
     viewModel: MainScreenViewModel,
     showChannelTests: Boolean = false,
     onShowChannelTestsChange: (Boolean) -> Unit = {},
-    onOpenProxyGateway: () -> Unit
+    onOpenProxyGateway: () -> Unit,
+    onOpenVpnManagement: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val dualWifiStatus by DualWifiManager.status.collectAsState()
@@ -511,6 +512,7 @@ fun ChannelsTab(
                                 ChannelInspector(
                                     inspected, uiState, viewModel,
                                     onChangeBackup = { backupSourceChannel = inspected },
+                                    onOpenVpnSettings = onOpenVpnManagement,
                                     onDismiss = { showTopologyDetail = false }, modifier = Modifier.width(340.dp).fillMaxHeight()
                                 )
                             }
@@ -534,6 +536,7 @@ fun ChannelsTab(
                                     TopologyShortcut(R.string.topology_action_test, !uiState.isTesting && !uiState.isTestingSingleChannel) {
                                         viewModel.testSingleChannel(selectedNode.channel)
                                     },
+                                    TopologyShortcut(R.string.vpn_mgmt_title) { onOpenVpnManagement() },
                                     TopologyShortcut(R.string.topology_action_details) { inspectChannel(selectedNode.channel) }
                                 )
                                 is TopologyNode.ProxyGateway -> buildList {
@@ -592,6 +595,7 @@ fun ChannelsTab(
                             onSelectVpn = { vpnForPicker = it },
                             onSelectHotspot = { showHotspotPicker = true },
                             onChangeBackup = { backupSourceChannel = it },
+                            onOpenVpnSettings = onOpenVpnManagement,
                             list = listPane
                         )
                     }
@@ -790,6 +794,7 @@ private fun ChannelListLayout(
     onSelectVpn: (NetworkChannel) -> Unit,
     onSelectHotspot: () -> Unit,
     onChangeBackup: (NetworkChannel) -> Unit,
+    onOpenVpnSettings: (() -> Unit)? = null,
     list: @Composable (Modifier) -> Unit
 ) {
     if (dualPane) {
@@ -818,7 +823,8 @@ private fun ChannelListLayout(
                         viewModel,
                         onSelectVpn = onSelectVpn,
                         onSelectHotspot = onSelectHotspot,
-                        onChangeBackup = { onChangeBackup(selected) }
+                        onChangeBackup = { onChangeBackup(selected) },
+                        onOpenVpnSettings = onOpenVpnSettings
                     )
                 }
             }
@@ -839,6 +845,7 @@ private fun ChannelInspector(
     onSelectVpn: ((NetworkChannel) -> Unit)? = null,
     onSelectHotspot: (() -> Unit)? = null,
     onChangeBackup: (() -> Unit)? = null,
+    onOpenVpnSettings: (() -> Unit)? = null,
     onDismiss: (() -> Unit)? = null
 ) {
     val hotspotStatus by com.multiroute.wifi.DualWifiManager.status.collectAsState()
@@ -887,6 +894,7 @@ private fun ChannelInspector(
             showCloseButton = onDismiss != null,
             modifier = Modifier.widthIn(max = RoutingDimensions.contentMaxWidth),
             onChangeVpnUpstream = if (channel.isVpn && onSelectVpn != null) ({ onSelectVpn(channel) }) else null,
+            onOpenVpnSettings = if (channel.isVpn) onOpenVpnSettings else null,
             onProbeHealth = if (!channel.isHotspot) ({ viewModel.probeSingleChannelHealth(channel) }) else null,
             onChangeBackupChannel = if (!channel.isHotspot) onChangeBackup else null,
             onTestChannel = { viewModel.testSingleChannel(channel) },

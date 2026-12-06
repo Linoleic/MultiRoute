@@ -1338,6 +1338,12 @@
     <string name="hotspot_config_saved_restarted_hint">SoftAP config saved and hotspot restarted</string>
     <string name="hotspot_isolation_toggle_title">AP Client Isolation</string>
     <string name="hotspot_isolation_toggle_desc">Block forwarded traffic between tethered clients (same-band L2 depends on driver)</string>
+    <string name="vpn_mgmt_title">VPN Management</string>
+    <string name="vpn_mgmt_tools_summary">Manage multi-VPN coexistence, intranet CIDR passthrough, and VPN hiding</string>
+    <string name="vpn_mgmt_summary_multi_on">Multi-VPN on (%1$d secondary)</string>
+    <string name="vpn_mgmt_summary_hide_on">VPN hide on (%1$d apps)</string>
+    <string name="vpn_mgmt_hook_ready_badge">Hook Ready</string>
+    <string name="vpn_mgmt_hook_reboot_badge">Reboot Needed</string>
     <string name="settings_multi_vpn_section">Multi-VPN Coexistence (Experimental)</string>
     <string name="settings_multi_vpn_title">Enable secondary VPN slots</string>
     <string name="settings_multi_vpn_desc_ready">Hooks ready · selected apps run in isolated secondary VPN slots without revoking primary VPN</string>

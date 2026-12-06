@@ -398,6 +398,10 @@ fun MainScreen(
                                     onOpenProxyGateway = {
                                         selectedToolName = PreferencePage.PROXY_UPSTREAM.name
                                         viewModel.setSelectedTab(2)
+                                    },
+                                    onOpenVpnManagement = {
+                                        selectedToolName = PreferencePage.VPN_MANAGEMENT.name
+                                        viewModel.openToolsTabWithReturn(returnTab = 1)
                                     }
                                 )
                                 2 -> ToolsTab(
@@ -581,6 +585,13 @@ fun MainScreen(
                                 {
                                     viewModel.closeChannelDetail()
                                     vpnForUpstreamPicker = channel
+                                }
+                            } else null,
+                            onOpenVpnSettings = if (channel.isVpn) {
+                                {
+                                    viewModel.closeChannelDetail()
+                                    selectedToolName = PreferencePage.VPN_MANAGEMENT.name
+                                    viewModel.openToolsTabWithReturn(returnTab = 1)
                                 }
                             } else null,
                             onProbeHealth = if (!channel.isHotspot) {

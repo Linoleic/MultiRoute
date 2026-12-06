@@ -75,6 +75,7 @@ internal fun ChannelDetailBottomSheet(
     onChangeHotspotUpstream: (() -> Unit)? = null,
     onOpenHotspotSettings: (() -> Unit)? = null,
     onChangeVpnUpstream: (() -> Unit)? = null,
+    onOpenVpnSettings: (() -> Unit)? = null,
     onProbeHealth: (() -> Unit)? = null,
     onChangeBackupChannel: (() -> Unit)? = null,
     onTestChannel: () -> Unit,
@@ -118,6 +119,7 @@ internal fun ChannelDetailBottomSheet(
             onOpenHotspotSettings = onOpenHotspotSettings,
             showCloseButton = true,
             onChangeVpnUpstream = onChangeVpnUpstream,
+            onOpenVpnSettings = onOpenVpnSettings,
             onProbeHealth = onProbeHealth,
             onChangeBackupChannel = onChangeBackupChannel,
             onTestChannel = onTestChannel,
@@ -161,6 +163,7 @@ internal fun ChannelDetailContent(
     showCloseButton: Boolean = true,
     modifier: Modifier = Modifier,
     onChangeVpnUpstream: (() -> Unit)? = null,
+    onOpenVpnSettings: (() -> Unit)? = null,
     onProbeHealth: (() -> Unit)? = null,
     onChangeBackupChannel: (() -> Unit)? = null,
     onTestChannel: () -> Unit,
@@ -653,6 +656,16 @@ internal fun ChannelDetailContent(
                             onSaveVpnCidrOverride?.invoke(secondaryOwnerPkg, extra, exclude)
                         }
                     )
+                }
+            }
+
+            if (channel.isVpn && onOpenVpnSettings != null) {
+                OutlinedButton(
+                    onClick = onOpenVpnSettings,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text(stringResource(R.string.vpn_mgmt_title))
                 }
             }
 
