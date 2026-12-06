@@ -3,11 +3,14 @@ package com.multiroute.hotspot
 import android.content.Context
 import android.util.Log
 import com.multiroute.cellular.CellularTargets
+import com.multiroute.data.RouteConfigProvider
+import com.multiroute.data.ScenarioStore
 import com.multiroute.model.NetworkChannel
 import com.multiroute.util.HotspotUpstreamPolicy
 import com.multiroute.util.NetworkUtils
 import com.multiroute.util.RouteRuleBuilder
 import com.multiroute.util.SuHelper
+import com.multiroute.util.VpnIntranetPassthroughPolicy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -68,13 +71,50 @@ internal object HotspotPolicyReconciler {
         ttlProbed = true
     }
 
+    fun resolveVpnCidrPassthroughSpecs(
+        context: Context,
+        channels: List<NetworkChannel>
+    ): List<HotspotPolicyRuleBuilder.VpnCidrPassthroughSpec> {
+        if (!RouteConfigProvider.isMultiVpnEnabled(context) || ScenarioStore.isRoutingPaused(context)) {
+            return emptyList()
+        }
+        val eligiblePackages = RouteConfigProvider.getMultiVpnSecondaryPackages(context) intersect
+            RouteConfigProvider.getMultiVpnCidrPassthroughPackages(context) intersect
+            RouteConfigProvider.getMultiVpnCidrHotspotPackages(context)
+        if (eligiblePackages.isEmpty()) return emptyList()
+
+        val localLanPrefixes = VpnIntranetPassthroughPolicy.extractLocalLanPrefixes(channels)
+        val overrides = RouteConfigProvider.getMultiVpnCidrOverrides(context)
+        return channels.asSequence()
+            .filter { it.isVpn && it.vpnOwnerPackage != null && it.vpnOwnerPackage in eligiblePackages }
+            .mapNotNull { ch ->
+                val ownerPkg = ch.vpnOwnerPackage ?: return@mapNotNull null
+                val override = overrides[ownerPkg]
+                val assessment = VpnIntranetPassthroughPolicy.assessRoutes(
+                    routes = ch.vpnRoutePrefixes,
+                    dnsServers = ch.dnsServers,
+                    linkAddresses = ch.allIpAddresses,
+                    localLanPrefixes = localLanPrefixes,
+                    extraCidrs = override?.extraCidrs.orEmpty(),
+                    excludeCidrs = override?.excludeCidrs.orEmpty()
+                )
+                if (!assessment.isEligibleForPassthrough) return@mapNotNull null
+                val ipv4Prefixes = assessment.prefixes.filter { !it.contains(':') }
+                if (ipv4Prefixes.isEmpty()) null
+                else HotspotPolicyRuleBuilder.VpnCidrPassthroughSpec(ch.interfaceName, ipv4Prefixes)
+            }
+            .sortedBy { it.vpnIface }
+            .toList()
+    }
+
     suspend fun reconcilePolicies(
         tetheredInterfaces: List<TetheredInterface>,
         clients: List<HotspotClient>,
         policies: Map<String, HotspotClientPolicy>,
         settings: HotspotSettings,
         channels: List<NetworkChannel>,
-        force: Boolean
+        force: Boolean,
+        vpnCidrPassthroughs: List<HotspotPolicyRuleBuilder.VpnCidrPassthroughSpec> = emptyList()
     ): ReconcileResult = policyMutex.withLock {
         val blocks = mutableListOf<HotspotPolicyRuleBuilder.ClientBlockSpec>()
         val routes = mutableListOf<HotspotPolicyRuleBuilder.ClientRouteSpec>()
@@ -136,6 +176,8 @@ internal object HotspotPolicyReconciler {
             append(tetheredInterfaces.joinToString(",") { "${it.iface}:${it.ipv4Subnet.orEmpty()}" })
             append("|V:")
             append(vpnShareSpec?.let { "${it.vpnIface}:${it.vpnDnsIpv4.orEmpty()}" }.orEmpty())
+            append("|VC:")
+            append(vpnCidrPassthroughs.joinToString(",") { "${it.vpnIface}=[${it.prefixes.joinToString("+")}]" })
             append("|K:").append(vpnKillSwitchActive)
             append("|S:").append(settings.clientStatsEnabled)
             append("|T:").append(effectiveTtl ?: 0)
@@ -147,6 +189,7 @@ internal object HotspotPolicyReconciler {
         }
         val activeCount = blocks.size + routes.size +
             (if (vpnShareSpec != null) 1 else 0) +
+            vpnCidrPassthroughs.size +
             (if (vpnKillSwitchActive) 1 else 0) +
             (if (effectiveTtl != null) 1 else 0) +
             (if (effectiveIsolation) 1 else 0)
@@ -169,7 +212,8 @@ internal object HotspotPolicyReconciler {
             fixedTtlValue = effectiveTtl,
             keepBpfOffloadDisabled = settings.clientStatsEnabled,
             clientIsolationEnabled = effectiveIsolation,
-            vpnKillSwitchActive = vpnKillSwitchActive
+            vpnKillSwitchActive = vpnKillSwitchActive,
+            vpnCidrPassthroughs = vpnCidrPassthroughs
         )
         val ok = withContext(Dispatchers.IO) {
             SuHelper.executeCommand(script)
@@ -217,7 +261,11 @@ internal object HotspotPolicyReconciler {
         val appContext = context.applicationContext
         val policies = HotspotPolicyStore.loadPolicies(appContext)
         val settings = HotspotPolicyStore.loadSettings(appContext)
-        val hasConfiguredPolicies = settings.hasActivePolicy() || policies.values.any {
+        val hasVpnCidrHotspot = RouteConfigProvider.isMultiVpnEnabled(appContext) &&
+            (RouteConfigProvider.getMultiVpnSecondaryPackages(appContext) intersect
+                RouteConfigProvider.getMultiVpnCidrPassthroughPackages(appContext) intersect
+                RouteConfigProvider.getMultiVpnCidrHotspotPackages(appContext)).isNotEmpty()
+        val hasConfiguredPolicies = settings.hasActivePolicy() || hasVpnCidrHotspot || policies.values.any {
             it.blocked || (it.routeTarget.isNotBlank() && it.routeTarget != "default")
         }
         if (!hasConfiguredPolicies && lastAppliedSignature == null && lastStatsSignature == null) {
@@ -275,13 +323,15 @@ internal object HotspotPolicyReconciler {
                 }
 
                 val channels = runCatching { NetworkUtils.getActiveChannels(appContext) }.getOrDefault(emptyList())
+                val vpnCidrPassthroughs = resolveVpnCidrPassthroughSpecs(appContext, channels)
                 val policyRes = reconcilePolicies(
                     tetheredInterfaces = tetheredInterfaces,
                     clients = clients,
                     policies = policies,
                     settings = settings,
                     channels = channels,
-                    force = force
+                    force = force,
+                    vpnCidrPassthroughs = vpnCidrPassthroughs
                 )
                 val statsOk = reconcileStatsChain(
                     clients = if (tetheredInterfaces.isNotEmpty()) clients else emptyList(),

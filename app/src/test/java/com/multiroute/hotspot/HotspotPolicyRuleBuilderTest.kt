@@ -292,4 +292,42 @@ class HotspotPolicyRuleBuilderTest {
         assertFalse(script.contains("-I FORWARD 1 -j MULTIROUTE_TETHER_KILL"))
         assertFalse(script.contains("-A MULTIROUTE_TETHER_KILL"))
     }
+
+    @Test
+    fun vpnCidrPassthroughStandaloneAndWithVpnShare() {
+        val standalone = HotspotPolicyRuleBuilder.buildClientPolicyScript(
+            tetheredInterfaces = tethered,
+            blocks = emptyList(),
+            routes = emptyList(),
+            vpnCidrPassthroughs = listOf(
+                HotspotPolicyRuleBuilder.VpnCidrPassthroughSpec(
+                    vpnIface = "tun2",
+                    prefixes = listOf("100.64.0.0/10", "fd7a:115c:a1e0::/48")
+                )
+            )
+        )
+        assertTrue(standalone.contains("/system/bin/tc filter del dev ap_br_wlan2 ingress"))
+        assertTrue(standalone.contains("/system/bin/ip rule add iif ap_br_wlan2 to 192.168.183.0/24 lookup ap_br_wlan2 pref 14250;"))
+        assertTrue(standalone.contains("/system/bin/ip rule add iif ap_br_wlan2 to 100.64.0.0/10 lookup tun2 pref 14275;"))
+        assertTrue(standalone.contains("/system/bin/iptables -t filter -A MULTIROUTE_TETHER_FWD -i ap_br_wlan2 -d 100.64.0.0/10 -o tun2 -j ACCEPT;"))
+        assertTrue(standalone.contains("/system/bin/iptables -t filter -A MULTIROUTE_TETHER_FWD -i tun2 -s 100.64.0.0/10 -o ap_br_wlan2 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT;"))
+        assertTrue(standalone.contains("/system/bin/iptables -t nat -A MULTIROUTE_TETHER_NAT -s 192.168.183.0/24 -d 100.64.0.0/10 -o tun2 -j MASQUERADE;"))
+        assertFalse(standalone.contains("fd7a:115c:a1e0::/48"))
+
+        // Combined with primary VPN share (tun0) — tun2 CIDR passthrough stays ahead at pref 14275 < 14350
+        val combined = HotspotPolicyRuleBuilder.buildClientPolicyScript(
+            tetheredInterfaces = tethered,
+            blocks = emptyList(),
+            routes = emptyList(),
+            vpnShare = HotspotPolicyRuleBuilder.VpnShareSpec(vpnIface = "tun0", vpnDnsIpv4 = "198.18.0.2"),
+            vpnCidrPassthroughs = listOf(
+                HotspotPolicyRuleBuilder.VpnCidrPassthroughSpec(vpnIface = "tun2", prefixes = listOf("100.67.4.106/32")),
+                HotspotPolicyRuleBuilder.VpnCidrPassthroughSpec(vpnIface = "tun0", prefixes = listOf("10.0.0.0/8"))
+            )
+        )
+        assertTrue(combined.contains("to 100.67.4.106/32 lookup tun2 pref 14275;"))
+        assertTrue(combined.contains("lookup tun0 pref 14350;"))
+        // Primary shared VPN (tun0) must not be duplicated in CIDR passthroughs
+        assertFalse(combined.contains("to 10.0.0.0/8 lookup tun0 pref 14275;"))
+    }
 }

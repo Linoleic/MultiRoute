@@ -35,6 +35,11 @@ internal object HotspotBackgroundWatcher {
     private val registered = AtomicBoolean(false)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val vpnInterfaces = ConcurrentHashMap<Network, String>()
+    private val vpnRouteSignatures = ConcurrentHashMap<Network, String>()
+
+    private fun routeSignature(properties: LinkProperties): String =
+        properties.routes.map { it.toString() }.sorted().joinToString("|") +
+            "#" + properties.dnsServers.mapNotNull { it.hostAddress }.sorted().joinToString(",")
 
     @Volatile
     private var pendingJob: Job? = null
@@ -70,7 +75,11 @@ internal object HotspotBackgroundWatcher {
                 vpnRequest,
                 object : ConnectivityManager.NetworkCallback() {
                     override fun onAvailable(network: Network) {
-                        val iface = runCatching { cm.getLinkProperties(network)?.interfaceName }.getOrNull()
+                        val lp = runCatching { cm.getLinkProperties(network) }.getOrNull()
+                        val iface = lp?.interfaceName
+                        if (lp != null) {
+                            vpnRouteSignatures[network] = routeSignature(lp)
+                        }
                         if (iface != null) {
                             vpnInterfaces[network] = iface
                         }
@@ -80,13 +89,16 @@ internal object HotspotBackgroundWatcher {
                     override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
                         val current = linkProperties.interfaceName
                         val previous = if (current == null) vpnInterfaces.remove(network) else vpnInterfaces.put(network, current)
-                        if (previous != current) {
+                        val sig = routeSignature(linkProperties)
+                        val prevSig = vpnRouteSignatures.put(network, sig)
+                        if (previous != current || prevSig != sig) {
                             scheduleReconcile(appContext)
                         }
                     }
 
                     override fun onLost(network: Network) {
                         vpnInterfaces.remove(network)
+                        vpnRouteSignatures.remove(network)
                         scheduleReconcile(appContext)
                     }
                 }

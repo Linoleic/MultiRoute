@@ -468,13 +468,15 @@ internal class HotspotController(
         force: Boolean
     ) {
         _state.update { it.copy(isApplyingPolicies = true) }
+        val channels = channelsProvider()
         val res = HotspotPolicyReconciler.reconcilePolicies(
             tetheredInterfaces = tetheredInterfaces,
             clients = clients,
             policies = policies,
             settings = settings,
-            channels = channelsProvider(),
-            force = force
+            channels = channels,
+            force = force,
+            vpnCidrPassthroughs = HotspotPolicyReconciler.resolveVpnCidrPassthroughSpecs(application, channels)
         )
         _state.update {
             it.copy(

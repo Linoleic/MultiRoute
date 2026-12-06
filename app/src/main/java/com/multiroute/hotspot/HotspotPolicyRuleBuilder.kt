@@ -9,6 +9,7 @@ import com.multiroute.util.RouteRuleBuilder
 internal object HotspotPolicyRuleBuilder {
 
     const val TETHER_LOCAL_BYPASS_PREF = 14250
+    const val TETHER_VPN_CIDR_PASSTHROUGH_PREF = 14275
     const val TETHER_CLIENT_ROUTE_PREF = 14300
     const val TETHER_VPN_SHARE_PREF = 14350
     const val BLOCK_FORWARD_CHAIN = "MULTIROUTE_TETHER_BLOCK"
@@ -43,9 +44,19 @@ internal object HotspotPolicyRuleBuilder {
         val vpnDnsIpv4: String? = null
     )
 
+    data class VpnCidrPassthroughSpec(
+        val vpnIface: String,
+        val prefixes: List<String>
+    )
+
     fun buildCleanupCommands(): List<String> {
         val commands = mutableListOf<String>()
-        for (pref in listOf(TETHER_LOCAL_BYPASS_PREF, TETHER_CLIENT_ROUTE_PREF, TETHER_VPN_SHARE_PREF)) {
+        for (pref in listOf(
+            TETHER_LOCAL_BYPASS_PREF,
+            TETHER_VPN_CIDR_PASSTHROUGH_PREF,
+            TETHER_CLIENT_ROUTE_PREF,
+            TETHER_VPN_SHARE_PREF
+        )) {
             commands.add("while ${RouteRuleBuilder.IP_BIN} rule del pref $pref 2>/dev/null; do :; done;")
             commands.add("while ${RouteRuleBuilder.IP_BIN} -6 rule del pref $pref 2>/dev/null; do :; done;")
         }
@@ -84,7 +95,8 @@ internal object HotspotPolicyRuleBuilder {
         fixedTtlValue: Int? = null,
         keepBpfOffloadDisabled: Boolean = false,
         clientIsolationEnabled: Boolean = false,
-        vpnKillSwitchActive: Boolean = false
+        vpnKillSwitchActive: Boolean = false,
+        vpnCidrPassthroughs: List<VpnCidrPassthroughSpec> = emptyList()
     ): String {
         val commands = mutableListOf<String>()
         commands.addAll(buildCleanupCommands())
@@ -119,8 +131,25 @@ internal object HotspotPolicyRuleBuilder {
         val validTtl = fixedTtlValue?.takeIf { it in 1..255 && validTethered.isNotEmpty() }
         val effectiveIsolation = clientIsolationEnabled && validTethered.isNotEmpty()
         val effectiveKillSwitch = vpnKillSwitchActive && validVpnShare == null && validTethered.isNotEmpty()
+        val validVpnCidrPassthroughs = if (validTethered.isEmpty()) {
+            emptyList()
+        } else {
+            vpnCidrPassthroughs.mapNotNull { spec ->
+                if (!RouteRuleBuilder.isValidInterfaceName(spec.vpnIface)) return@mapNotNull null
+                if (validTethered.any { t -> t.iface == spec.vpnIface }) return@mapNotNull null
+                if (spec.vpnIface == validVpnShare?.vpnIface) return@mapNotNull null
+                val ipv4Prefixes = spec.prefixes
+                    .asSequence()
+                    .mapNotNull(com.multiroute.util.VpnIntranetPassthroughPolicy::normalizePrefix)
+                    .filter { !it.contains(':') && RouteRuleBuilder.isValidPrefix(it) }
+                    .distinct()
+                    .sorted()
+                    .toList()
+                if (ipv4Prefixes.isEmpty()) null else VpnCidrPassthroughSpec(spec.vpnIface, ipv4Prefixes)
+            }.sortedBy { it.vpnIface }
+        }
 
-        val affectedDownstreams = if (validVpnShare != null || keepBpfOffloadDisabled || validTtl != null || effectiveIsolation || effectiveKillSwitch) {
+        val affectedDownstreams = if (validVpnShare != null || validVpnCidrPassthroughs.isNotEmpty() || keepBpfOffloadDisabled || validTtl != null || effectiveIsolation || effectiveKillSwitch) {
             validTethered.map { it.iface }.distinct().sorted()
         } else {
             (validBlocks.map { it.downstreamIface } + validRoutes.map { it.downstreamIface })
@@ -128,7 +157,7 @@ internal object HotspotPolicyRuleBuilder {
                 .sorted()
         }
 
-        if (validBlocks.isEmpty() && validRoutes.isEmpty() && validVpnShare == null && validTtl == null && !effectiveIsolation && !effectiveKillSwitch) {
+        if (validBlocks.isEmpty() && validRoutes.isEmpty() && validVpnShare == null && validVpnCidrPassthroughs.isEmpty() && validTtl == null && !effectiveIsolation && !effectiveKillSwitch) {
             if (keepBpfOffloadDisabled && affectedDownstreams.isNotEmpty() && disableBpfOffloadOnDownstreams) {
                 for (iface in affectedDownstreams) {
                     commands.add("$TC_BIN filter del dev $iface ingress 2>/dev/null || true;")
@@ -212,10 +241,10 @@ internal object HotspotPolicyRuleBuilder {
             nextForwardPos++
         }
 
-        val needsRoutingOrVpn = validRoutes.isNotEmpty() || validVpnShare != null
+        val needsRoutingOrVpn = validRoutes.isNotEmpty() || validVpnShare != null || validVpnCidrPassthroughs.isNotEmpty()
         if (needsRoutingOrVpn) {
             val subnetByIface = validTethered.associate { it.iface to it.ipv4Subnet }
-            val bypassDownstreams = if (validVpnShare != null) {
+            val bypassDownstreams = if (validVpnShare != null || validVpnCidrPassthroughs.isNotEmpty()) {
                 validTethered.map { it.iface }.distinct().sorted()
             } else {
                 validRoutes.map { it.downstreamIface }.distinct().sorted()
@@ -270,6 +299,33 @@ internal object HotspotPolicyRuleBuilder {
                         "${RouteRuleBuilder.IP6TABLES_BIN} -t filter -A $ROUTE_FORWARD_CHAIN " +
                             "-i ${spec.downstreamIface} -m mac --mac-source ${spec.mac} -j RETURN;"
                     )
+                }
+            }
+
+            for (spec in validVpnCidrPassthroughs) {
+                for (entry in validTethered.sortedBy { it.iface }) {
+                    val downstream = entry.iface
+                    val subnetPrefix = entry.ipv4Subnet?.takeIf { RouteRuleBuilder.isValidPrefix(it) }
+                    val natSrc = if (subnetPrefix != null) "-s $subnetPrefix " else ""
+                    for (prefix in spec.prefixes) {
+                        commands.add(
+                            "${RouteRuleBuilder.IP_BIN} rule add iif $downstream to $prefix " +
+                                "lookup ${spec.vpnIface} pref $TETHER_VPN_CIDR_PASSTHROUGH_PREF;"
+                        )
+                        commands.add(
+                            "${RouteRuleBuilder.IPTABLES_BIN} -t filter -A $ROUTE_FORWARD_CHAIN " +
+                                "-i $downstream -d $prefix -o ${spec.vpnIface} -j ACCEPT;"
+                        )
+                        commands.add(
+                            "${RouteRuleBuilder.IPTABLES_BIN} -t filter -A $ROUTE_FORWARD_CHAIN " +
+                                "-i ${spec.vpnIface} -s $prefix -o $downstream " +
+                                "-m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT;"
+                        )
+                        commands.add(
+                            "${RouteRuleBuilder.IPTABLES_BIN} -t nat -A $ROUTE_NAT_CHAIN " +
+                                "$natSrc-d $prefix -o ${spec.vpnIface} -j MASQUERADE;"
+                        )
+                    }
                 }
             }
 
