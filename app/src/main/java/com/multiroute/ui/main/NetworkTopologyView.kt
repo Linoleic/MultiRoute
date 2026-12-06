@@ -179,8 +179,16 @@ internal fun NetworkTopologyView(
         ).filter { it.second.isNotEmpty() }
     }
     val palette = rememberTopologyPalette()
+    val directEdgeCount = remember(topology) {
+        if (topology.relays.isEmpty()) 0 else {
+            val sourceIds = topology.sources.mapTo(mutableSetOf()) { it.id }
+            val egressIds = topology.egresses.mapTo(mutableSetOf()) { it.id }
+            topology.edges.count { it.from in sourceIds && it.to in egressIds }
+        }
+    }
+    val maxLayerSize = remember(layers) { layers.maxOfOrNull { it.second.size } ?: 0 }
     val contentWidth = if (orientation == TopologyOrientation.VERTICAL) {
-        0.dp
+        TopologyCanvasMetrics.verticalMinWidthDp(maxLayerSize, directEdgeCount).dp
     } else {
         TopologyCanvasMetrics.minWidthDp(layers.size).dp
     }
@@ -696,28 +704,24 @@ private fun TopologyGraph(
                                     color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
                                 )
                             }
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                for (rowNodes in nodes.chunked(2)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        for (node in rowNodes) {
-                                            NodeSlot(
-                                                node = node,
-                                                anchors = anchors,
-                                                trace = trace,
-                                                outgoing = outgoing,
-                                                palette = palette,
-                                                trafficFlow = trafficFlow,
-                                                healthFlow = healthFlow,
-                                                testResults = testResults,
-                                                selectedNodeId = selectedNodeId,
-                                                onNodeClick = onNodeClick,
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                        }
-                                    }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(TopologyCanvasMetrics.VERTICAL_CARD_GAP_DP.dp)
+                            ) {
+                                for (node in nodes) {
+                                    NodeSlot(
+                                        node = node,
+                                        anchors = anchors,
+                                        trace = trace,
+                                        outgoing = outgoing,
+                                        palette = palette,
+                                        trafficFlow = trafficFlow,
+                                        healthFlow = healthFlow,
+                                        testResults = testResults,
+                                        selectedNodeId = selectedNodeId,
+                                        onNodeClick = onNodeClick,
+                                        modifier = Modifier.weight(1f)
+                                    )
                                 }
                             }
                         }

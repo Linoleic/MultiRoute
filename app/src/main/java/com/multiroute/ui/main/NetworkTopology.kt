@@ -8,6 +8,7 @@ import com.multiroute.model.ScenarioObservation
 import com.multiroute.util.ScenarioEngine
 import com.multiroute.util.TransparentProxyDiagnostics
 import com.multiroute.util.VpnIntranetPassthroughPolicy
+import com.multiroute.util.VpnTargets
 import com.multiroute.wifi.DualWifiStatus
 
 internal data class NetworkTopology(
@@ -23,9 +24,19 @@ internal object TopologyCanvasMetrics {
     const val COLUMN_GAP_DP = 32
     const val SIDE_PADDING_DP = 16
     const val VERTICAL_LAYER_GAP_DP = 52
+    const val VERTICAL_CARD_MIN_WIDTH_DP = 168
+    const val VERTICAL_CARD_GAP_DP = 10
 
     fun minWidthDp(columnCount: Int): Int =
         SIDE_PADDING_DP * 2 + COLUMN_WIDTH_DP * columnCount + COLUMN_GAP_DP * (columnCount - 1)
+
+    fun verticalMinWidthDp(maxLayerSize: Int, directCount: Int = 0): Int {
+        if (maxLayerSize <= 2) return 0
+        return SIDE_PADDING_DP * 2 +
+            VERTICAL_CARD_MIN_WIDTH_DP * maxLayerSize +
+            VERTICAL_CARD_GAP_DP * (maxLayerSize - 1) +
+            verticalCorridorWidthDp(directCount)
+    }
 
     fun laneOffsetDp(directIndex: Int): Int = 7 + directIndex * 6
 
@@ -73,7 +84,9 @@ internal fun resolveEffectiveAppTargets(
         }.toMap()
         for ((uid, rawTarget) in planByUid) {
             val target = ScenarioEngine.resolveOverrideChannel(rawTarget, observation) ?: continue
-            if (target == CHANNEL_DEFAULT || CellularTargets.isSim(target) || knownChannels.isEmpty() || target in knownChannels) {
+            if (target == CHANNEL_DEFAULT || CellularTargets.isSim(target) || VpnTargets.isVpn(target) ||
+                knownChannels.isEmpty() || target in knownChannels
+            ) {
                 overridesByUid[uid] = target
             }
         }

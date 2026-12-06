@@ -491,6 +491,53 @@ class NetworkTopologyTest {
         assertTrue(offsets.last() < TopologyCanvasMetrics.verticalCorridorWidthDp(4))
     }
 
+    @Test
+    fun persistentVpnTargetSurvivesInterfaceRenumberingInTopologyAndScenarioOverrides() {
+        val vpnKey = "vpn:com.tailscale.ipn"
+        val renumberedVpn = channel("tun1").copy(
+            id = vpnKey,
+            isVpn = true,
+            vpnOwnerUid = 10569,
+            vpnOwnerPackage = "com.tailscale.ipn",
+            underlyingIface = wifi.interfaceName
+        )
+        val app1 = app(1, vpnKey).copy(uid = 10568)
+        val scenario = ScenarioUiState(
+            scenarioProfiles = listOf(
+                ScenarioProfile(
+                    id = "work",
+                    name = "Work",
+                    trigger = ScenarioTrigger.Always,
+                    overrides = mapOf(app1.ruleKey to vpnKey)
+                )
+            )
+        )
+        val resolved = resolveEffectiveAppTargets(listOf(app1), listOf(wifi), scenario)
+        assertEquals(vpnKey, resolved.targetsByRuleKey[app1.ruleKey])
+
+        val graph = topology(
+            channels = listOf(wifi, renumberedVpn),
+            apps = listOf(app1),
+            vpnUpstreams = mapOf(vpnKey to VpnUpstreamSnapshot(wifi.id, "Tailscale"))
+        )
+        val routed = graph.sources.filterIsInstance<TopologyNode.RoutedApps>().single()
+        val vpnNode = graph.relays.filterIsInstance<TopologyNode.Vpn>().single()
+        assertEquals(vpnKey, routed.target)
+        assertEquals(vpnNode.id, graph.edgeFrom(routed).to)
+    }
+
+    @Test
+    fun verticalMinWidthScalesOnlyForThreeOrMoreNodesPerLayer() {
+        assertEquals(0, TopologyCanvasMetrics.verticalMinWidthDp(1))
+        assertEquals(0, TopologyCanvasMetrics.verticalMinWidthDp(2))
+        val w3 = TopologyCanvasMetrics.verticalMinWidthDp(3)
+        val w4 = TopologyCanvasMetrics.verticalMinWidthDp(4)
+        val w4Corridor = TopologyCanvasMetrics.verticalMinWidthDp(4, directCount = 2)
+        assertTrue(w3 > 500)
+        assertTrue(w4 > w3)
+        assertTrue(w4Corridor > w4)
+    }
+
     private fun channel(iface: String) = NetworkChannel(iface, iface, "WLAN", iface, ipAddress = null)
 
     private fun app(index: Int, target: String = CHANNEL_DEFAULT) = AppItem(
