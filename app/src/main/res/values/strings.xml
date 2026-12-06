@@ -1339,7 +1339,9 @@
     <string name="vpn_mgmt_summary_hide_on">VPN 隐藏已开启（%1$d 应用）</string>
     <string name="vpn_mgmt_hook_ready_badge">Hook 就绪</string>
     <string name="vpn_mgmt_hook_reboot_badge">需重启</string>
-    <string name="settings_multi_vpn_section">同用户多 VPN 共存（实验性）</string>
+    <string name="vpn_mgmt_cidr_collapsed_active">已开启 %1$d / %2$d 个 · 点击展开</string>
+    <string name="vpn_mgmt_cidr_collapsed_none">未开启 · 点击展开配置</string>
+    <string name="settings_multi_vpn_section">同用户多 VPN 共存</string>
     <string name="settings_multi_vpn_title">允许副槽位 VPN 共存</string>
     <string name="settings_multi_vpn_desc_ready">Hook 已就绪 · 选中的副槽位 VPN 将在独立通道运行，不抢占主 VPN</string>
     <string name="settings_multi_vpn_desc_needs_reboot">需重启系统生效 · 仅对选中的副槽位 VPN 应用生效</string>
@@ -1350,7 +1352,7 @@
     <string name="settings_multi_vpn_picker_empty">未检测到声明 VpnService 的已安装应用</string>
     <string name="settings_multi_vpn_picker_hint">副槽位 VPN 默认不接管全局流量，仅处理在 MultiRoute 中显式分流给它的应用；系统「始终开启/锁死」开启时副槽位会自动停用。</string>
     <string name="settings_multi_vpn_uninstalled_suffix">（未安装）</string>
-    <string name="settings_vpn_hide_title">隐藏运行中的 VPN（实验性）</string>
+    <string name="settings_vpn_hide_title">隐藏运行中的 VPN</string>
     <string name="settings_vpn_hide_desc_ready">Hook 已就绪 · 在系统网络 API 层对所选应用隐藏 VPN 状态（零进程注入，不隐藏底层 tun 网卡枚举）</string>
     <string name="settings_vpn_hide_desc_needs_reboot">需重启系统以在 system_server 中加载隐藏 VPN Hook（重启后生效）</string>
     <string name="settings_vpn_hide_apps_title">选择隐藏 VPN 的应用</string>

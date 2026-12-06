@@ -1344,7 +1344,9 @@
     <string name="vpn_mgmt_summary_hide_on">VPN hide on (%1$d apps)</string>
     <string name="vpn_mgmt_hook_ready_badge">Hook Ready</string>
     <string name="vpn_mgmt_hook_reboot_badge">Reboot Needed</string>
-    <string name="settings_multi_vpn_section">Multi-VPN Coexistence (Experimental)</string>
+    <string name="vpn_mgmt_cidr_collapsed_active">Active: %1$d / %2$d · Tap to expand</string>
+    <string name="vpn_mgmt_cidr_collapsed_none">Off · Tap to configure</string>
+    <string name="settings_multi_vpn_section">Multi-VPN Coexistence</string>
     <string name="settings_multi_vpn_title">Enable secondary VPN slots</string>
     <string name="settings_multi_vpn_desc_ready">Hooks ready · selected apps run in isolated secondary VPN slots without revoking primary VPN</string>
     <string name="settings_multi_vpn_desc_needs_reboot">Reboot required for hooks · applies only to selected secondary VPN apps</string>
@@ -1355,7 +1357,7 @@
     <string name="settings_multi_vpn_picker_empty">No installed apps declaring VpnService found</string>
     <string name="settings_multi_vpn_picker_hint">Secondary VPNs never capture global traffic; they only handle apps explicitly assigned to them in MultiRoute. Disabled automatically while VPN Lockdown is active.</string>
     <string name="settings_multi_vpn_uninstalled_suffix"> (not installed)</string>
-    <string name="settings_vpn_hide_title">Hide Active VPN (Experimental)</string>
+    <string name="settings_vpn_hide_title">Hide Active VPN</string>
     <string name="settings_vpn_hide_desc_ready">Hooks ready · hide VPN status in system network APIs for selected apps (zero app injection; does not hide raw tun interface enumeration)</string>
     <string name="settings_vpn_hide_desc_needs_reboot">Reboot required to load VPN hide hooks in system_server</string>
     <string name="settings_vpn_hide_apps_title">Apps to Hide VPN From</string>

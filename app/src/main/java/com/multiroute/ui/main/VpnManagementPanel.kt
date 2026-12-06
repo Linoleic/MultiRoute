@@ -3,6 +3,7 @@ package com.multiroute.ui.main
 import android.content.Intent
 import android.content.pm.PackageManager
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -21,6 +22,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -33,9 +35,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -48,6 +53,7 @@ import com.multiroute.model.AppItem
 import com.multiroute.theme.AppMotion
 import com.multiroute.util.VpnIntranetPassthroughPolicy
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun VpnManagementPanel(
     uiState: MainUiState,
@@ -198,121 +204,176 @@ internal fun VpnManagementPanel(
                         )
 
                         if (selectedPkgs.isNotEmpty()) {
+                            var cidrListExpanded by rememberSaveable { mutableStateOf(false) }
+                            val cidrEnabledCount = selectedPkgs.count { it in uiState.multiVpnCidrPassthroughPackages }
+                            val cidrChevronRotation by animateFloatAsState(
+                                targetValue = if (cidrListExpanded) 180f else 0f,
+                                animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+                                label = "cidrChevron"
+                            )
                             Surface(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(12.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainerHigh
                             ) {
-                                Column(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.settings_multi_vpn_cidr_title),
-                                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.settings_multi_vpn_cidr_desc),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.outline
-                                    )
-                                    selectedPkgs.sorted().forEach { pkg ->
-                                        val label = remember(pkg, ctx) {
-                                            runCatching {
-                                                val pm = ctx.packageManager
-                                                pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
-                                            }.getOrDefault(pkg)
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable { cidrListExpanded = !cidrListExpanded }
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                            Text(
+                                                text = stringResource(R.string.settings_multi_vpn_cidr_title),
+                                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
+                                            )
+                                            Text(
+                                                text = if (cidrEnabledCount > 0) {
+                                                    stringResource(
+                                                        R.string.vpn_mgmt_cidr_collapsed_active,
+                                                        cidrEnabledCount,
+                                                        selectedPkgs.size
+                                                    )
+                                                } else {
+                                                    stringResource(R.string.vpn_mgmt_cidr_collapsed_none)
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (cidrEnabledCount > 0) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else {
+                                                    MaterialTheme.colorScheme.outline
+                                                },
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
                                         }
-                                        val cidrOn = pkg in uiState.multiVpnCidrPassthroughPackages
-                                        val hotspotOn = pkg in uiState.multiVpnCidrHotspotPackages
-                                        val overrideCfg = uiState.multiVpnCidrOverrides[pkg]
-                                            ?: VpnIntranetPassthroughPolicy.CidrOverrideConfig()
-                                        var showOverrideDialog by remember(pkg) { mutableStateOf(false) }
-
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_symbol_expand_more),
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.rotate(cidrChevronRotation)
+                                        )
+                                    }
+                                    AnimatedVisibility(
+                                        visible = cidrListExpanded,
+                                        enter = AppMotion.expand(),
+                                        exit = AppMotion.collapse()
+                                    ) {
                                         Column(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.SpaceBetween
-                                            ) {
-                                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                                                    Text(
-                                                        text = label,
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                    Text(
-                                                        text = pkg,
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = MaterialTheme.colorScheme.outline,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
+                                            HorizontalDivider(
+                                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                                            )
+                                            Text(
+                                                text = stringResource(R.string.settings_multi_vpn_cidr_desc),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.outline
+                                            )
+                                            selectedPkgs.sorted().forEach { pkg ->
+                                                val label = remember(pkg, ctx) {
+                                                    runCatching {
+                                                        val pm = ctx.packageManager
+                                                        pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+                                                    }.getOrDefault(pkg)
                                                 }
-                                                Switch(
-                                                    checked = cidrOn,
-                                                    onCheckedChange = { checked ->
-                                                        viewModel.setMultiVpnCidrPassthrough(pkg, checked)
-                                                    }
-                                                )
-                                            }
-                                            if (cidrOn) {
-                                                Row(
+                                                val cidrOn = pkg in uiState.multiVpnCidrPassthroughPackages
+                                                val hotspotOn = pkg in uiState.multiVpnCidrHotspotPackages
+                                                val overrideCfg = uiState.multiVpnCidrOverrides[pkg]
+                                                    ?: VpnIntranetPassthroughPolicy.CidrOverrideConfig()
+                                                var showOverrideDialog by remember(pkg) { mutableStateOf(false) }
+
+                                                Column(
                                                     modifier = Modifier.fillMaxWidth(),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.SpaceBetween
+                                                    verticalArrangement = Arrangement.spacedBy(4.dp)
                                                 ) {
                                                     Row(
+                                                        modifier = Modifier.fillMaxWidth(),
                                                         verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                        horizontalArrangement = Arrangement.SpaceBetween
                                                     ) {
+                                                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                                            Text(
+                                                                text = label,
+                                                                style = MaterialTheme.typography.bodySmall,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                            Text(
+                                                                text = pkg,
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = MaterialTheme.colorScheme.outline,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
                                                         Switch(
-                                                            checked = hotspotOn,
+                                                            checked = cidrOn,
                                                             onCheckedChange = { checked ->
-                                                                viewModel.setMultiVpnCidrHotspot(pkg, checked)
+                                                                viewModel.setMultiVpnCidrPassthrough(pkg, checked)
                                                             }
                                                         )
-                                                        Text(
-                                                            text = stringResource(R.string.vpn_cidr_hotspot_short),
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                        )
                                                     }
-                                                    TextButton(
-                                                        onClick = { showOverrideDialog = true },
-                                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                                                    ) {
-                                                        Text(
-                                                            text = if (overrideCfg.isEmpty) {
-                                                                stringResource(R.string.vpn_cidr_override_btn)
-                                                            } else {
-                                                                stringResource(
-                                                                    R.string.vpn_cidr_override_summary,
-                                                                    overrideCfg.extraCidrs.size,
-                                                                    overrideCfg.excludeCidrs.size
+                                                    if (cidrOn) {
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.SpaceBetween
+                                                        ) {
+                                                            Row(
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                            ) {
+                                                                Switch(
+                                                                    checked = hotspotOn,
+                                                                    onCheckedChange = { checked ->
+                                                                        viewModel.setMultiVpnCidrHotspot(pkg, checked)
+                                                                    }
                                                                 )
-                                                            },
-                                                            style = MaterialTheme.typography.labelSmall
-                                                        )
+                                                                Text(
+                                                                    text = stringResource(R.string.vpn_cidr_hotspot_short),
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                                )
+                                                            }
+                                                            TextButton(
+                                                                onClick = { showOverrideDialog = true },
+                                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                                            ) {
+                                                                Text(
+                                                                    text = if (overrideCfg.isEmpty) {
+                                                                        stringResource(R.string.vpn_cidr_override_btn)
+                                                                    } else {
+                                                                        stringResource(
+                                                                            R.string.vpn_cidr_override_summary,
+                                                                            overrideCfg.extraCidrs.size,
+                                                                            overrideCfg.excludeCidrs.size
+                                                                        )
+                                                                    },
+                                                                    style = MaterialTheme.typography.labelSmall
+                                                                )
+                                                            }
+                                                        }
                                                     }
+                                                }
+                                                if (showOverrideDialog) {
+                                                    VpnCidrOverrideDialog(
+                                                        appLabel = label,
+                                                        initialConfig = overrideCfg,
+                                                        showTailscaleQuickChip = pkg.contains("tailscale", ignoreCase = true),
+                                                        onDismiss = { showOverrideDialog = false },
+                                                        onSave = { extra, exclude ->
+                                                            showOverrideDialog = false
+                                                            viewModel.setMultiVpnCidrOverride(pkg, extra, exclude)
+                                                        }
+                                                    )
                                                 }
                                             }
-                                        }
-                                        if (showOverrideDialog) {
-                                            VpnCidrOverrideDialog(
-                                                appLabel = label,
-                                                initialConfig = overrideCfg,
-                                                showTailscaleQuickChip = pkg.contains("tailscale", ignoreCase = true),
-                                                onDismiss = { showOverrideDialog = false },
-                                                onSave = { extra, exclude ->
-                                                    showOverrideDialog = false
-                                                    viewModel.setMultiVpnCidrOverride(pkg, extra, exclude)
-                                                }
-                                            )
                                         }
                                     }
                                 }
