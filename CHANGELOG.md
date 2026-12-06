@@ -5,6 +5,46 @@ Release notes are generated from the matching `## vX.Y.Z` section, verbatim. Kee
 bilingual, Chinese first: the release page is what most users read.
 -->
 
+## v1.15.0 - 2026-12-07
+
+**中文**
+
+### 新增
+
+- **副槽位 VPN 内网网段全局穿透（CIDR）**：为无默认路由的副槽位 VPN（如 Tailscale、WireGuard 等）按目标网段生成高优先级内核策略路由与本地 DNS 穿透规则，所有应用及热点共享设备均可同时使用主 VPN 出海与副 VPN 内网隧道；检测到全局默认路由（如 Exit Node）时自动暂停，支持自动避让本地局域网冲突网段、自定义额外/排除 CIDR（含 Tailscale `100.64.0.0/10` 快捷预设）、热点客户端 IPv4 CIDR 穿透开关，以及一键复制 Clash YAML / sing-box JSON 内网 DNS 分流配置片段；配置已纳入 v3 JSON 备份/恢复。
+- **VPN 通道按包名持久化与按包名聚合流量统计**：将 VPN 分流规则、场景方案覆盖、故障转移与热点共享目标统一持久化为稳定包名标识（`vpn:<ownerPackage>`），在内核 `tun0`/`tun1`/`tun2` 编号动态漂移后无需重新分流（旧版 `tunX` 配置会自动静默迁移）；通道与分应用流量统计同样按 `vpn:<ownerPackage>` 跨重连聚合，避免跨 VPN 串统计。
+- **全新「工具 → VPN 管理」控制台**：将「同用户多 VPN 共存」（含可折叠 CIDR 穿透列表）与「隐藏运行中的 VPN」从「设置 → 网络设置」迁入 **工具 → VPN 管理**，移除两项功能的「实验性」后缀并展示实时 Hook 状态徽章；支持从拓扑视图 VPN 操作栏与 VPN 通道详情页一键直达。
+
+### 优化
+
+- **网络拓扑全面重构与动效完善**：
+  - 依据屏幕宽度自适应切换 **纵向 / 横向** 布局并支持右上角胶囊手动切换；新增多 VPN 主/副槽位徽章、CIDR 穿透青色虚线、故障转移告警线、物理健康点与 RTT，以及 VPN 隧道 IP / 实时速率 / 出口测速结果展示。
+  - 纵向模式下同层多节点单行横向并列并在 3+ 节点时自动扩展画布，消除多代理/多出口时的连线遮挡与宽度挤压；跨层直连改为左右就近走廊 + `52dp` 层间空白带总线路由，选中路径中点标签绘制于前景浮层。
+  - 补齐 M3 Expressive 动效：底部选中操作栏滑入展开与跨节点内容过渡、纵横向切换过渡、FAB 与双击画布的弹簧缩放/复位（手势零延迟打断）、节点卡片选中缩放与边框色过渡，以及连线线宽与中点胶囊弹出动画。
+
+### 修复
+
+- 加固 N 路并发多 VPN 的防回环互斥（在 `MultiVpnHook` 中同步排除副 VPN 分身空间所有者 UID，并在 UI 与内核同步层禁止将活跃 VPN 及其分身互相分流），新增 `vpn_cidr_watch` 实时监听 VPN 路由变更。
+
+**English**
+
+### Added
+
+- **Secondary VPN Intranet CIDR Passthrough**: generates high-priority destination-prefix kernel rules and DNS passthrough for non-global secondary VPNs (e.g., Tailscale, WireGuard) so all apps and tethered hotspot clients can reach intranet CIDRs alongside the primary VPN; auto-pauses when a global default route (such as an Exit Node) is active, automatically avoids local LAN subnet conflicts, supports custom extra/exclude CIDR overrides (with a Tailscale `100.64.0.0/10` quick chip), optional hotspot tethered-client IPv4 CIDR forwarding, and one-tap Clash YAML / sing-box JSON intranet DNS snippet copy; included in v3 JSON backup/restore.
+- **Persistent Package-Scoped VPN Identity & Aggregated Traffic Stats**: persists VPN routing targets, scenario overrides, failover backups, and hotspot share targets by `vpn:<ownerPackage>` so rules survive kernel `tunX` renumbering across reconnects (with automatic silent migration of legacy `tunX` targets), and aggregates VPN channel and per-app traffic statistics by owner package without cross-VPN bleed.
+- **Dedicated Tools → VPN Management Console**: consolidates **Multi-VPN Coexistence** (with a collapsible CIDR passthrough list) and **Hide Active VPN** into **Tools → VPN Management**, removes the "Experimental" label from both features, displays live hook readiness badges, and adds direct shortcuts from the topology action bar and VPN channel details.
+
+### Improved
+
+- **Network Topology Redesign & Expressive Motion**:
+  - Responsive **Vertical / Horizontal** layout with a manual orientation toggle, multi-VPN primary/secondary slot badges, cyan CIDR passthrough edges, failover indicators, physical health dot + RTT, and live VPN IP / throughput / egress test readouts.
+  - Single-row horizontal layers in vertical mode with automatic canvas expansion for 3+ nodes, split left/right corridors + inter-layer bus routing for occlusion-free cross-layer edges, and a foreground overlay for midpoint edge pills.
+  - Full M3 Expressive motion polish: animated bottom action bar entrance/exit and node crossfades, orientation crossfade, spring FAB zoom/reset and double-tap zoom/reset (with zero-latency gesture interruption), card selection micro-motion, and animated edge focus width and pill pop.
+
+### Fixed
+
+- Hardened N-concurrent multi-VPN loop exclusion (including clone-space owner UIDs in `MultiVpnHook` and mutual exclusion across active VPNs) and added `vpn_cidr_watch` for real-time VPN route-change monitoring.
+
 ## v1.14.0 - 2026-12-06
 
 **中文**
