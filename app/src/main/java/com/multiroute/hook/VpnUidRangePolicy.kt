@@ -123,12 +123,21 @@ internal object VpnUidRangePolicy {
             )
         }
 
+        val otherOwnerAppIds = otherActiveVpnOwnerUids
+            .asSequence()
+            .filter { it >= 10000 }
+            .map { it % PER_USER_RANGE }
+            .filter { it != ownerUid % PER_USER_RANGE }
+            .toSet()
+
         val injected = linkedSetOf<Int>()
         for (uid in routeUids.sorted()) {
             if (uid < 10000 || uid % PER_USER_RANGE < 10000) continue
             val targetUser = uid / PER_USER_RANGE
             if (targetUser == hostUserId) continue
-            if (uid % PER_USER_RANGE == ownerUid % PER_USER_RANGE) continue
+            val appId = uid % PER_USER_RANGE
+            if (appId == ownerUid % PER_USER_RANGE) continue
+            if (uid in otherActiveVpnOwnerUids || appId in otherOwnerAppIds) continue
             val clone = cloneUsers.getOrPut(targetUser) { isCloneUser(targetUser) }
             if (!clone) continue
             if (nativeRanges.any { uid in it }) continue
@@ -137,13 +146,6 @@ internal object VpnUidRangePolicy {
             if (allowedPackages != null && packages.any { it !in allowedPackages }) continue
             injected.add(uid)
         }
-
-        val otherOwnerAppIds = otherActiveVpnOwnerUids
-            .asSequence()
-            .filter { it >= 10000 }
-            .map { it % PER_USER_RANGE }
-            .filter { it != ownerUid % PER_USER_RANGE }
-            .toSet()
         val expandedOtherOwnerUids = linkedSetOf<Int>()
         for (uid in otherActiveVpnOwnerUids) {
             if (uid != ownerUid) expandedOtherOwnerUids.add(uid)

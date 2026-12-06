@@ -24,6 +24,7 @@ internal data class HotspotUpstreamOption(
 )
 
 internal data class HotspotVpnOption(
+    val target: String,
     val iface: String,
     val channel: NetworkChannel? = null,
     val isOfflineSaved: Boolean = false
@@ -101,16 +102,19 @@ internal fun buildHotspotVpnOptions(
         .distinctBy { it.interfaceName }
     val options = online.map { channel ->
         HotspotVpnOption(
+            target = channel.id,
             iface = channel.interfaceName,
             channel = channel
         )
     }.toMutableList()
     if (normalizedTarget.isNotBlank() && options.none {
-            it.iface.equals(normalizedTarget, ignoreCase = true) ||
+            it.target.equals(normalizedTarget, ignoreCase = true) ||
+                it.iface.equals(normalizedTarget, ignoreCase = true) ||
                 it.channel?.id.equals(normalizedTarget, ignoreCase = true)
         }
     ) {
         options += HotspotVpnOption(
+            target = normalizedTarget,
             iface = normalizedTarget,
             channel = null,
             isOfflineSaved = true
@@ -182,5 +186,6 @@ internal fun hotspotVpnShareLabel(iface: String, channels: List<NetworkChannel>)
         it.isHotspotVpnUpstream() &&
             (it.interfaceName.equals(iface, ignoreCase = true) || it.id.equals(iface, ignoreCase = true))
     }
-    return matched?.let { NetworkUtils.channelLabel(context, it) } ?: iface
+    return matched?.let { NetworkUtils.channelLabel(context, it) }
+        ?: NetworkUtils.savedTargetLabel(context, iface)
 }

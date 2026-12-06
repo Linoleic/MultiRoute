@@ -134,6 +134,17 @@ object SuHelper {
     suspend fun syncAllRouteRules(context: Context): Boolean =
         routeSync.syncAllRouteRules(context)
 
+    suspend fun migrateLegacyVpnTargets(
+        context: Context,
+        runtimeChannels: List<com.multiroute.model.NetworkChannel>
+    ): Boolean {
+        val changed = routeSync.migrateLegacyVpnTargets(context, runtimeChannels)
+        if (changed) {
+            routeSync.publishConfiguredRouteInterfaces(context)
+        }
+        return changed
+    }
+
     suspend fun publishConfiguredRouteInterfaces(context: Context) =
         routeSync.publishConfiguredRouteInterfaces(context)
 

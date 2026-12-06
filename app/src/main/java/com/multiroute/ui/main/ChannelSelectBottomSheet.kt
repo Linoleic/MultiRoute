@@ -495,21 +495,25 @@ internal fun HotspotUpstreamPicker(
     val vpnEntries = vpnOptions.map { option ->
         val channel = option.channel
         if (channel != null) {
-            val selected = vpnShareTarget.equals(option.iface, ignoreCase = true) ||
+            val selected = vpnShareTarget.equals(option.target, ignoreCase = true) ||
+                vpnShareTarget.equals(option.iface, ignoreCase = true) ||
                 vpnShareTarget.equals(channel.id, ignoreCase = true)
             ChannelPickerEntry(
-                key = "hotspot:vpn:${option.iface}",
+                key = "hotspot:vpn:${option.target}",
                 title = NetworkUtils.channelLabel(context, channel),
                 subtitle = channelOptionSubtitle(channel),
                 note = stringResource(R.string.hotspot_vpn_picker_note),
                 icon = getTransportIcon("vpn"),
                 selected = selected,
-                onClick = { onSelectVpnTarget?.invoke(option.iface) }
+                onClick = { onSelectVpnTarget?.invoke(option.target) }
             )
         } else {
             ChannelPickerEntry(
-                key = "hotspot:vpn:offline:${option.iface}",
-                title = stringResource(R.string.ui_channel_offline, option.iface),
+                key = "hotspot:vpn:offline:${option.target}",
+                title = stringResource(
+                    R.string.ui_channel_offline,
+                    NetworkUtils.savedTargetLabel(context, option.target)
+                ),
                 subtitle = stringResource(R.string.ui_hotspot_upstream_offline_desc),
                 icon = R.drawable.ic_symbol_cloud_off,
                 selected = true,

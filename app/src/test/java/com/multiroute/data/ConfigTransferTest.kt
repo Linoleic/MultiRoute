@@ -409,4 +409,40 @@ class ConfigTransferTest {
         assertEquals(listOf("100.64.0.0/10"), decodedOverrides["com.tailscale.ipn"]?.extraCidrs)
         assertEquals(listOf("192.168.1.0/24"), decodedOverrides["com.tailscale.ipn"]?.excludeCidrs)
     }
+
+    @Test
+    fun persistentVpnTargetsRoundTripInRulesHotspotShareAndClientPolicies() {
+        val vpnTarget = "vpn:com.tailscale.ipn"
+        val doc = document()
+            .put("assignments", JSONObject().put("com.example.app", vpnTarget))
+            .put(
+                "hotspot",
+                JSONObject()
+                    .put("upstream", "default")
+                    .put(
+                        "settings",
+                        JSONObject()
+                            .put("vpnShareTarget", vpnTarget)
+                            .put("vpnKillSwitchEnabled", true)
+                            .put("clientStatsEnabled", true)
+                            .put("fixedTtlEnabled", false)
+                            .put("fixedTtlValue", 64)
+                            .put("clientIsolationEnabled", false)
+                    )
+                    .put(
+                        "clientPolicies",
+                        JSONObject().put(
+                            "aa:bb:cc:dd:ee:ff",
+                            JSONObject()
+                                .put("blocked", false)
+                                .put("routeTarget", vpnTarget)
+                                .put("alias", "Desk")
+                        )
+                    )
+            )
+        val parsed = ConfigTransfer.parse(doc.toString())!!
+        assertEquals(vpnTarget, parsed.assignments["com.example.app"])
+        assertEquals(vpnTarget, parsed.hotspotSettings?.vpnShareTarget)
+        assertEquals(vpnTarget, parsed.hotspotClientPolicies?.get("aa:bb:cc:dd:ee:ff")?.routeTarget)
+    }
 }

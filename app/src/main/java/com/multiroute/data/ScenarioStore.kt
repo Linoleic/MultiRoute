@@ -241,4 +241,22 @@ object ScenarioStore {
 
     /** A profile without an id cannot be addressed by the UI, so it is treated as unparseable. */
     private fun missingId(): Nothing = throw IllegalArgumentException("profile without id")
+
+    fun migrateLegacyVpnTargets(context: Context, ifaceToPersistentId: Map<String, String>): Boolean {
+        if (ifaceToPersistentId.isEmpty()) return false
+        val profiles = load(context)
+        if (profiles.isEmpty()) return false
+        var changed = false
+        val updated = profiles.map { profile ->
+            val migratedOverrides = com.multiroute.util.VpnTargets.migrateMapValues(profile.overrides, ifaceToPersistentId)
+            if (migratedOverrides != profile.overrides) {
+                changed = true
+                profile.copy(overrides = migratedOverrides)
+            } else {
+                profile
+            }
+        }
+        if (changed) save(context, updated)
+        return changed
+    }
 }

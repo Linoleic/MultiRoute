@@ -1036,7 +1036,8 @@ private fun HotspotClientRow(
             val ch = channels.firstOrNull {
                 it.interfaceName.equals(policy.routeTarget, true) || it.id.equals(policy.routeTarget, true)
             }
-            val targetLabel = if (ch != null) NetworkUtils.channelLabel(context, ch) else policy.routeTarget
+            val targetLabel = if (ch != null) NetworkUtils.channelLabel(context, ch)
+            else NetworkUtils.savedTargetLabel(context, policy.routeTarget)
             badgeLabel = stringResource(R.string.hotspot_client_badge_routed, targetLabel)
             badgeContainer = MaterialTheme.colorScheme.primaryContainer
             badgeContent = MaterialTheme.colorScheme.onPrimaryContainer
@@ -1195,7 +1196,8 @@ private fun OfflinePoliciesCard(
                         val ch = channels.firstOrNull {
                             it.interfaceName.equals(policy.routeTarget, true) || it.id.equals(policy.routeTarget, true)
                         }
-                        val label = if (ch != null) NetworkUtils.channelLabel(context, ch) else policy.routeTarget
+                        val label = if (ch != null) NetworkUtils.channelLabel(context, ch)
+                        else NetworkUtils.savedTargetLabel(context, policy.routeTarget)
                         add(stringResource(R.string.hotspot_client_badge_routed, label))
                     }
                 }.joinToString(" · ")
@@ -1673,10 +1675,10 @@ private fun HotspotClientActionSheet(
 
             (physicalChannels + vpnChannels).forEach { channel ->
                 val isVpn = channel.isVpn || RouteRuleBuilder.isTunnelInterface(channel.interfaceName)
-                val targetValue = if (!isVpn && channel.subscriptionId > 0) {
-                    HotspotUpstreamPolicy.subscriptionTarget(channel.subscriptionId)
-                } else {
-                    channel.interfaceName
+                val targetValue = when {
+                    isVpn -> channel.id
+                    channel.subscriptionId > 0 -> HotspotUpstreamPolicy.subscriptionTarget(channel.subscriptionId)
+                    else -> channel.interfaceName
                 }
                 val selected = policy.routeTarget.equals(targetValue, ignoreCase = true) ||
                     policy.routeTarget.equals(channel.interfaceName, ignoreCase = true)

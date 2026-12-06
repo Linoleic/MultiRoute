@@ -360,4 +360,32 @@ class VpnUidRangePolicyTest {
         )
         assertTrue(result.shouldPublish)
     }
+
+    @Test
+    fun primaryVpnSkipsCloneInjectionOfOtherActiveVpnOwner() {
+        val native = setOf(0..99999)
+        val result = VpnUidRangePolicy.evaluate(
+            routeUids = setOf(99910569, 99910600),
+            excludedUids = emptySet(),
+            hostUserId = 0,
+            ownerUid = 10251,
+            allowedPackages = null,
+            deniedPackages = emptySet(),
+            nativeRanges = native,
+            oldRanges = native,
+            wasOverridden = false,
+            isCloneUser = { it == 999 },
+            packagesForUid = { uid ->
+                when (uid) {
+                    99910569 -> listOf("com.tailscale.ipn")
+                    99910600 -> listOf("com.example.app")
+                    else -> emptyList()
+                }
+            },
+            isSecondaryVpn = false,
+            otherActiveVpnOwnerUids = setOf(10569)
+        )
+        assertEquals(setOf(99910600), result.injectedUids)
+        assertFalse(99910569 in result.injectedUids)
+    }
 }

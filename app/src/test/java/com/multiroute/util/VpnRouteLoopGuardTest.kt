@@ -66,4 +66,30 @@ class VpnRouteLoopGuardTest {
             )
         )
     }
+
+    @Test
+    fun otherActiveVpnOwnerAndCloneUidsAreMutuallyExcluded() {
+        assertTrue(
+            VpnRouteLoopGuard.shouldSkip(
+                isVpn = true,
+                ownerUid = 10251,
+                candidateUid = 10569,
+                candidatePackageNames = listOf("com.tailscale.ipn"),
+                vpnOwnerPackageNames = listOf("com.clash.meta"),
+                otherVpnOwnerUids = setOf(10569, 10888),
+                otherVpnOwnerPackages = setOf("com.tailscale.ipn", "org.example.wg")
+            )
+        )
+        assertTrue(
+            VpnRouteLoopGuard.shouldSkip(
+                isVpn = true,
+                ownerUid = 10251,
+                candidateUid = 99910888,
+                candidatePackageNames = listOf("org.example.wg"),
+                vpnOwnerPackageNames = listOf("com.clash.meta"),
+                otherVpnOwnerUids = setOf(10569, 10888),
+                otherVpnOwnerPackages = setOf("com.tailscale.ipn", "org.example.wg")
+            )
+        )
+    }
 }

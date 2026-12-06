@@ -51,7 +51,8 @@ internal class EnvironmentAndChannelDelegate(
     private val cellularControlStateFlow: MutableStateFlow<CellularControlUiState>,
     private val channelTrafficFlow: MutableStateFlow<Map<String, ChannelTrafficStats>>,
     private val channelHealthFlow: MutableStateFlow<Map<String, ChannelHealthStatus>>,
-    private val onRefreshScenario: () -> Unit
+    private val onRefreshScenario: () -> Unit,
+    private val onRulesMigrated: () -> Unit = {}
 ) {
     private val connectivityManager = application.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
     private val trafficTracker = ChannelTrafficTracker()
@@ -318,6 +319,9 @@ internal class EnvironmentAndChannelDelegate(
                     trafficTracker.clearProcCooldown()
                 }
                 val (activeChannels, supportedVpn) = loadActiveChannels()
+                val migrated = withContext(Dispatchers.IO) {
+                    SuHelper.migrateLegacyVpnTargets(application, activeChannels)
+                }
                 healthTracker.retainChannels(activeChannels.map { it.id }.toSet())
                 channelHealthFlow.value = healthTracker.snapshot()
 
@@ -351,6 +355,7 @@ internal class EnvironmentAndChannelDelegate(
                     )
                 }
                 onRefreshScenario()
+                if (migrated) onRulesMigrated()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

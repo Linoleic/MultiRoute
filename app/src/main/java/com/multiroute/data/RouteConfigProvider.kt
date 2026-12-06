@@ -531,7 +531,10 @@ class RouteConfigProvider : ContentProvider() {
         }
 
         fun isValidChannelId(channelId: String): Boolean {
-            return channelId == CHANNEL_DEFAULT || com.multiroute.cellular.CellularTargets.isSim(channelId) || SAFE_CHANNEL_REGEX.matches(channelId)
+            return channelId == CHANNEL_DEFAULT ||
+                com.multiroute.cellular.CellularTargets.isSim(channelId) ||
+                com.multiroute.util.VpnTargets.isVpn(channelId) ||
+                SAFE_CHANNEL_REGEX.matches(channelId)
         }
 
         fun isKeepSlaveWifiScreenOff(context: Context): Boolean {
@@ -700,6 +703,34 @@ class RouteConfigProvider : ContentProvider() {
 
         internal fun isStoredRuleKey(key: String): Boolean =
             isValidRuleKey(key) || Regex("uid_[0-9]+").matches(key)
+
+        fun migrateLegacyVpnTargets(context: Context, ifaceToPersistentId: Map<String, String>): Boolean {
+            if (ifaceToPersistentId.isEmpty()) return false
+            val sp = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            val editor = sp.edit()
+            var changed = false
+            for ((key, value) in sp.all) {
+                if (value !is String) continue
+                if (isStoredRuleKey(key)) {
+                    val migrated = ifaceToPersistentId[value]?.takeIf(com.multiroute.util.VpnTargets::isVpn)
+                    if (migrated != null && migrated != value) {
+                        editor.putString(key, migrated)
+                        changed = true
+                    }
+                }
+            }
+            val backups = getChannelBackupMap(context)
+            val migratedBackups = com.multiroute.util.VpnTargets.migrateBackupMap(backups, ifaceToPersistentId)
+            if (migratedBackups != backups) {
+                val json = org.json.JSONObject()
+                migratedBackups.forEach { (k, v) -> json.put(k, v) }
+                if (json.length() == 0) editor.remove(KEY_CHANNEL_BACKUP_MAP)
+                else editor.putString(KEY_CHANNEL_BACKUP_MAP, json.toString())
+                changed = true
+            }
+            if (changed) editor.apply()
+            return changed
+        }
     }
 
     override fun onCreate(): Boolean = true

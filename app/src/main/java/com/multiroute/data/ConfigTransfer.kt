@@ -16,6 +16,7 @@ import com.multiroute.util.NetworkUtils
 import com.multiroute.util.RouteRuleBuilder
 import com.multiroute.util.ScenarioEngine
 import com.multiroute.util.SuHelper
+import com.multiroute.util.VpnTargets
 import com.multiroute.wifi.DualWifiManager
 import org.json.JSONArray
 import org.json.JSONObject
@@ -305,7 +306,11 @@ object ConfigTransfer {
                 if (h.has("settings")) {
                     val hs = h.obj("settings")
                     val vpnTarget = hs.string("vpnShareTarget").trim()
-                    require(vpnTarget.isEmpty() || RouteRuleBuilder.isValidInterfaceName(vpnTarget))
+                    require(
+                        vpnTarget.isEmpty() ||
+                            VpnTargets.isVpn(vpnTarget) ||
+                            RouteRuleBuilder.isValidInterfaceName(vpnTarget)
+                    )
                     val vpnKillSwitchEnabled = if (hs.has("vpnKillSwitchEnabled")) hs.boolean("vpnKillSwitchEnabled") else false
                     val statsEnabled = hs.boolean("clientStatsEnabled")
                     val ttlEnabled = hs.boolean("fixedTtlEnabled")
@@ -334,6 +339,7 @@ object ConfigTransfer {
                             routeTarget == "default" ||
                                 com.multiroute.util.HotspotUpstreamPolicy.subscriptionIdOf(routeTarget) != null ||
                                 CellularTargets.isSim(routeTarget) ||
+                                VpnTargets.isVpn(routeTarget) ||
                                 RouteRuleBuilder.isValidInterfaceName(routeTarget)
                         )
                         val alias = entry.string("alias").also { require(it.length <= 64) }

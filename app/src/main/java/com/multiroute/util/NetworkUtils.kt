@@ -552,6 +552,19 @@ object NetworkUtils {
                 ch.copy(vpnOwnerPackage = ownerPkg)
             }
         }
+        val vpnIdCounts = result.asSequence()
+            .filter { it.isVpn }
+            .mapNotNull { VpnTargets.forPackage(it.vpnOwnerPackage) }
+            .groupingBy { it }
+            .eachCount()
+        for (i in result.indices) {
+            val ch = result[i]
+            if (!ch.isVpn) continue
+            val persistentId = VpnTargets.forPackage(ch.vpnOwnerPackage) ?: continue
+            if (vpnIdCounts[persistentId] == 1) {
+                result[i] = ch.copy(id = persistentId)
+            }
+        }
 
         val synced = ensureHotspotChannel(result, hotspotInfo) { info ->
             syntheticHotspotChannel(context, info)
@@ -1278,9 +1291,17 @@ object NetworkUtils {
         }
         ?: channelLabel(context, channel.transportType, channel.interfaceName, channel.ssid)
 
-    fun savedTargetLabel(context: Context, target: String): String =
-        if (com.multiroute.cellular.CellularTargets.isSim(target)) context.getString(com.multiroute.R.string.cellular_saved_unavailable)
-        else target
+    fun savedTargetLabel(context: Context, target: String): String = when {
+        com.multiroute.cellular.CellularTargets.isSim(target) ->
+            context.getString(com.multiroute.R.string.cellular_saved_unavailable)
+        else -> VpnTargets.packageOf(target)?.let { pkg ->
+            val appLabel = runCatching {
+                val pm = context.packageManager
+                pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString().trim()
+            }.getOrNull()?.takeIf { it.isNotEmpty() }
+            context.getString(com.multiroute.R.string.vpn_saved_target_label, appLabel ?: pkg)
+        } ?: target
+    }
 
     fun channelLabel(
         context: Context,

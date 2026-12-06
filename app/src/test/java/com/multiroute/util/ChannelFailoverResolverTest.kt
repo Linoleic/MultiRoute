@@ -95,4 +95,26 @@ class ChannelFailoverResolverTest {
         assertTrue(vpnLoopBlocked.activeChannelMap.isEmpty())
         assertNull(vpnLoopBlocked.fallbackRoutes["wlan1"])
     }
+
+    @Test
+    fun resolvesPersistentVpnTargetsAndBackupsAcrossInterfaceRenumbering() {
+        val vpnKey = "vpn:com.tailscale.ipn"
+        assertTrue(ChannelFailoverResolver.isValidBackupTarget(vpnKey))
+        val vpnInterfaces = mapOf(vpnKey to listOf("tun1"))
+
+        val resolved = ChannelFailoverResolver.resolveAssignments(
+            rawUidTargets = mapOf(10568 to vpnKey, 10569 to "wlan1"),
+            simInterfaces = emptyMap(),
+            onlineInterfaces = setOf("tun1"),
+            backupMap = mapOf("wlan1" to vpnKey),
+            autoFailoverEnabled = true,
+            vpnInterfaces = vpnInterfaces
+        )
+        assertEquals(listOf(10568, 10569), resolved.activeChannelMap["tun1"])
+        assertEquals("tun1", resolved.fallbackRoutes["wlan1"])
+        assertEquals(
+            setOf("tun1"),
+            ChannelFailoverResolver.collectBackupCandidateInterfaces(mapOf("wlan1" to vpnKey), emptyMap(), vpnInterfaces)
+        )
+    }
 }

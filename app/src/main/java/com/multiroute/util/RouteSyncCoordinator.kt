@@ -349,7 +349,12 @@ internal class RouteSyncCoordinator(
                     if (uid > 0) uid to channelId else null
                 }.toMap()
             },
-            hasChannel = { CellularTargets.isSim(it) || knownChannels.isEmpty() || it in knownChannels }
+            hasChannel = {
+                CellularTargets.isSim(it) ||
+                    VpnTargets.isVpn(it) ||
+                    knownChannels.isEmpty() ||
+                    it in knownChannels
+            }
         )
 
         if (resolution.activeId != null) {
@@ -403,19 +408,20 @@ internal class RouteSyncCoordinator(
             .values
             .filter { !it.blocked }
             .map { it.routeTarget }
-        val vpnCidrWatch = if (RouteConfigProvider.isMultiVpnEnabled(context) &&
-            RouteConfigProvider.getMultiVpnCidrPassthroughPackages(context).isNotEmpty()
-        ) {
+        val allTargets = baseUidRules.filterKeys(RouteRuleBuilder::isValidUid).values +
+            scenarioTargets +
+            backupMap.values +
+            listOf(hotspotSettings.vpnShareTarget) +
+            hotspotClientTargets
+        val needsVpnWatch = (RouteConfigProvider.isMultiVpnEnabled(context) &&
+            RouteConfigProvider.getMultiVpnCidrPassthroughPackages(context).isNotEmpty()) ||
+            allTargets.any(VpnTargets::isVpn)
+        val vpnCidrWatch = if (needsVpnWatch) {
             listOf(RouteRuleBuilder.VPN_CIDR_WATCH_SENTINEL)
         } else {
             emptyList()
         }
-        return (baseUidRules.filterKeys(RouteRuleBuilder::isValidUid).values +
-            scenarioTargets +
-            backupMap.values +
-            listOf(hotspotSettings.vpnShareTarget) +
-            hotspotClientTargets +
-            vpnCidrWatch)
+        return (allTargets + vpnCidrWatch)
             .filter(RouteRuleBuilder::isValidInterfaceName)
             .toSortedSet()
     }
@@ -500,6 +506,29 @@ internal class RouteSyncCoordinator(
         writeConfiguredRouteInterfaces(configuredInterfaces)
     }
 
+    fun migrateLegacyVpnTargets(
+        context: Context,
+        runtimeChannels: List<com.multiroute.model.NetworkChannel>
+    ): Boolean {
+        val migrations = runtimeChannels
+            .asSequence()
+            .filter { it.isVpn && VpnTargets.isVpn(it.id) && it.interfaceName != it.id }
+            .associate { it.interfaceName to it.id }
+        if (migrations.isEmpty()) return false
+        val appChanged = RouteConfigProvider.migrateLegacyVpnTargets(context, migrations)
+        val hotspotChanged = com.multiroute.hotspot.HotspotPolicyStore.migrateLegacyVpnTargets(context, migrations)
+        val scenarioChanged = ScenarioStore.migrateLegacyVpnTargets(context, migrations)
+        if (appChanged || hotspotChanged || scenarioChanged) {
+            Log.i(
+                TAG,
+                "Migrated legacy VPN targets $migrations " +
+                    "(apps=$appChanged, hotspot=$hotspotChanged, scenarios=$scenarioChanged)"
+            )
+            return true
+        }
+        return false
+    }
+
     suspend fun syncAllRouteRules(context: Context): Boolean = withContext(Dispatchers.IO) {
         syncMutex.withLock { syncAllRouteRulesInternal(context) }
     }
@@ -510,13 +539,14 @@ internal class RouteSyncCoordinator(
         val keepAliveValue = if (RouteConfigProvider.isKeepSlaveWifiScreenOff(context)) "1" else "0"
         shell.executeCommand("setprop persist.multiroute.keep_slave_wifi $keepAliveValue")
 
+        val runtimeChannels = NetworkUtils.getActiveChannels(context)
+        migrateLegacyVpnTargets(context, runtimeChannels)
         val baseUidRules = reconcileAndGetBaseUidRules(context)
         val profiles = ScenarioStore.load(context)
         val backupMap = RouteConfigProvider.getChannelBackupMap(context)
         val configuredInterfaces = collectConfiguredRouteInterfaces(context, baseUidRules, profiles, backupMap)
         writeConfiguredRouteInterfaces(configuredInterfaces)
         val scenario = resolveScenarioProfile(context, baseUidRules, profiles)
-        val runtimeChannels = NetworkUtils.getActiveChannels(context)
         val vpnChannels = runtimeChannels.filter { it.isVpn }.associateBy { it.interfaceName }
         val vpnCidrTargets = resolveVpnCidrPassthroughTargets(context, runtimeChannels, vpnChannels)
         if (vpnCidrTargets.isNotEmpty()) {
@@ -528,9 +558,11 @@ internal class RouteSyncCoordinator(
         }
         val simInterfaces = runtimeChannels.filter { CellularTargets.isSim(it.id) }
             .groupBy({ it.id }, { it.interfaceName })
+        val vpnInterfaces = runtimeChannels.filter { VpnTargets.isVpn(it.id) }
+            .groupBy({ it.id }, { it.interfaceName })
         val rawEffectiveRules = scenario.effectiveRules
         val uidRules = rawEffectiveRules.mapNotNull { (uid, target) ->
-            CellularTargets.resolve(target, simInterfaces)?.let { uid to it }
+            VpnTargets.resolveDynamicTarget(target, simInterfaces, vpnInterfaces)?.let { uid to it }
         }.toMap()
 
         Log.i(
@@ -546,7 +578,9 @@ internal class RouteSyncCoordinator(
             mode = ScenarioStore.getMode(context),
             manualIds = ScenarioStore.getManualIds(context),
             routingPaused = ScenarioStore.isRoutingPaused(context),
-            isDynamicTarget = { CellularTargets.isSim(it) || ScenarioEngine.isSymbolicChannel(it) }
+            isDynamicTarget = {
+                CellularTargets.isSim(it) || VpnTargets.isVpn(it) || ScenarioEngine.isSymbolicChannel(it)
+            }
         )
         shell.executeCommand(
             if (scenarioPlanCount > 0) {
@@ -562,6 +596,18 @@ internal class RouteSyncCoordinator(
         val hotspotInfo = runCatching { DualWifiManager.checkHotspotState(context) }.getOrNull()
         val vpnOwnerPackages = mutableMapOf<Int, List<String>>()
 
+        val allVpnOwnerUids = vpnChannels.values
+            .map { it.vpnOwnerUid }
+            .filter { it > 0 }
+            .toSet()
+
+        fun packagesForOwnerUid(uid: Int): List<String> =
+            if (uid <= 0) emptyList()
+            else vpnOwnerPackages.getOrPut(uid) {
+                runCatching { context.packageManager.getPackagesForUid(uid)?.asList().orEmpty() }
+                    .getOrDefault(emptyList())
+            }
+
         fun isVpnLoopForTarget(uid: Int, iface: String): Boolean {
             if (iface !in vpnChannels && !RouteRuleBuilder.isTunnelInterface(iface)) return false
             val vpnChannel = vpnChannels[iface]
@@ -569,16 +615,17 @@ internal class RouteSyncCoordinator(
             val candidatePackages = runCatching {
                 context.packageManager.getPackagesForUid(uid)?.asList().orEmpty()
             }.getOrDefault(emptyList())
-            val ownerPackages = if (ownerUid > 0) vpnOwnerPackages.getOrPut(ownerUid) {
-                runCatching { context.packageManager.getPackagesForUid(ownerUid)?.asList().orEmpty() }
-                    .getOrDefault(emptyList())
-            } else emptyList()
+            val ownerPackages = packagesForOwnerUid(ownerUid)
+            val otherOwnerUids = if (ownerUid > 0) allVpnOwnerUids - ownerUid else allVpnOwnerUids
+            val otherOwnerPackages = otherOwnerUids.flatMapTo(mutableSetOf()) { packagesForOwnerUid(it) }
             return VpnRouteLoopGuard.shouldSkip(
                 isVpn = true,
                 ownerUid = ownerUid,
                 candidateUid = uid,
                 candidatePackageNames = candidatePackages,
-                vpnOwnerPackageNames = ownerPackages
+                vpnOwnerPackageNames = ownerPackages,
+                otherVpnOwnerUids = otherOwnerUids,
+                otherVpnOwnerPackages = otherOwnerPackages
             )
         }
 
@@ -602,7 +649,7 @@ internal class RouteSyncCoordinator(
         val autoFailover = RouteConfigProvider.isAutoFailoverEnabled(context)
         val probeInternet = RouteConfigProvider.isFailoverProbeInternet(context)
         val backupCandidateChannels = if (autoFailover) {
-            ChannelFailoverResolver.collectBackupCandidateInterfaces(backupMap, simInterfaces)
+            ChannelFailoverResolver.collectBackupCandidateInterfaces(backupMap, simInterfaces, vpnInterfaces)
         } else emptySet()
 
         // 2. Validate interface route tables
@@ -667,7 +714,8 @@ internal class RouteSyncCoordinator(
             backupMap = backupMap,
             autoFailoverEnabled = autoFailover,
             hotspotInterfaces = hotspotInterfaces,
-            isVpnLoop = ::isVpnLoopForTarget
+            isVpnLoop = ::isVpnLoopForTarget,
+            vpnInterfaces = vpnInterfaces
         )
         _activeFailoverMap.value = failoverResolution.fallbackRoutes
         if (failoverResolution.fallbackRoutes.isNotEmpty()) {
@@ -721,7 +769,9 @@ internal class RouteSyncCoordinator(
             val accountingIfaces = runtimeChannels.filterNot { it.isHotspot }.map { it.interfaceName } + activeChannelMap.keys
             syncStatsAccounting(context, routedUids, accountingIfaces)
 
-            val dynamicUids = scenario.effectiveRules.filterValues { CellularTargets.isSim(it) }.keys
+            val dynamicUids = scenario.effectiveRules.filterValues {
+                CellularTargets.isSim(it) || VpnTargets.isVpn(it)
+            }.keys
             val bootChannels = activeChannelMap.ifEmpty { channelToUidsMap }.mapValues { (_, uids) ->
                 uids.filterNot { it in dynamicUids }
             }.filterValues { it.isNotEmpty() }

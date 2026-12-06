@@ -103,7 +103,11 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
             cellularControlStateFlow = _cellularControlState,
             channelTrafficFlow = _channelTraffic,
             channelHealthFlow = _channelHealth,
-            onRefreshScenario = { scenarioDelegate.refreshScenarioState() }
+            onRefreshScenario = { scenarioDelegate.refreshScenarioState() },
+            onRulesMigrated = {
+                appRoutingDelegate.reloadStoredTargets()
+                hotspotController.refresh(includeConfig = true)
+            }
         )
     }
 

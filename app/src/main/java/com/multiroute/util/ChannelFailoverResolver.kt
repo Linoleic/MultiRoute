@@ -19,7 +19,7 @@ object ChannelFailoverResolver {
 
     fun isValidBackupTarget(target: String): Boolean =
         target != CHANNEL_DEFAULT &&
-            (CellularTargets.isSim(target) || RouteRuleBuilder.isValidInterfaceName(target))
+            (CellularTargets.isSim(target) || VpnTargets.isVpn(target) || RouteRuleBuilder.isValidInterfaceName(target))
 
     fun wouldCreateCycle(
         backupMap: Map<String, String>,
@@ -52,11 +52,12 @@ object ChannelFailoverResolver {
 
     fun collectBackupCandidateInterfaces(
         backupMap: Map<String, String>,
-        simInterfaces: Map<String, List<String>>
+        simInterfaces: Map<String, List<String>>,
+        vpnInterfaces: Map<String, List<String>> = emptyMap()
     ): Set<String> {
         if (backupMap.isEmpty()) return emptySet()
         return backupMap.values.mapNotNull { target ->
-            CellularTargets.resolve(target, simInterfaces)
+            VpnTargets.resolveDynamicTarget(target, simInterfaces, vpnInterfaces)
                 ?.takeIf(RouteRuleBuilder::isValidInterfaceName)
         }.toSet()
     }
@@ -68,7 +69,8 @@ object ChannelFailoverResolver {
         simInterfaces: Map<String, List<String>>,
         onlineInterfaces: Set<String>,
         disallowedInterfaces: Set<String> = emptySet(),
-        maxHops: Int = 8
+        maxHops: Int = 8,
+        vpnInterfaces: Map<String, List<String>> = emptyMap()
     ): String? {
         var next: String? = backupMap[sourceTarget] ?: primaryIface?.let { backupMap[it] }
         val visited = mutableSetOf(sourceTarget)
@@ -77,7 +79,7 @@ object ChannelFailoverResolver {
         var hops = 0
         while (next != null && hops < maxHops) {
             if (!visited.add(next)) return null
-            val resolved = CellularTargets.resolve(next, simInterfaces)
+            val resolved = VpnTargets.resolveDynamicTarget(next, simInterfaces, vpnInterfaces)
                 ?.takeIf(RouteRuleBuilder::isValidInterfaceName)
             if (resolved != null && resolved !in disallowedInterfaces && resolved in onlineInterfaces) {
                 return resolved
@@ -95,14 +97,15 @@ object ChannelFailoverResolver {
         backupMap: Map<String, String>,
         autoFailoverEnabled: Boolean,
         hotspotInterfaces: Set<String> = emptySet(),
-        isVpnLoop: (uid: Int, iface: String) -> Boolean = { _, _ -> false }
+        isVpnLoop: (uid: Int, iface: String) -> Boolean = { _, _ -> false },
+        vpnInterfaces: Map<String, List<String>> = emptyMap()
     ): FailoverResolution {
         val activeMap = linkedMapOf<String, MutableList<Int>>()
         val fallbacks = linkedMapOf<String, String>()
 
         for ((uid, originalTarget) in rawUidTargets) {
             if (originalTarget == CHANNEL_DEFAULT || !RouteRuleBuilder.isValidUid(uid)) continue
-            val primaryIface = CellularTargets.resolve(originalTarget, simInterfaces)
+            val primaryIface = VpnTargets.resolveDynamicTarget(originalTarget, simInterfaces, vpnInterfaces)
                 ?.takeIf(RouteRuleBuilder::isValidInterfaceName)
 
             if (primaryIface != null && primaryIface in hotspotInterfaces) continue
@@ -118,7 +121,8 @@ object ChannelFailoverResolver {
                     backupMap = backupMap,
                     simInterfaces = simInterfaces,
                     onlineInterfaces = onlineInterfaces,
-                    disallowedInterfaces = hotspotInterfaces
+                    disallowedInterfaces = hotspotInterfaces,
+                    vpnInterfaces = vpnInterfaces
                 )
                 if (backupIface != null && !isVpnLoop(uid, backupIface)) {
                     activeMap.getOrPut(backupIface) { mutableListOf() }.add(uid)

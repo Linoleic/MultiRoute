@@ -135,4 +135,33 @@ internal object HotspotPolicyStore {
         prefs.edit().remove(KEY_POLICIES_JSON).apply()
         return emptyMap()
     }
+
+    fun migrateLegacyVpnTargets(context: Context, ifaceToPersistentId: Map<String, String>): Boolean {
+        if (ifaceToPersistentId.isEmpty()) return false
+        var changed = false
+        val settings = loadSettings(context)
+        val migratedShare = ifaceToPersistentId[settings.vpnShareTarget]?.takeIf(com.multiroute.util.VpnTargets::isVpn)
+        if (migratedShare != null && migratedShare != settings.vpnShareTarget) {
+            saveSettings(context, settings.copy(vpnShareTarget = migratedShare))
+            changed = true
+        }
+        val policies = loadPolicies(context)
+        if (policies.isNotEmpty()) {
+            var policiesChanged = false
+            val updated = policies.mapValues { (_, policy) ->
+                val migratedRoute = ifaceToPersistentId[policy.routeTarget]?.takeIf(com.multiroute.util.VpnTargets::isVpn)
+                if (migratedRoute != null && migratedRoute != policy.routeTarget) {
+                    policiesChanged = true
+                    policy.copy(routeTarget = migratedRoute)
+                } else {
+                    policy
+                }
+            }
+            if (policiesChanged) {
+                savePolicies(context, updated)
+                changed = true
+            }
+        }
+        return changed
+    }
 }

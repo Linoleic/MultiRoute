@@ -48,14 +48,46 @@ internal class AppRoutingDelegate(
 
     fun getAllAppsSnapshot(): List<AppItem> = allApps
 
+    fun reloadStoredTargets() {
+        if (allApps.isEmpty()) return
+        val currentRules = RouteConfigProvider.getAllRules(application)
+        var changed = false
+        val updated = allApps.map { app ->
+            val target = currentRules[app.ruleKey] ?: CHANNEL_DEFAULT
+            if (target != app.targetChannelId) {
+                changed = true
+                app.copy(targetChannelId = target)
+            } else {
+                app
+            }
+        }
+        if (changed) {
+            allApps = updated
+            filterApps()
+        }
+    }
+
     fun isVpnSelfLoop(targetChannel: NetworkChannel?, app: AppItem): Boolean {
         if (targetChannel?.isVpn != true) return false
+        val activeVpns = uiStateFlow.value.channels.filter { it.isVpn && it.vpnOwnerUid > 0 }
+        val otherOwnerUids = activeVpns
+            .map { it.vpnOwnerUid }
+            .filter { it != targetChannel.vpnOwnerUid }
+            .toSet()
+        val otherOwnerPackages = activeVpns
+            .filter { it.vpnOwnerUid in otherOwnerUids }
+            .flatMapTo(mutableSetOf()) { ch ->
+                packageNamesByUid[ch.vpnOwnerUid].orEmpty() + listOfNotNull(ch.vpnOwnerPackage)
+            }
         return VpnRouteLoopGuard.shouldSkip(
             isVpn = true,
             ownerUid = targetChannel.vpnOwnerUid,
             candidateUid = app.uid,
             candidatePackageNames = packageNamesByUid[app.uid] ?: listOf(app.packageName),
-            vpnOwnerPackageNames = packageNamesByUid[targetChannel.vpnOwnerUid].orEmpty()
+            vpnOwnerPackageNames = packageNamesByUid[targetChannel.vpnOwnerUid].orEmpty() +
+                listOfNotNull(targetChannel.vpnOwnerPackage),
+            otherVpnOwnerUids = otherOwnerUids,
+            otherVpnOwnerPackages = otherOwnerPackages
         )
     }
 

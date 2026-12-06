@@ -372,6 +372,7 @@
     <string name="topology_vpn_coverage_unknown">VPN 对此组应用的接管范围待确认</string>
     <string name="topology_vpn_gateway_supported">支持 VPN 网关导出</string>
     <string name="topology_offline">离线</string>
+    <string name="vpn_saved_target_label">VPN · %1$s</string>
     <string name="topology_default_badge">默认</string>
     <string name="topology_wifi_title">Wi-Fi</string>
     <string name="topology_test_result">出口 %1$s</string>

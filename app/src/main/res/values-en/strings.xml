@@ -375,6 +375,7 @@
     <string name="topology_vpn_coverage_unknown">VPN coverage for these apps is unknown</string>
     <string name="topology_vpn_gateway_supported">Supports VPN gateway export</string>
     <string name="topology_offline">Offline</string>
+    <string name="vpn_saved_target_label">VPN · %1$s</string>
     <string name="topology_default_badge">Default</string>
     <string name="topology_wifi_title">Wi-Fi</string>
     <string name="topology_test_result">Egress %1$s</string>
