@@ -1,11 +1,18 @@
 package com.multiroute.ui.main
 
+import android.graphics.PathMeasure
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -24,8 +31,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SmallFloatingActionButton
@@ -34,8 +43,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.key
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,12 +62,17 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.asAndroidPath
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -65,14 +80,17 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -82,18 +100,65 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.multiroute.R
 import com.multiroute.model.NetworkChannel
+import com.multiroute.util.ChannelHealthStatus
+import com.multiroute.util.ChannelHealthTier
 import com.multiroute.util.ChannelTrafficStats
 import com.multiroute.util.NetworkUtils
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlin.math.cos
+import kotlin.math.sin
+
+internal enum class TopologyOrientation { VERTICAL, HORIZONTAL }
+
+private data class TopologyPalette(
+    val solid: Color,
+    val cidr: Color,
+    val warning: Color,
+    val dashed: Color,
+    val healthGood: Color,
+    val healthFair: Color,
+    val healthPoor: Color,
+    val pillBg: Color,
+    val onSurface: Color
+) {
+    fun edgeColor(style: TopologyEdgeStyle): Color = when (style) {
+        TopologyEdgeStyle.SOLID -> solid
+        TopologyEdgeStyle.CIDR_PASSTHROUGH -> cidr
+        TopologyEdgeStyle.WARNING -> warning
+        TopologyEdgeStyle.DASHED -> dashed
+    }
+}
+
+@Composable
+private fun rememberTopologyPalette(): TopologyPalette {
+    val scheme = MaterialTheme.colorScheme
+    val isDark = scheme.surface.luminance() < 0.5f
+    return remember(scheme, isDark) {
+        TopologyPalette(
+            solid = scheme.primary,
+            cidr = if (isDark) Color(0xFF26C6DA) else Color(0xFF00838F),
+            warning = if (isDark) Color(0xFFFFB74D) else Color(0xFFEF6C00),
+            dashed = scheme.outline,
+            healthGood = if (isDark) Color(0xFF66BB6A) else Color(0xFF2E7D32),
+            healthFair = if (isDark) Color(0xFFFFB74D) else Color(0xFFEF6C00),
+            healthPoor = if (isDark) Color(0xFFEF5350) else Color(0xFFC62828),
+            pillBg = scheme.surfaceContainerHigh,
+            onSurface = scheme.onSurface
+        )
+    }
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun NetworkTopologyView(
     topology: NetworkTopology,
     trafficFlow: StateFlow<Map<String, ChannelTrafficStats>>,
+    healthFlow: StateFlow<Map<String, ChannelHealthStatus>>,
     testResults: Map<String, String>,
+    orientation: TopologyOrientation,
+    onToggleOrientation: () -> Unit,
     onNodeClick: (TopologyNode) -> Unit,
     selectedNodeId: String?,
     onClearSelection: () -> Unit,
@@ -113,13 +178,30 @@ internal fun NetworkTopologyView(
             R.string.topology_egresses to topology.egresses
         ).filter { it.second.isNotEmpty() }
     }
-    val contentWidth = TopologyCanvasMetrics.minWidthDp(layers.size).dp
+    val palette = rememberTopologyPalette()
+    val contentWidth = if (orientation == TopologyOrientation.VERTICAL) {
+        0.dp
+    } else {
+        TopologyCanvasMetrics.minWidthDp(layers.size).dp
+    }
     val colors = MaterialTheme.colorScheme
+
     Column(modifier.fillMaxSize()) {
-        TopologyLegend(Modifier.padding(horizontal = TopologyCanvasMetrics.SIDE_PADDING_DP.dp, vertical = 4.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = TopologyCanvasMetrics.SIDE_PADDING_DP.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            TopologyLegend(palette = palette, modifier = Modifier.weight(1f))
+            OrientationTogglePill(orientation = orientation, onClick = onToggleOrientation)
+        }
         if (topology.activeScenarioNames.isNotEmpty()) {
             FlowRow(
-                Modifier.fillMaxWidth().padding(horizontal = TopologyCanvasMetrics.SIDE_PADDING_DP.dp, vertical = 4.dp),
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = TopologyCanvasMetrics.SIDE_PADDING_DP.dp, vertical = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
@@ -127,9 +209,9 @@ internal fun NetworkTopologyView(
                     Surface(shape = RoundedCornerShape(50), color = colors.secondaryContainer) {
                         Text(
                             stringResource(R.string.topology_active_scenario, name),
-                            Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                             style = MaterialTheme.typography.labelSmall,
-                            maxLines = 2,
+                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
@@ -139,12 +221,56 @@ internal fun NetworkTopologyView(
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
             ZoomableTopology(
                 contentWidth = contentWidth,
+                orientation = orientation,
                 hasSelection = selectedNodeId != null,
                 onClearSelection = onClearSelection,
                 modifier = Modifier.weight(1f)
             ) {
-                TopologyColumns(topology, layers, trafficFlow, testResults, selectedNodeId, onNodeClick)
+                TopologyGraph(
+                    topology = topology,
+                    layers = layers,
+                    orientation = orientation,
+                    palette = palette,
+                    trafficFlow = trafficFlow,
+                    healthFlow = healthFlow,
+                    testResults = testResults,
+                    selectedNodeId = selectedNodeId,
+                    onNodeClick = onNodeClick
+                )
             }
+        }
+    }
+}
+
+@Composable
+private fun OrientationTogglePill(orientation: TopologyOrientation, onClick: () -> Unit) {
+    val isVertical = orientation == TopologyOrientation.VERTICAL
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(50),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                painter = painterResource(
+                    if (isVertical) R.drawable.ic_symbol_view_agenda else R.drawable.ic_symbol_account_tree
+                ),
+                contentDescription = stringResource(R.string.topology_layout_switch_cd),
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = stringResource(
+                    if (isVertical) R.string.topology_layout_vertical else R.string.topology_layout_horizontal
+                ),
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1
+            )
         }
     }
 }
@@ -158,12 +284,14 @@ private val topologyViewportSaver = listSaver<TopologyViewport?, Float>(
 @Composable
 private fun ZoomableTopology(
     contentWidth: Dp,
+    orientation: TopologyOrientation,
     hasSelection: Boolean,
     onClearSelection: () -> Unit,
     modifier: Modifier,
     content: @Composable () -> Unit
 ) {
     val viewport = rememberSaveable(stateSaver = topologyViewportSaver) { mutableStateOf<TopologyViewport?>(null) }
+    LaunchedEffect(orientation) { viewport.value = null }
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
     var contentSize by remember { mutableStateOf(IntSize.Zero) }
     val clearSelection = rememberUpdatedState(onClearSelection)
@@ -188,7 +316,9 @@ private fun ZoomableTopology(
     Box(modifier.fillMaxSize()) {
         Layout(
             content = { Box(Modifier.onSizeChanged { contentSize = it }) { content() } },
-            modifier = Modifier.fillMaxSize().clipToBounds()
+            modifier = Modifier
+                .fillMaxSize()
+                .clipToBounds()
                 .onSizeChanged { viewportSize = it }
                 .pointerInput(Unit) {
                     detectTransformGestures(panZoomLock = true) { centroid, pan, zoom, _ ->
@@ -212,7 +342,6 @@ private fun ZoomableTopology(
             val graph = measurables.single().measure(Constraints.fixedWidth(graphWidth))
             val graphSize = IntSize(graph.width, graph.height)
             layout(layoutSize.width, layoutSize.height) {
-                // The graph, its connectors and its touch targets share one transformation.
                 graph.placeRelativeWithLayer(0, 0) {
                     val fit = TopologyViewport.fit(layoutSize, graphSize)
                     val view = (viewport.value ?: fit).constrained(layoutSize, graphSize, bottomInset = bottomInset)
@@ -251,12 +380,22 @@ private fun ZoomableTopology(
     }
 }
 
+private data class EdgePillPlacement(
+    val layoutResult: TextLayoutResult,
+    val center: Offset,
+    val borderColor: Color,
+    val alpha: Float
+)
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun TopologyColumns(
+private fun TopologyGraph(
     topology: NetworkTopology,
     layers: List<Pair<Int, List<TopologyNode>>>,
+    orientation: TopologyOrientation,
+    palette: TopologyPalette,
     trafficFlow: StateFlow<Map<String, ChannelTrafficStats>>,
+    healthFlow: StateFlow<Map<String, ChannelHealthStatus>>,
     testResults: Map<String, String>,
     selectedNodeId: String?,
     onNodeClick: (TopologyNode) -> Unit
@@ -264,112 +403,321 @@ private fun TopologyColumns(
     val trace = remember(topology, selectedNodeId) { selectedNodeId?.let { traceConnectedGraph(topology, it) } }
     val outgoing = remember(topology.edges) { topology.edges.groupBy { it.from } }
     val incoming = remember(topology.edges) { topology.edges.groupBy { it.to } }
-    val directLanes = remember(topology) {
+    val directLanes = remember(topology, orientation) {
         if (topology.relays.isEmpty()) emptyMap() else {
             val sourceIds = topology.sources.mapTo(mutableSetOf()) { it.id }
             val egressIds = topology.egresses.mapTo(mutableSetOf()) { it.id }
             topology.edges.filter { it.from in sourceIds && it.to in egressIds }
-                .withIndex().associate { (index, edge) -> edge to TopologyCanvasMetrics.laneOffsetDp(index) }
+                .withIndex().associate { (index, edge) ->
+                    edge to if (orientation == TopologyOrientation.VERTICAL) {
+                        TopologyCanvasMetrics.verticalLaneOffsetDp(index)
+                    } else {
+                        TopologyCanvasMetrics.laneOffsetDp(index)
+                    }
+                }
         }
     }
-    val egressInterfaces = remember(topology.egresses) {
-        topology.egresses.filterIsInstance<TopologyNode.Physical>().associate { it.id to it.channel.interfaceName }
+    val interfaceByNodeId = remember(topology.egresses, topology.relays) {
+        buildMap {
+            topology.egresses.filterIsInstance<TopologyNode.Physical>().forEach { put(it.id, it.channel.interfaceName) }
+            topology.relays.filterIsInstance<TopologyNode.Vpn>().forEach { put(it.id, it.channel.interfaceName) }
+        }
     }
+    val trackedIfaces = remember(interfaceByNodeId) { interfaceByNodeId.values.toSet() }
     val edgeAlpha = buildMap {
         for (edge in topology.edges) {
             key(edge) {
-                put(edge, animateFloatAsState(
-                    targetValue = if (trace == null || edge in trace.second) 1f else 0.24f,
-                    animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
-                    label = "topologyEdgeAlpha"
-                ))
+                put(
+                    edge,
+                    animateFloatAsState(
+                        targetValue = if (trace == null || edge in trace.second) 1f else 0.22f,
+                        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+                        label = "topologyEdgeAlpha"
+                    )
+                )
             }
         }
     }
-    val colors = MaterialTheme.colorScheme
     val anchors = remember { TopologyAnchors() }
-    // Read traffic in the draw phase so sampling doesn't recompose the whole topology.
-    val rates = trafficFlow.collectAsStateWithLifecycle()
-    val gap = TopologyCanvasMetrics.COLUMN_GAP_DP.dp
+    val rates by trafficFlow.collectAsStateWithLifecycle()
+    val hasAnyTraffic = rates.any { (iface, stats) -> iface in trackedIfaces && stats.hasTraffic() }
+    val pulsePhase = if (hasAnyTraffic) {
+        val transition = rememberInfiniteTransition(label = "topologyFlow")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(durationMillis = 1800, easing = LinearEasing)),
+            label = "topologyFlowPhase"
+        ).value
+    } else {
+        0f
+    }
+
+    val edgeLabelStrings = buildMap {
+        if (trace != null) {
+            for (edge in trace.second) {
+                put(edge, resolveEdgeLabel(edge))
+            }
+        }
+    }
+
+    val textMeasurer = rememberTextMeasurer()
+    val pathMeasure = remember { PathMeasure() }
+    val measurePos = remember { FloatArray(2) }
+    val measureTan = remember { FloatArray(2) }
+    val pillTextStyle = MaterialTheme.typography.labelSmall.copy(
+        fontWeight = FontWeight.Medium,
+        fontSize = androidx.compose.ui.unit.TextUnit(10f, androidx.compose.ui.unit.TextUnitType.Sp)
+    )
+
     val sidePadding = TopologyCanvasMetrics.SIDE_PADDING_DP.dp
+    val colGap = TopologyCanvasMetrics.COLUMN_GAP_DP.dp
+    val rightCorridorDp = if (orientation == TopologyOrientation.VERTICAL) {
+        TopologyCanvasMetrics.verticalCorridorWidthDp(directLanes.size).dp
+    } else {
+        0.dp
+    }
 
     Box(Modifier.fillMaxWidth().padding(horizontal = sidePadding, vertical = 4.dp)) {
-        Column {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
-                for ((title, _) in layers) {
-                    Text(stringResource(title), Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, color = colors.primary)
+        val drawEdges: DrawScope.() -> Unit = {
+            val pills = mutableListOf<EdgePillPlacement>()
+            for (edge in topology.edges) {
+                val from = anchors.bounds[edge.from] ?: continue
+                val to = anchors.bounds[edge.to] ?: continue
+                val lane = directLanes[edge]
+                val path = Path()
+                var endPoint = Offset.Zero
+                var arrowAngle = 0f
+
+                if (orientation == TopologyOrientation.HORIZONTAL) {
+                    val start = Offset(from.right, from.top + from.height * portFraction(edge, outgoing.getValue(edge.from)))
+                    val end = Offset(to.left, to.top + to.height * portFraction(edge, incoming.getValue(edge.to)))
+                    if (end.x <= start.x) continue
+                    endPoint = end
+                    arrowAngle = 0f
+                    path.moveTo(start.x, start.y)
+                    if (lane != null) {
+                        val turn = colGap.toPx() / 3f
+                        val laneY = lane.dp.toPx()
+                        path.cubicTo(start.x + turn, start.y, start.x + turn, laneY, start.x + 2 * turn, laneY)
+                        path.lineTo(end.x - 2 * turn, laneY)
+                        path.cubicTo(end.x - turn, laneY, end.x - turn, end.y, end.x, end.y)
+                    } else {
+                        val bend = (end.x - start.x) / 2f
+                        path.cubicTo(start.x + bend, start.y, end.x - bend, end.y, end.x, end.y)
+                    }
+                } else if (lane != null) {
+                    val start = Offset(from.right, from.top + from.height * portFraction(edge, outgoing.getValue(edge.from)))
+                    val end = Offset(to.right, to.top + to.height * portFraction(edge, incoming.getValue(edge.to)))
+                    val laneX = (size.width - rightCorridorDp.toPx() + lane.dp.toPx())
+                        .coerceIn(maxOf(from.right, to.right) + 8.dp.toPx(), size.width - 4.dp.toPx())
+                    val turn = 14.dp.toPx()
+                    endPoint = end
+                    arrowAngle = Math.PI.toFloat()
+                    path.moveTo(start.x, start.y)
+                    val cornerY = (start.y + turn).coerceAtMost((start.y + end.y) / 2f)
+                    val bottomY = (end.y - turn).coerceAtLeast(cornerY)
+                    path.cubicTo(start.x + turn, start.y, laneX, start.y, laneX, cornerY)
+                    path.lineTo(laneX, bottomY)
+                    path.cubicTo(laneX, end.y, end.x + turn, end.y, end.x, end.y)
+                } else {
+                    val start = Offset(from.left + from.width * portFraction(edge, outgoing.getValue(edge.from)), from.bottom)
+                    val end = Offset(to.left + to.width * portFraction(edge, incoming.getValue(edge.to)), to.top)
+                    if (end.y <= start.y) continue
+                    val midY = (start.y + end.y) / 2f
+                    endPoint = end
+                    arrowAngle = (Math.PI / 2.0).toFloat()
+                    path.moveTo(start.x, start.y)
+                    path.cubicTo(start.x, midY, end.x, midY, end.x, end.y)
+                }
+
+                val alpha = edgeAlpha.getValue(edge).value
+                val baseColor = palette.edgeColor(edge.style)
+                val color = baseColor.copy(alpha = alpha)
+                val flowEligible = edge.style == TopologyEdgeStyle.SOLID ||
+                    edge.style == TopologyEdgeStyle.CIDR_PASSTHROUGH ||
+                    edge.reason == TopologyEdgeReason.FAILOVER_ACTIVE
+                val edgeActive = flowEligible && (
+                    rates[interfaceByNodeId[edge.to]].hasTraffic() ||
+                        rates[interfaceByNodeId[edge.from]].hasTraffic()
+                    )
+                val focused = trace != null && edge in trace.second
+                val lineWidth = when {
+                    edgeActive || focused -> 2.5.dp
+                    edge.style == TopologyEdgeStyle.WARNING -> 2.25.dp
+                    else -> 1.8.dp
+                }
+                val pathEffect = when (edge.style) {
+                    TopologyEdgeStyle.DASHED -> PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx()))
+                    TopologyEdgeStyle.CIDR_PASSTHROUGH -> PathEffect.dashPathEffect(
+                        floatArrayOf(8.dp.toPx(), 4.dp.toPx(), 2.dp.toPx(), 4.dp.toPx())
+                    )
+                    else -> null
+                }
+                drawPath(
+                    path = path,
+                    color = color,
+                    style = Stroke(width = lineWidth.toPx(), cap = StrokeCap.Round, pathEffect = pathEffect)
+                )
+                drawArrowhead(
+                    tip = endPoint,
+                    angleRad = arrowAngle,
+                    color = color,
+                    lengthPx = 6.5.dp.toPx(),
+                    halfWidthPx = 3.2.dp.toPx()
+                )
+
+                val needMeasure = edgeActive || focused
+                if (needMeasure) {
+                    pathMeasure.setPath(path.asAndroidPath(), false)
+                    val len = pathMeasure.length
+                    if (len > 4f) {
+                        if (edgeActive) {
+                            for (offsetPhase in floatArrayOf(pulsePhase, (pulsePhase + 0.5f) % 1f)) {
+                                if (pathMeasure.getPosTan(len * offsetPhase, measurePos, measureTan)) {
+                                    val dot = Offset(measurePos[0], measurePos[1])
+                                    drawCircle(baseColor.copy(alpha = 0.25f * alpha), radius = 4.6.dp.toPx(), center = dot)
+                                    drawCircle(baseColor.copy(alpha = 0.96f * alpha), radius = 2.2.dp.toPx(), center = dot)
+                                }
+                            }
+                        }
+                        if (focused) {
+                            val label = edgeLabelStrings[edge]
+                            if (!label.isNullOrBlank() && pathMeasure.getPosTan(len * 0.5f, measurePos, measureTan)) {
+                                val measured = textMeasurer.measure(label, style = pillTextStyle)
+                                pills += EdgePillPlacement(
+                                    layoutResult = measured,
+                                    center = Offset(measurePos[0], measurePos[1]),
+                                    borderColor = baseColor.copy(alpha = 0.72f),
+                                    alpha = alpha
+                                )
+                            }
+                        }
+                    }
                 }
             }
-            Spacer(Modifier.height(4.dp))
-            Box(Modifier.fillMaxWidth()) {
-                Canvas(Modifier.matchParentSize().onGloballyPositioned(anchors::placeCanvas)) {
-                    val samples = rates.value
-                    for (edge in topology.edges) {
-                        val from = anchors.bounds[edge.from] ?: continue
-                        val to = anchors.bounds[edge.to] ?: continue
-                        val start = Offset(from.right, from.top + from.height * portFraction(edge, outgoing.getValue(edge.from)))
-                        val end = Offset(to.left, to.top + to.height * portFraction(edge, incoming.getValue(edge.to)))
-                        if (end.x <= start.x) continue
-                        val path = Path().apply { moveTo(start.x, start.y) }
-                        val lane = directLanes[edge]
-                        if (lane != null) {
-                            // Both turns stay in the gaps beside the relay column.
-                            val turn = gap.toPx() / 3f
-                            val laneY = lane.dp.toPx()
-                            path.cubicTo(start.x + turn, start.y, start.x + turn, laneY, start.x + 2 * turn, laneY)
-                            path.lineTo(end.x - 2 * turn, laneY)
-                            path.cubicTo(end.x - turn, laneY, end.x - turn, end.y, end.x, end.y)
-                        } else {
-                            val bend = (end.x - start.x) / 2f
-                            path.cubicTo(start.x + bend, start.y, end.x - bend, end.y, end.x, end.y)
-                        }
-                        val color = when (edge.style) {
-                            TopologyEdgeStyle.SOLID -> colors.primary
-                            TopologyEdgeStyle.DASHED -> colors.outline
-                            TopologyEdgeStyle.WARNING -> colors.tertiary
-                        }.copy(alpha = edgeAlpha.getValue(edge).value)
-                        val active = edge.style == TopologyEdgeStyle.SOLID && samples[egressInterfaces[edge.to]].hasTraffic()
-                        val lineWidth = when {
-                            active || trace != null && edge in trace.second -> 2.5.dp
-                            edge.style == TopologyEdgeStyle.WARNING -> 2.25.dp
-                            else -> 1.75.dp
-                        }
-                        drawPath(
-                            path, color,
-                            style = Stroke(
-                                width = lineWidth.toPx(),
-                                cap = StrokeCap.Round,
-                                pathEffect = if (edge.style == TopologyEdgeStyle.DASHED) {
-                                    PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx()))
-                                } else null
-                            )
+
+            for (pill in pills) {
+                val padX = 4.dp.toPx()
+                val padY = 1.5.dp.toPx()
+                val w = pill.layoutResult.size.width + padX * 2
+                val h = pill.layoutResult.size.height + padY * 2
+                val left = (pill.center.x - w / 2f).coerceIn(2.dp.toPx(), (size.width - w - 2.dp.toPx()).coerceAtLeast(2.dp.toPx()))
+                val top = (pill.center.y - h / 2f).coerceIn(2.dp.toPx(), (size.height - h - 2.dp.toPx()).coerceAtLeast(2.dp.toPx()))
+                val cr = CornerRadius(h / 2f, h / 2f)
+                drawRoundRect(
+                    color = palette.pillBg.copy(alpha = 0.94f * pill.alpha),
+                    topLeft = Offset(left, top),
+                    size = Size(w, h),
+                    cornerRadius = cr
+                )
+                drawRoundRect(
+                    color = pill.borderColor.copy(alpha = pill.alpha),
+                    topLeft = Offset(left, top),
+                    size = Size(w, h),
+                    cornerRadius = cr,
+                    style = Stroke(width = 1.dp.toPx())
+                )
+                drawText(
+                    textLayoutResult = pill.layoutResult,
+                    color = palette.onSurface.copy(alpha = pill.alpha),
+                    topLeft = Offset(left + padX, top + padY)
+                )
+            }
+        }
+
+        if (orientation == TopologyOrientation.HORIZONTAL) {
+            Column {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(colGap)) {
+                    for ((title, _) in layers) {
+                        Text(
+                            stringResource(title),
+                            Modifier.weight(1f),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary
                         )
                     }
                 }
-                Row(
-                    Modifier.fillMaxWidth().padding(top = TopologyCanvasMetrics.laneHeightDp(directLanes.size).dp, bottom = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(gap)
-                ) {
-                    for ((_, nodes) in layers) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            for (node in nodes) {
-                                key(node.id) {
-                                    DisposableEffect(anchors, node.id) { onDispose { anchors.removeNode(node.id) } }
-                                    val alpha by animateFloatAsState(
-                                        targetValue = if (trace == null || node.id in trace.first) 1f else 0.24f,
-                                        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
-                                        label = "topologyNodeAlpha"
-                                    )
-                                    TopologyNodeCard(
+                Spacer(Modifier.height(4.dp))
+                Box(Modifier.fillMaxWidth()) {
+                    Canvas(Modifier.matchParentSize().onGloballyPositioned(anchors::placeCanvas)) { drawEdges() }
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(top = TopologyCanvasMetrics.laneHeightDp(directLanes.size).dp, bottom = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(colGap)
+                    ) {
+                        for ((_, nodes) in layers) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                for (node in nodes) {
+                                    NodeSlot(
                                         node = node,
-                                        reasons = outgoing[node.id].orEmpty().map { it.reason },
+                                        anchors = anchors,
+                                        trace = trace,
+                                        outgoing = outgoing,
+                                        palette = palette,
                                         trafficFlow = trafficFlow,
-                                        testResult = (node as? TopologyNode.Physical)?.channel?.let { testResults[it.id] },
-                                        selected = node.id == selectedNodeId,
-                                        onClick = { onNodeClick(node) },
-                                        modifier = Modifier.fillMaxWidth().alpha(alpha)
-                                            .onGloballyPositioned { anchors.placeNode(node.id, it) }
+                                        healthFlow = healthFlow,
+                                        testResults = testResults,
+                                        selectedNodeId = selectedNodeId,
+                                        onNodeClick = onNodeClick,
+                                        modifier = Modifier.fillMaxWidth()
                                     )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            Box(Modifier.fillMaxWidth()) {
+                Canvas(Modifier.matchParentSize().onGloballyPositioned(anchors::placeCanvas)) { drawEdges() }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(end = rightCorridorDp, bottom = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(TopologyCanvasMetrics.VERTICAL_LAYER_GAP_DP.dp)
+                ) {
+                    for ((title, nodes) in layers) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(title),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                HorizontalDivider(
+                                    modifier = Modifier.weight(1f),
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                                )
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                for (rowNodes in nodes.chunked(2)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        for (node in rowNodes) {
+                                            NodeSlot(
+                                                node = node,
+                                                anchors = anchors,
+                                                trace = trace,
+                                                outgoing = outgoing,
+                                                palette = palette,
+                                                trafficFlow = trafficFlow,
+                                                healthFlow = healthFlow,
+                                                testResults = testResults,
+                                                selectedNodeId = selectedNodeId,
+                                                onNodeClick = onNodeClick,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -378,6 +726,88 @@ private fun TopologyColumns(
             }
         }
     }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun NodeSlot(
+    node: TopologyNode,
+    anchors: TopologyAnchors,
+    trace: Pair<Set<String>, Set<TopologyEdge>>?,
+    outgoing: Map<String, List<TopologyEdge>>,
+    palette: TopologyPalette,
+    trafficFlow: StateFlow<Map<String, ChannelTrafficStats>>,
+    healthFlow: StateFlow<Map<String, ChannelHealthStatus>>,
+    testResults: Map<String, String>,
+    selectedNodeId: String?,
+    onNodeClick: (TopologyNode) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    key(node.id) {
+        DisposableEffect(anchors, node.id) { onDispose { anchors.removeNode(node.id) } }
+        val alpha by animateFloatAsState(
+            targetValue = if (trace == null || node.id in trace.first) 1f else 0.24f,
+            animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+            label = "topologyNodeAlpha"
+        )
+        val testResult = when (node) {
+            is TopologyNode.Physical -> testResults[node.channel.id]
+            is TopologyNode.Vpn -> testResults[node.channel.id]
+            else -> null
+        }
+        TopologyNodeCard(
+            node = node,
+            reasons = outgoing[node.id].orEmpty().map { it.reason },
+            palette = palette,
+            trafficFlow = trafficFlow,
+            healthFlow = healthFlow,
+            testResult = testResult,
+            selected = node.id == selectedNodeId,
+            onClick = { onNodeClick(node) },
+            modifier = modifier
+                .alpha(alpha)
+                .onGloballyPositioned { anchors.placeNode(node.id, it) }
+        )
+    }
+}
+
+private fun DrawScope.drawArrowhead(
+    tip: Offset,
+    angleRad: Float,
+    color: Color,
+    lengthPx: Float,
+    halfWidthPx: Float
+) {
+    val backX = tip.x - lengthPx * cos(angleRad)
+    val backY = tip.y - lengthPx * sin(angleRad)
+    val perpX = -halfWidthPx * sin(angleRad)
+    val perpY = halfWidthPx * cos(angleRad)
+    val arrow = Path().apply {
+        moveTo(tip.x, tip.y)
+        lineTo(backX + perpX, backY + perpY)
+        lineTo(backX - perpX, backY - perpY)
+        close()
+    }
+    drawPath(arrow, color = color)
+}
+
+@Composable
+private fun resolveEdgeLabel(edge: TopologyEdge): String = when (edge.reason) {
+    TopologyEdgeReason.SYSTEM_DEFAULT -> stringResource(R.string.topology_edge_default)
+    TopologyEdgeReason.VPN_DEFAULT -> stringResource(R.string.topology_edge_vpn_default)
+    TopologyEdgeReason.APP_RULE -> stringResource(R.string.topology_edge_app_rule)
+    TopologyEdgeReason.CIDR_PASSTHROUGH -> stringResource(R.string.topology_edge_cidr, edge.badgeCount)
+    TopologyEdgeReason.HOTSPOT_CIDR_PASSTHROUGH -> stringResource(R.string.topology_edge_hotspot_cidr, edge.badgeCount)
+    TopologyEdgeReason.HOTSPOT_ACTIVE -> stringResource(R.string.topology_edge_hotspot_upstream)
+    TopologyEdgeReason.HOTSPOT_CONFIGURED -> stringResource(R.string.topology_edge_configured)
+    TopologyEdgeReason.VPN_REPORTED -> stringResource(R.string.topology_edge_vpn_upstream)
+    TopologyEdgeReason.VPN_CONFIGURED -> stringResource(R.string.topology_edge_pending)
+    TopologyEdgeReason.VPN_RECHECK -> stringResource(R.string.topology_edge_recheck)
+    TopologyEdgeReason.FAILOVER_ACTIVE -> stringResource(R.string.topology_edge_failover)
+    TopologyEdgeReason.POSSIBLE_BYPASS -> stringResource(R.string.topology_edge_bypass)
+    TopologyEdgeReason.PROXY_SELECTED -> stringResource(R.string.topology_edge_proxy_outbound)
+    TopologyEdgeReason.PROXY_DRAFT -> stringResource(R.string.topology_edge_draft)
+    TopologyEdgeReason.OFFLINE -> stringResource(R.string.topology_edge_offline)
 }
 
 private class TopologyAnchors {
@@ -418,36 +848,58 @@ private fun portFraction(edge: TopologyEdge, neighbors: List<TopologyEdge>): Flo
 private fun TopologyNodeCard(
     node: TopologyNode,
     reasons: List<TopologyEdgeReason>,
+    palette: TopologyPalette,
     trafficFlow: StateFlow<Map<String, ChannelTrafficStats>>,
+    healthFlow: StateFlow<Map<String, ChannelHealthStatus>>,
     testResult: String?,
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val offline = node is TopologyNode.Offline
-    val title = topologyNodeTitle(node)
-    val iface = (node as? TopologyNode.Physical)?.channel?.interfaceName
+    val title = topologyCardTitle(node)
+    val iface = when (node) {
+        is TopologyNode.Physical -> node.channel.interfaceName
+        is TopologyNode.Vpn -> node.channel.interfaceName
+        else -> null
+    }
     val active = if (iface == null) false else {
         val activeFlow = remember(iface, trafficFlow) {
             trafficFlow.map { it[iface].hasTraffic() }.distinctUntilChanged()
         }
         activeFlow.collectAsStateWithLifecycle(initialValue = trafficFlow.value[iface].hasTraffic()).value
     }
-    val warning = TopologyEdgeReason.VPN_RECHECK in reasons || TopologyEdgeReason.POSSIBLE_BYPASS in reasons
+    val healthStatus = if (node is TopologyNode.Physical) {
+        val chId = node.channel.id
+        val chIface = node.channel.interfaceName
+        val hFlow = remember(chId, chIface, healthFlow) {
+            healthFlow.map { it[chId] ?: it[chIface] }.distinctUntilChanged()
+        }
+        hFlow.collectAsStateWithLifecycle(initialValue = healthFlow.value[chId] ?: healthFlow.value[chIface]).value
+    } else {
+        null
+    }
+    val warning = TopologyEdgeReason.VPN_RECHECK in reasons ||
+        TopologyEdgeReason.POSSIBLE_BYPASS in reasons ||
+        (node is TopologyNode.Physical && node.activeFailoverTarget != null) ||
+        (node is TopologyNode.Vpn && node.cidrInfo.status == TopologyCidrStatus.GLOBAL_PAUSED)
     val container = when {
         offline -> MaterialTheme.colorScheme.surfaceContainerLow
-        warning -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.52f)
-        node is TopologyNode.Physical && node.channel.isDefault -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+        warning -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.48f)
+        node is TopologyNode.Physical && node.channel.isDefault -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.58f)
+        node is TopologyNode.Vpn && node.channel.isDefault -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
         else -> MaterialTheme.colorScheme.surfaceContainerLow
     }
     val border = when {
         selected -> MaterialTheme.colorScheme.primary
         active -> MaterialTheme.colorScheme.secondary
         offline -> MaterialTheme.colorScheme.outlineVariant
-        warning -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.7f)
+        warning -> palette.warning.copy(alpha = 0.78f)
+        node is TopologyNode.Vpn && node.cidrInfo.status == TopologyCidrStatus.ACTIVE -> palette.cidr.copy(alpha = 0.72f)
         node is TopologyNode.Physical && node.channel.isDefault -> MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
         else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
     }
+
     Surface(
         modifier = modifier
             .alpha(if (offline) 0.68f else 1f)
@@ -463,20 +915,21 @@ private fun TopologyNodeCard(
             } else Modifier),
         shape = MaterialTheme.shapes.large,
         color = container,
-        border = if (offline) null else androidx.compose.foundation.BorderStroke(if (selected || active) 2.dp else 1.dp, border),
+        border = if (offline) null else BorderStroke(if (selected || active) 2.dp else 1.dp, border),
         tonalElevation = 0.dp
     ) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+            verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 Icon(
                     painter = painterResource(nodeIcon(node)),
                     contentDescription = null,
                     tint = when {
                         offline -> MaterialTheme.colorScheme.onSurfaceVariant
-                        warning -> MaterialTheme.colorScheme.tertiary
+                        warning -> palette.warning
+                        node is TopologyNode.Vpn && node.cidrInfo.status == TopologyCidrStatus.ACTIVE -> palette.cidr
                         else -> MaterialTheme.colorScheme.primary
                     },
                     modifier = Modifier.size(16.dp)
@@ -485,34 +938,38 @@ private fun TopologyNodeCard(
                     text = title,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Medium,
-                    maxLines = if (node is TopologyNode.Physical) 1 else 2,
+                    maxLines = if (node is TopologyNode.Physical || node is TopologyNode.Vpn) 1 else 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                if (node is TopologyNode.Physical && node.channel.isDefault) {
-                    Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)) {
-                        Text(
-                            stringResource(R.string.topology_default_badge),
-                            Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1
-                        )
-                    }
-                }
+                NodeHeaderTrail(node = node, healthStatus = healthStatus, palette = palette)
             }
             nodeSubtitle(node, title)?.let { subtitle ->
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = if (node is TopologyNode.Physical) 1 else 2,
+                    maxLines = if (node is TopologyNode.Physical || node is TopologyNode.Vpn) 1 else 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            if (warning) {
+            if (node is TopologyNode.RoutedApps && node.previewAppNames.isNotEmpty()) {
+                Text(
+                    text = node.previewAppNames.joinToString(" · "),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (node is TopologyNode.Vpn) {
+                VpnCidrSummary(node.cidrInfo, palette)
+            }
+            if (warning && node !is TopologyNode.Physical) {
                 val label = if (node is TopologyNode.Vpn) R.string.topology_vpn_recheck else R.string.topology_legend_warning
-                Text(stringResource(label), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
+                if (node !is TopologyNode.Vpn || TopologyEdgeReason.VPN_RECHECK in reasons) {
+                    Text(stringResource(label), style = MaterialTheme.typography.labelSmall, color = palette.warning)
+                }
             }
             if (node is TopologyNode.Vpn && TopologyEdgeReason.VPN_CONFIGURED in reasons) {
                 Text(stringResource(R.string.topology_vpn_pending), style = MaterialTheme.typography.labelSmall)
@@ -520,15 +977,174 @@ private fun TopologyNodeCard(
             if (node is TopologyNode.ProxyApps && node.unmappedCount > 0) {
                 Text(stringResource(R.string.topology_proxy_unmapped_count, node.unmappedCount), style = MaterialTheme.typography.labelSmall)
             }
-            if (node is TopologyNode.Physical) {
-                PhysicalMetrics(node.channel, trafficFlow, testResult)
+            when (node) {
+                is TopologyNode.Physical -> ChannelMetrics(node.channel, trafficFlow, testResult)
+                is TopologyNode.Vpn -> ChannelMetrics(node.channel, trafficFlow, testResult)
+                else -> Unit
             }
         }
     }
 }
 
 @Composable
-private fun PhysicalMetrics(channel: NetworkChannel, trafficFlow: StateFlow<Map<String, ChannelTrafficStats>>, testResult: String?) {
+private fun NodeHeaderTrail(
+    node: TopologyNode,
+    healthStatus: ChannelHealthStatus?,
+    palette: TopologyPalette
+) {
+    when (node) {
+        is TopologyNode.Physical -> {
+            if (healthStatus != null) {
+                val dotColor = when (healthStatus.tier) {
+                    ChannelHealthTier.GOOD -> palette.healthGood
+                    ChannelHealthTier.FAIR -> palette.healthFair
+                    ChannelHealthTier.POOR -> palette.healthPoor
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Box(Modifier.size(6.dp).clip(CircleShape).background(dotColor))
+                    val rttText = if (healthStatus.lastSucceeded && healthStatus.latestRttMs != null) {
+                        stringResource(R.string.topology_health_rtt, healthStatus.latestRttMs)
+                    } else {
+                        stringResource(R.string.topology_health_unreachable)
+                    }
+                    Text(
+                        text = rttText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = dotColor,
+                        maxLines = 1
+                    )
+                }
+            }
+            if (node.activeFailoverTarget != null) {
+                TopologyBadge(
+                    text = stringResource(R.string.topology_failover_active_badge),
+                    containerColor = palette.warning.copy(alpha = 0.16f),
+                    contentColor = palette.warning
+                )
+            } else if (node.channel.isDefault) {
+                TopologyBadge(
+                    text = stringResource(R.string.topology_default_badge),
+                    containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                    contentColor = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+        is TopologyNode.Vpn -> {
+            when (node.slot) {
+                TopologyVpnSlot.PRIMARY -> TopologyBadge(
+                    text = stringResource(R.string.topology_vpn_slot_primary),
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+                TopologyVpnSlot.SECONDARY -> TopologyBadge(
+                    text = stringResource(R.string.topology_vpn_slot_secondary),
+                    containerColor = palette.cidr.copy(alpha = 0.16f),
+                    contentColor = palette.cidr
+                )
+                TopologyVpnSlot.SINGLE -> if (node.channel.isDefault) {
+                    TopologyBadge(
+                        text = stringResource(R.string.topology_default_badge),
+                        containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                        contentColor = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        }
+        is TopologyNode.Hotspot -> {
+            if (node.killSwitchActive) {
+                TopologyBadge(
+                    text = stringResource(R.string.topology_hotspot_kill_switch),
+                    containerColor = palette.warning.copy(alpha = 0.16f),
+                    contentColor = palette.warning
+                )
+            } else if (node.vpnShareActive) {
+                TopologyBadge(
+                    text = stringResource(R.string.topology_hotspot_vpn_share),
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+            }
+        }
+        else -> Unit
+    }
+}
+
+@Composable
+private fun TopologyBadge(text: String, containerColor: Color, contentColor: Color) {
+    Surface(shape = RoundedCornerShape(50), color = containerColor) {
+        Text(
+            text = text,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            style = MaterialTheme.typography.labelSmall,
+            color = contentColor,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun VpnCidrSummary(cidrInfo: TopologyCidrInfo, palette: TopologyPalette) {
+    when (cidrInfo.status) {
+        TopologyCidrStatus.ACTIVE -> {
+            val label = if (cidrInfo.hotspotActive) {
+                stringResource(R.string.topology_vpn_cidr_active_hotspot, cidrInfo.activePrefixCount)
+            } else {
+                stringResource(R.string.topology_vpn_cidr_active, cidrInfo.activePrefixCount)
+            }
+            val detail = buildString {
+                append(label)
+                if (cidrInfo.previewPrefixes.isNotEmpty()) {
+                    append(" · ")
+                    append(cidrInfo.previewPrefixes.joinToString(", "))
+                }
+            }
+            Text(
+                text = detail,
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.cidr,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (cidrInfo.conflictedCount > 0) {
+                Text(
+                    text = stringResource(R.string.topology_vpn_cidr_conflict_note, cidrInfo.conflictedCount),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
+        }
+        TopologyCidrStatus.READY -> {
+            Text(
+                text = stringResource(R.string.topology_vpn_cidr_ready, cidrInfo.activePrefixCount),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        TopologyCidrStatus.GLOBAL_PAUSED -> {
+            Text(
+                text = stringResource(R.string.topology_vpn_cidr_global_paused),
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.warning,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        TopologyCidrStatus.NONE -> Unit
+    }
+}
+
+@Composable
+private fun ChannelMetrics(
+    channel: NetworkChannel,
+    trafficFlow: StateFlow<Map<String, ChannelTrafficStats>>,
+    testResult: String?
+) {
     val address = channel.ipAddress
     if (address != null) {
         Text(
@@ -562,6 +1178,16 @@ private fun PhysicalMetrics(channel: NetworkChannel, trafficFlow: StateFlow<Map<
 }
 
 @Composable
+internal fun topologyCardTitle(node: TopologyNode): String = when (node) {
+    is TopologyNode.Vpn -> {
+        compactVpnOwnerName(node.ownerName)
+            ?: node.channel.vpnAppLabel?.takeIf(String::isNotBlank)
+            ?: topologyNodeTitle(node)
+    }
+    else -> topologyNodeTitle(node)
+}
+
+@Composable
 internal fun topologyNodeTitle(node: TopologyNode): String = when (node) {
     is TopologyNode.DefaultApps -> pluralStringResource(R.plurals.topology_default_apps_count, node.appCount, node.appCount)
     is TopologyNode.RoutedApps -> pluralStringResource(R.plurals.topology_routed_apps_count, node.appCount, node.appCount)
@@ -575,16 +1201,22 @@ internal fun topologyNodeTitle(node: TopologyNode): String = when (node) {
 
 @Composable
 private fun nodeSubtitle(node: TopologyNode, title: String): String? = when (node) {
-    is TopologyNode.DefaultApps -> if (node.vpnCoverageUnknown) stringResource(R.string.topology_vpn_coverage_unknown) else null
+    is TopologyNode.DefaultApps -> when {
+        node.defaultVpnLabel != null -> stringResource(R.string.topology_default_via_vpn, node.defaultVpnLabel)
+        node.vpnCoverageUnknown -> stringResource(R.string.topology_vpn_coverage_unknown)
+        else -> null
+    }
     is TopologyNode.RoutedApps -> node.channel?.let {
         topologyChannelTitle(it)
     } ?: stringResource(R.string.ui_channel_offline_short, NetworkUtils.savedTargetLabel(LocalContext.current, node.target))
     is TopologyNode.Hotspot -> node.iface ?: stringResource(R.string.topology_hotspot_channel_unavailable)
     is TopologyNode.Vpn -> buildList {
-        compactVpnOwnerName(node.ownerName)?.let(::add)
+        val hasOwnerTitle = compactVpnOwnerName(node.ownerName) != null ||
+            !node.channel.vpnAppLabel.isNullOrBlank()
+        if (hasOwnerTitle) add(node.channel.interfaceName)
         node.channel.underlyingIface?.let { add(stringResource(R.string.topology_vpn_reported, it)) }
         if (node.supportsGateway && size < 2) add(stringResource(R.string.topology_vpn_gateway_supported))
-    }.joinToString("\n").ifEmpty { null }
+    }.joinToString(" · ").ifEmpty { null }
     is TopologyNode.ProxyGateway -> if (node.detected) stringResource(R.string.topology_proxy_detected) else null
     is TopologyNode.ProxyApps -> stringResource(R.string.topology_proxy_draft_pending)
     is TopologyNode.Physical -> node.channel.interfaceName.takeUnless { it == title }
@@ -610,34 +1242,40 @@ internal fun topologyChannelTitle(channel: NetworkChannel): String = when (chann
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TopologyLegend(modifier: Modifier = Modifier) {
+private fun TopologyLegend(palette: TopologyPalette, modifier: Modifier = Modifier) {
     FlowRow(
         modifier = modifier
             .clip(MaterialTheme.shapes.medium)
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .padding(horizontal = 8.dp, vertical = 3.dp),
+            .padding(horizontal = 8.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        LegendEntry(MaterialTheme.colorScheme.primary, R.string.topology_legend_solid, dashed = false)
-        LegendEntry(MaterialTheme.colorScheme.outline, R.string.topology_legend_dashed, dashed = true)
-        LegendEntry(MaterialTheme.colorScheme.tertiary, R.string.topology_legend_warning, dashed = false)
+        LegendEntry(palette.solid, R.string.topology_legend_solid, dashed = false, dotDash = false)
+        LegendEntry(palette.cidr, R.string.topology_legend_cidr, dashed = false, dotDash = true)
+        LegendEntry(palette.warning, R.string.topology_legend_alert, dashed = false, dotDash = false)
+        LegendEntry(palette.dashed, R.string.topology_legend_dashed, dashed = true, dotDash = false)
     }
 }
 
 @Composable
-private fun LegendEntry(color: androidx.compose.ui.graphics.Color, label: Int, dashed: Boolean) {
-    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-        Canvas(Modifier.width(18.dp).height(3.dp)) {
+private fun LegendEntry(color: Color, label: Int, dashed: Boolean, dotDash: Boolean) {
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Canvas(Modifier.width(16.dp).height(3.dp)) {
+            val effect = when {
+                dotDash -> PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 2.5.dp.toPx(), 1.8.dp.toPx(), 2.5.dp.toPx()))
+                dashed -> PathEffect.dashPathEffect(floatArrayOf(3.5.dp.toPx(), 2.5.dp.toPx()))
+                else -> null
+            }
             drawLine(
                 color,
                 Offset(0f, center.y),
                 Offset(size.width, center.y),
                 strokeWidth = 2.dp.toPx(),
-                pathEffect = if (dashed) PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx())) else null
+                pathEffect = effect
             )
         }
-        Text(stringResource(label), style = MaterialTheme.typography.labelSmall)
+        Text(stringResource(label), style = MaterialTheme.typography.labelSmall, maxLines = 1)
     }
 }
 

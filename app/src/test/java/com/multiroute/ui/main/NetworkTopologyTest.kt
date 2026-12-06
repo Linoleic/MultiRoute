@@ -321,6 +321,176 @@ class NetworkTopologyTest {
         )
     }
 
+    @Test
+    fun defaultAppsConnectsToPrimaryGlobalVpnAndClearsCoverageUnknown() {
+        val globalVpn = vpn.copy(
+            isDefault = true,
+            vpnOwnerPackage = "com.clash.meta",
+            vpnRoutePrefixes = listOf("0.0.0.0/0", "::/0"),
+            vpnHasDefaultRoute = true
+        )
+        val graph = topology(
+            channels = listOf(wifi.copy(isDefault = false), globalVpn),
+            apps = listOf(app(1)),
+            vpnUpstreams = mapOf(globalVpn.id to VpnUpstreamSnapshot(wifi.id, "FlClash"))
+        )
+        val defaultNode = graph.sources.filterIsInstance<TopologyNode.DefaultApps>().single()
+        val vpnNode = graph.relays.filterIsInstance<TopologyNode.Vpn>().single()
+        assertFalse(defaultNode.vpnCoverageUnknown)
+        assertEquals("FlClash", defaultNode.defaultVpnLabel)
+        assertEquals(
+            TopologyEdge(defaultNode.id, vpnNode.id, TopologyEdgeStyle.SOLID, TopologyEdgeReason.VPN_DEFAULT),
+            graph.edgeFrom(defaultNode)
+        )
+
+        val splitRouteVpn = vpn.copy(
+            isDefault = true,
+            vpnOwnerPackage = "com.clash.meta",
+            vpnRoutePrefixes = listOf("1.0.0.0/8", "128.0.0.0/1"),
+            vpnHasDefaultRoute = false
+        )
+        val splitGraph = topology(
+            channels = listOf(wifi.copy(isDefault = false), splitRouteVpn),
+            apps = listOf(app(1)),
+            vpnUpstreams = mapOf(splitRouteVpn.id to VpnUpstreamSnapshot(wifi.id, "FlClash"))
+        )
+        val splitDefault = splitGraph.sources.filterIsInstance<TopologyNode.DefaultApps>().single()
+        assertFalse(splitDefault.vpnCoverageUnknown)
+        assertEquals(TopologyEdgeReason.VPN_DEFAULT, splitGraph.edgeFrom(splitDefault).reason)
+    }
+
+    @Test
+    fun secondaryVpnCidrPassthroughCreatesCyanEdgesFromDefaultAppsAndHotspot() {
+        val primaryVpn = vpn.copy(
+            isDefault = true,
+            vpnOwnerPackage = "com.clash.meta",
+            vpnRoutePrefixes = listOf("0.0.0.0/0"),
+            vpnHasDefaultRoute = true
+        )
+        val secondaryVpn = channel("tun2").copy(
+            isVpn = true,
+            vpnOwnerUid = 10569,
+            vpnOwnerPackage = "com.tailscale.ipn",
+            underlyingIface = wifi.interfaceName,
+            vpnRoutePrefixes = listOf("100.64.0.0/10", "fd7a:115c:a1e0::/48")
+        )
+        val hotspotDownlink = channel("ap_br_wlan2").copy(isHotspot = true)
+        val hotspotStatus = DualWifiStatus(
+            isHotspotEnabled = true,
+            hotspotIface = hotspotDownlink.interfaceName,
+            hotspotUpstreamActive = wifi.interfaceName
+        )
+        val multiVpn = TopologyMultiVpnConfig(
+            enabled = true,
+            secondaryPackages = setOf("com.tailscale.ipn"),
+            cidrPassthroughPackages = setOf("com.tailscale.ipn"),
+            cidrHotspotPackages = setOf("com.tailscale.ipn")
+        )
+        val graph = buildNetworkTopology(
+            channels = listOf(wifi.copy(isDefault = false), primaryVpn, secondaryVpn, hotspotDownlink),
+            apps = listOf(app(1)),
+            vpnUpstreams = mapOf(
+                primaryVpn.id to VpnUpstreamSnapshot(wifi.id, "FlClash"),
+                secondaryVpn.id to VpnUpstreamSnapshot(wifi.id, "Tailscale")
+            ),
+            hotspotStatus = hotspotStatus,
+            proxyState = ProxyUpstreamUiState(),
+            transparentProxy = null,
+            supportedAndroidVpn = null,
+            multiVpnConfig = multiVpn
+        )
+        val relays = graph.relays.filterIsInstance<TopologyNode.Vpn>().associateBy { it.channel.id }
+        val pNode = relays.getValue(primaryVpn.id)
+        val sNode = relays.getValue(secondaryVpn.id)
+        assertEquals(TopologyVpnSlot.PRIMARY, pNode.slot)
+        assertEquals(TopologyVpnSlot.SECONDARY, sNode.slot)
+        assertEquals(TopologyCidrStatus.ACTIVE, sNode.cidrInfo.status)
+        assertEquals(2, sNode.cidrInfo.activePrefixCount)
+        assertTrue(sNode.cidrInfo.hotspotActive)
+
+        val defaultNode = graph.sources.filterIsInstance<TopologyNode.DefaultApps>().single()
+        val hotspotNode = graph.sources.filterIsInstance<TopologyNode.Hotspot>().single()
+        assertTrue(
+            TopologyEdge(defaultNode.id, sNode.id, TopologyEdgeStyle.CIDR_PASSTHROUGH, TopologyEdgeReason.CIDR_PASSTHROUGH, badgeCount = 2) in graph.edges
+        )
+        assertTrue(
+            TopologyEdge(hotspotNode.id, sNode.id, TopologyEdgeStyle.CIDR_PASSTHROUGH, TopologyEdgeReason.HOTSPOT_CIDR_PASSTHROUGH, badgeCount = 2) in graph.edges
+        )
+    }
+
+    @Test
+    fun secondaryVpnGlobalModePausesCidrPassthroughAndEmitsNoCidrEdge() {
+        val secondaryExitNode = channel("tun2").copy(
+            isVpn = true,
+            vpnOwnerUid = 10569,
+            vpnOwnerPackage = "com.tailscale.ipn",
+            underlyingIface = wifi.interfaceName,
+            vpnRoutePrefixes = listOf("0.0.0.0/0", "100.64.0.0/10"),
+            vpnHasDefaultRoute = true
+        )
+        val graph = buildNetworkTopology(
+            channels = listOf(wifi, secondaryExitNode),
+            apps = listOf(app(1)),
+            vpnUpstreams = mapOf(secondaryExitNode.id to VpnUpstreamSnapshot(wifi.id, "Tailscale")),
+            hotspotStatus = DualWifiStatus(),
+            proxyState = ProxyUpstreamUiState(),
+            transparentProxy = null,
+            supportedAndroidVpn = null,
+            multiVpnConfig = TopologyMultiVpnConfig(
+                enabled = true,
+                secondaryPackages = setOf("com.tailscale.ipn"),
+                cidrPassthroughPackages = setOf("com.tailscale.ipn")
+            )
+        )
+        val sNode = graph.relays.filterIsInstance<TopologyNode.Vpn>().single()
+        assertEquals(TopologyCidrStatus.GLOBAL_PAUSED, sNode.cidrInfo.status)
+        assertFalse(graph.edges.any { it.style == TopologyEdgeStyle.CIDR_PASSTHROUGH })
+    }
+
+    @Test
+    fun activeFailoverEmitsFailoverEdgeAndMarksPhysicalNode() {
+        val graph = buildNetworkTopology(
+            channels = listOf(wifi, cellular),
+            apps = listOf(app(1, wifi.id)),
+            vpnUpstreams = emptyMap(),
+            hotspotStatus = DualWifiStatus(),
+            proxyState = ProxyUpstreamUiState(),
+            transparentProxy = null,
+            supportedAndroidVpn = null,
+            channelBackups = mapOf(wifi.id to cellular.id),
+            activeFailovers = mapOf(wifi.id to cellular.id)
+        )
+        val wifiNode = graph.egresses.filterIsInstance<TopologyNode.Physical>().first { it.channel.id == wifi.id }
+        val cellNode = graph.egresses.filterIsInstance<TopologyNode.Physical>().first { it.channel.id == cellular.id }
+        val routed = graph.sources.filterIsInstance<TopologyNode.RoutedApps>().single()
+        assertEquals(cellular.id, wifiNode.activeFailoverTarget)
+        assertEquals(cellular.id, wifiNode.backupTarget)
+        assertTrue(TopologyEdge(routed.id, wifiNode.id, TopologyEdgeStyle.DASHED, TopologyEdgeReason.OFFLINE) in graph.edges)
+        assertTrue(TopologyEdge(routed.id, cellNode.id, TopologyEdgeStyle.WARNING, TopologyEdgeReason.FAILOVER_ACTIVE) in graph.edges)
+    }
+
+    @Test
+    fun routedAppsPreviewsSmallAppGroupNames() {
+        val small = listOf(app(2, wifi.id), app(1, wifi.id))
+        val smallGraph = topology(channels = listOf(wifi), apps = small)
+        val smallNode = smallGraph.sources.filterIsInstance<TopologyNode.RoutedApps>().single()
+        assertEquals(listOf("App 1", "App 2"), smallNode.previewAppNames)
+
+        val large = (1..4).map { app(it, wifi.id) }
+        val largeGraph = topology(channels = listOf(wifi), apps = large)
+        val largeNode = largeGraph.sources.filterIsInstance<TopologyNode.RoutedApps>().single()
+        assertTrue(largeNode.previewAppNames.isEmpty())
+    }
+
+    @Test
+    fun verticalCorridorMetricsScaleWithDirectEdgeCount() {
+        assertEquals(0, TopologyCanvasMetrics.verticalCorridorWidthDp(0))
+        val offsets = (0 until 4).map(TopologyCanvasMetrics::verticalLaneOffsetDp)
+        assertEquals(4, offsets.toSet().size)
+        assertTrue(offsets.first() > 0)
+        assertTrue(offsets.last() < TopologyCanvasMetrics.verticalCorridorWidthDp(4))
+    }
+
     private fun channel(iface: String) = NetworkChannel(iface, iface, "WLAN", iface, ipAddress = null)
 
     private fun app(index: Int, target: String = CHANNEL_DEFAULT) = AppItem(

@@ -102,6 +102,7 @@ fun ChannelsTab(
     var viewMode by rememberSaveable { mutableStateOf(ChannelViewMode.LIST) }
     var showTopologyDetail by rememberSaveable { mutableStateOf(false) }
     var selectedTopologyNodeId by rememberSaveable { mutableStateOf<String?>(null) }
+    var topologyOrientationOverride by rememberSaveable { mutableStateOf<String?>(null) }
     var vpnForPicker by remember { mutableStateOf<NetworkChannel?>(null) }
     var showProxyPicker by rememberSaveable { mutableStateOf(false) }
     var showProxySetup by rememberSaveable { mutableStateOf(false) }
@@ -117,6 +118,7 @@ fun ChannelsTab(
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val dualPane = maxWidth >= RoutingDimensions.dualPaneMinWidth
+        val wideTopologyLayout = maxWidth >= 600.dp
         val dockTopologyDetail = maxWidth >= RoutingDimensions.dualPaneMinWidth + 360.dp
         val leftPaneWidth = RoutingDimensions.dualPaneLeftWidth(
             availableWidth = maxWidth,
@@ -423,11 +425,45 @@ fun ChannelsTab(
                         val upstreamSnapshots = vpnUpstreams.mapValues { (_, upstream) ->
                             VpnUpstreamSnapshot(upstream.effectiveTarget, upstream.ownerName)
                         }
-                        val topology = remember(channels, apps, effectiveTargets, upstreamSnapshots, hotspot, hotspotState.vpnShareActiveIface, proxyState, diagnostics, compatibleVpn) {
+                        val multiVpnConfig = remember(
+                            uiState.isMultiVpnEnabled,
+                            uiState.multiVpnSecondaryPackages,
+                            uiState.multiVpnCidrPassthroughPackages,
+                            uiState.multiVpnCidrHotspotPackages,
+                            uiState.multiVpnCidrOverrides
+                        ) {
+                            TopologyMultiVpnConfig(
+                                enabled = uiState.isMultiVpnEnabled,
+                                secondaryPackages = uiState.multiVpnSecondaryPackages,
+                                cidrPassthroughPackages = uiState.multiVpnCidrPassthroughPackages,
+                                cidrHotspotPackages = uiState.multiVpnCidrHotspotPackages,
+                                cidrOverrides = uiState.multiVpnCidrOverrides
+                            )
+                        }
+                        val topology = remember(
+                            channels, apps, effectiveTargets, upstreamSnapshots, hotspot,
+                            hotspotState.vpnShareActiveIface, hotspotState.vpnKillSwitchActive,
+                            proxyState, diagnostics, compatibleVpn, multiVpnConfig,
+                            uiState.channelBackups, uiState.activeFailovers
+                        ) {
                             buildNetworkTopology(
                                 channels, apps, upstreamSnapshots, hotspot, proxyState, diagnostics, compatibleVpn, effectiveTargets,
-                                hotspotVpnShareIface = hotspotState.vpnShareActiveIface
+                                hotspotVpnShareIface = hotspotState.vpnShareActiveIface,
+                                multiVpnConfig = multiVpnConfig,
+                                hotspotKillSwitchActive = hotspotState.vpnKillSwitchActive,
+                                channelBackups = uiState.channelBackups,
+                                activeFailovers = uiState.activeFailovers
                             )
+                        }
+                        val defaultOrientation = if (wideTopologyLayout) {
+                            TopologyOrientation.HORIZONTAL
+                        } else {
+                            TopologyOrientation.VERTICAL
+                        }
+                        val topologyOrientation = when (topologyOrientationOverride) {
+                            "VERTICAL" -> TopologyOrientation.VERTICAL
+                            "HORIZONTAL" -> TopologyOrientation.HORIZONTAL
+                            else -> defaultOrientation
                         }
                         val selectedNode = remember(topology, selectedTopologyNodeId, channels.isNotEmpty(), hotspot.isHotspotEnabled) {
                             if (channels.isEmpty() && !hotspot.isHotspotEnabled) null
@@ -449,7 +485,16 @@ fun ChannelsTab(
                             NetworkTopologyView(
                                 topology = topology,
                                 trafficFlow = viewModel.channelTraffic,
+                                healthFlow = viewModel.channelHealth,
                                 testResults = uiState.testResults,
+                                orientation = topologyOrientation,
+                                onToggleOrientation = {
+                                    topologyOrientationOverride = if (topologyOrientation == TopologyOrientation.VERTICAL) {
+                                        "HORIZONTAL"
+                                    } else {
+                                        "VERTICAL"
+                                    }
+                                },
                                 selectedNodeId = selectedNode?.id,
                                 onClearSelection = { selectedTopologyNodeId = null },
                                 modifier = Modifier.weight(1f),
@@ -486,6 +531,9 @@ fun ChannelsTab(
                                     TopologyShortcut(R.string.topology_action_vpn_upstream, vpnUpstreams[selectedNode.channel.id]?.canEdit == true) {
                                         vpnForPicker = selectedNode.channel
                                     },
+                                    TopologyShortcut(R.string.topology_action_test, !uiState.isTesting && !uiState.isTestingSingleChannel) {
+                                        viewModel.testSingleChannel(selectedNode.channel)
+                                    },
                                     TopologyShortcut(R.string.topology_action_details) { inspectChannel(selectedNode.channel) }
                                 )
                                 is TopologyNode.ProxyGateway -> buildList {
@@ -512,7 +560,13 @@ fun ChannelsTab(
                                 })
                                 is TopologyNode.Offline -> emptyList()
                             }
-                            TopologyActionBar(selectedNode, shortcuts, wide = dualPane, onDismiss = { selectedTopologyNodeId = null })
+                            TopologyActionBar(
+                                node = selectedNode,
+                                topology = topology,
+                                shortcuts = shortcuts,
+                                wide = dualPane,
+                                onDismiss = { selectedTopologyNodeId = null }
+                            )
                         }
                     }
                     }
@@ -640,13 +694,32 @@ private data class TopologyShortcut(val label: Int, val enabled: Boolean = true,
 @Composable
 private fun TopologyActionBar(
     node: TopologyNode,
+    topology: NetworkTopology,
     shortcuts: List<TopologyShortcut>,
     wide: Boolean,
     onDismiss: () -> Unit
 ) {
-    val title = topologyNodeTitle(node)
+    val title = topologyCardTitle(node)
     val target = (node as? TopologyNode.RoutedApps)?.channel?.let { topologyChannelTitle(it) }
     val summary = if (target == null) title else stringResource(R.string.topology_action_summary, title, target)
+    val allNodes = remember(topology) {
+        (topology.sources + topology.relays + topology.egresses).associateBy { it.id }
+    }
+    val upstreamNames = topology.edges.filter { it.to == node.id }
+        .mapNotNull { allNodes[it.from]?.let { src -> topologyCardTitle(src) } }
+        .distinct()
+    val downstreamNames = topology.edges.filter { it.from == node.id }
+        .mapNotNull { allNodes[it.to]?.let { dst -> topologyCardTitle(dst) } }
+        .distinct()
+    val pathDetail = when {
+        upstreamNames.isNotEmpty() && downstreamNames.isNotEmpty() ->
+            stringResource(R.string.topology_path_chain, upstreamNames.joinToString(" · "), downstreamNames.joinToString(" · "))
+        upstreamNames.isNotEmpty() ->
+            stringResource(R.string.topology_path_upstream, upstreamNames.joinToString(" · "))
+        downstreamNames.isNotEmpty() ->
+            stringResource(R.string.topology_path_downstream, downstreamNames.joinToString(" · "))
+        else -> null
+    }
     val actions: @Composable () -> Unit = {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End)) {
             for (shortcut in shortcuts) {
@@ -667,15 +740,37 @@ private fun TopologyActionBar(
         color = MaterialTheme.colorScheme.surfaceContainerHigh
     ) {
         if (wide || shortcuts.size <= 1) {
-            Row(Modifier.padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(summary, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Row(Modifier.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(summary, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (pathDetail != null) {
+                        Text(
+                            pathDetail,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
                 actions()
                 close()
             }
         } else {
-            Column(Modifier.padding(horizontal = 8.dp)) {
+            Column(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(summary, Modifier.weight(1f).padding(start = 4.dp), style = MaterialTheme.typography.titleSmall)
+                    Column(Modifier.weight(1f).padding(start = 4.dp)) {
+                        Text(summary, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (pathDetail != null) {
+                            Text(
+                                pathDetail,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                     close()
                 }
                 actions()
