@@ -653,4 +653,30 @@ class RouteRuleBuilderTest {
             )
         )
     }
+
+    @Test
+    fun testVpnCidrPassthroughCommandsAndFullSyncCleanup() {
+        val targets = listOf(
+            VpnIntranetPassthroughPolicy.VpnPassthroughTarget(
+                interfaceName = "tun2",
+                ownerPackage = "com.tailscale.ipn",
+                ownerUid = 10569,
+                prefixes = listOf("100.67.4.106/32", "fd7a:115c:a1e0::/48", "fe80::/64")
+            )
+        )
+        val cmds = RouteRuleBuilder.buildVpnCidrPassthroughCommands(targets).joinToString("\n")
+        assertTrue(cmds.contains("/system/bin/ip rule add iif lo uidrange 0-10568 to 100.67.4.106/32 lookup tun2 pref 12900;"))
+        assertTrue(cmds.contains("/system/bin/ip rule add iif lo uidrange 10570-${VpnIntranetPassthroughPolicy.MAX_UID_RANGE} to 100.67.4.106/32 lookup tun2 pref 12900;"))
+        assertTrue(cmds.contains("/system/bin/ip -6 rule add iif lo uidrange 0-10568 to fd7a:115c:a1e0::/48 lookup tun2 pref 12900;"))
+        assertFalse(cmds.contains("fe80::/64"))
+
+        val script = RouteRuleBuilder.buildFullSyncScript(
+            channelToUidsMap = emptyMap(),
+            vpnInterfaces = setOf("tun0", "tun2"),
+            vpnCidrTargets = targets
+        )
+        assertTrue(script.contains("rule del pref 12900"))
+        assertTrue(script.contains("ip -6 rule del pref 12900"))
+        assertTrue(script.contains("to 100.67.4.106/32 lookup tun2 pref 12900;"))
+    }
 }

@@ -403,13 +403,74 @@ internal class RouteSyncCoordinator(
             .values
             .filter { !it.blocked }
             .map { it.routeTarget }
+        val vpnCidrWatch = if (RouteConfigProvider.isMultiVpnEnabled(context) &&
+            RouteConfigProvider.getMultiVpnCidrPassthroughPackages(context).isNotEmpty()
+        ) {
+            listOf(RouteRuleBuilder.VPN_CIDR_WATCH_SENTINEL)
+        } else {
+            emptyList()
+        }
         return (baseUidRules.filterKeys(RouteRuleBuilder::isValidUid).values +
             scenarioTargets +
             backupMap.values +
             listOf(hotspotSettings.vpnShareTarget) +
-            hotspotClientTargets)
+            hotspotClientTargets +
+            vpnCidrWatch)
             .filter(RouteRuleBuilder::isValidInterfaceName)
             .toSortedSet()
+    }
+
+    private fun resolveVpnCidrPassthroughTargets(
+        context: Context,
+        vpnChannels: Map<String, com.multiroute.model.NetworkChannel>
+    ): List<VpnIntranetPassthroughPolicy.VpnPassthroughTarget> {
+        if (!RouteConfigProvider.isMultiVpnEnabled(context) || ScenarioStore.isRoutingPaused(context)) {
+            return emptyList()
+        }
+        val eligiblePackages = RouteConfigProvider.getMultiVpnSecondaryPackages(context) intersect
+            RouteConfigProvider.getMultiVpnCidrPassthroughPackages(context)
+        if (eligiblePackages.isEmpty() || vpnChannels.isEmpty()) return emptyList()
+
+        val targets = mutableListOf<VpnIntranetPassthroughPolicy.VpnPassthroughTarget>()
+        for ((iface, ch) in vpnChannels.toSortedMap()) {
+            val ownerPkg = ch.vpnOwnerPackage ?: continue
+            if (ownerPkg !in eligiblePackages) continue
+            if (!RouteRuleBuilder.isValidUid(ch.vpnOwnerUid)) continue
+
+            val routes = if (ch.vpnRoutePrefixes.isNotEmpty()) {
+                ch.vpnRoutePrefixes
+            } else {
+                val v4 = VpnIntranetPassthroughPolicy.parseShellRouteTable(
+                    shell.executeShellWithOutput("/system/bin/ip -4 route show table $iface 2>/dev/null", timeoutSeconds = 2),
+                    ipv6 = false
+                )
+                val v6 = VpnIntranetPassthroughPolicy.parseShellRouteTable(
+                    shell.executeShellWithOutput("/system/bin/ip -6 route show table $iface 2>/dev/null", timeoutSeconds = 2),
+                    ipv6 = true
+                )
+                v4 + v6
+            }
+            val assessment = VpnIntranetPassthroughPolicy.assessRoutes(
+                routes = routes,
+                dnsServers = ch.dnsServers,
+                linkAddresses = ch.allIpAddresses
+            )
+            if (assessment.isGlobalVpn) {
+                Log.w(TAG, "Skipping CIDR passthrough for $iface ($ownerPkg): global route detected")
+                continue
+            }
+            if (assessment.isEligibleForPassthrough) {
+                targets.add(
+                    VpnIntranetPassthroughPolicy.VpnPassthroughTarget(
+                        interfaceName = iface,
+                        ownerPackage = ownerPkg,
+                        ownerUid = ch.vpnOwnerUid,
+                        prefixes = assessment.prefixes
+                    )
+                )
+            }
+        }
+        return targets
     }
 
     private fun writeConfiguredRouteInterfaces(configuredInterfaces: java.util.SortedSet<String>) {
@@ -447,6 +508,14 @@ internal class RouteSyncCoordinator(
         val scenario = resolveScenarioProfile(context, baseUidRules, profiles)
         val runtimeChannels = NetworkUtils.getActiveChannels(context)
         val vpnChannels = runtimeChannels.filter { it.isVpn }.associateBy { it.interfaceName }
+        val vpnCidrTargets = resolveVpnCidrPassthroughTargets(context, vpnChannels)
+        if (vpnCidrTargets.isNotEmpty()) {
+            Log.i(
+                TAG,
+                "Secondary VPN CIDR passthrough: " +
+                    vpnCidrTargets.joinToString { "${it.interfaceName}(${it.ownerPackage})=${it.prefixes.size} prefixes" }
+            )
+        }
         val simInterfaces = runtimeChannels.filter { CellularTargets.isSim(it.id) }
             .groupBy({ it.id }, { it.interfaceName })
         val rawEffectiveRules = scenario.effectiveRules
@@ -533,16 +602,26 @@ internal class RouteSyncCoordinator(
         if (!hasAnyConfiguredTargets || candidateChannels.isEmpty()) {
             _activeFailoverMap.value = emptyMap()
             val slaGuardVpns = if (ScenarioStore.isRoutingPaused(context)) emptySet() else vpnChannels.keys
+            val syncScript = RouteRuleBuilder.buildFullSyncScript(
+                emptyMap(),
+                vpnInterfaces = slaGuardVpns,
+                vpnCidrTargets = vpnCidrTargets
+            )
             val success = shell.executeCommand(
-                RouteRuleBuilder.buildFullSyncScript(emptyMap(), vpnInterfaces = slaGuardVpns),
+                syncScript,
                 timeoutSeconds = RULE_SCRIPT_TIMEOUT_SECONDS
             )
             syncStatsAccounting(context, emptyList(), emptyList())
             if (!success || !updateRuleCache(context, emptyMap())) return false
             syncCellularPreferredUids(context, emptySet())
-            val removed = shell.executeCommand("rm -f /data/adb/service.d/00-multiroute-restore.sh")
+            val bootOk = if (vpnCidrTargets.isNotEmpty()) {
+                val cidrIfaces = vpnCidrTargets.map { it.interfaceName }.toSet()
+                updateBootRestoreScript(syncScript, cidrIfaces, cidrIfaces)
+            } else {
+                shell.executeCommand("rm -f /data/adb/service.d/00-multiroute-restore.sh")
+            }
             notifyRouteRulesChanged(context)
-            return removed
+            return bootOk
         }
 
         val splitVpnInterfaces = vpnChannels.filterValues { it.vpnOwnerUid > 0 }.keys
@@ -616,7 +695,8 @@ internal class RouteSyncCoordinator(
             connectedPrefixes,
             channelResolvers = channelResolvers,
             vpnInterfaces = vpnChannels.keys,
-            dnsExcludedUids = vpnOwnerUids
+            dnsExcludedUids = vpnOwnerUids,
+            vpnCidrTargets = vpnCidrTargets
         )
         val success = shell.executeCommand(script, timeoutSeconds = RULE_SCRIPT_TIMEOUT_SECONDS)
 
@@ -631,10 +711,17 @@ internal class RouteSyncCoordinator(
                 uids.filterNot { it in dynamicUids }
             }.filterValues { it.isNotEmpty() }
             val bootScript = RouteRuleBuilder.buildFullSyncScript(
-                bootChannels, connectedPrefixes, vpnInterfaces = vpnChannels.keys
+                bootChannels,
+                connectedPrefixes,
+                vpnInterfaces = vpnChannels.keys,
+                vpnCidrTargets = vpnCidrTargets
             )
-            val bootSaved = if (bootChannels.isEmpty()) shell.executeCommand("rm -f /data/adb/service.d/00-multiroute-restore.sh")
-            else updateBootRestoreScript(bootScript, bootChannels.keys, splitVpnInterfaces)
+            val cidrIfaces = vpnCidrTargets.map { it.interfaceName }.toSet()
+            val bootSaved = if (bootChannels.isEmpty() && cidrIfaces.isEmpty()) {
+                shell.executeCommand("rm -f /data/adb/service.d/00-multiroute-restore.sh")
+            } else {
+                updateBootRestoreScript(bootScript, bootChannels.keys + cidrIfaces, splitVpnInterfaces + cidrIfaces)
+            }
             if (activeChannelMap.isEmpty()) {
                 if (!updateRuleCache(context, emptyMap())) return false
                 Log.w(TAG, "All configured channels are offline; kernel rules cleared, boot script updated with current targets")

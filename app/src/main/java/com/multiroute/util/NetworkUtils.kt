@@ -429,6 +429,27 @@ object NetworkUtils {
             val isDefault = (network == activeDefault)
             val isValidated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
 
+            val vpnRoutes = if (isVpn) {
+                link.routes.mapNotNull { route ->
+                    val nonUnicast = android.os.Build.VERSION.SDK_INT >= 33 &&
+                        route.type != android.net.RouteInfo.RTN_UNICAST
+                    val desc = route.toString()
+                    if (nonUnicast ||
+                        desc.contains("unreachable", ignoreCase = true) ||
+                        desc.contains("throw", ignoreCase = true) ||
+                        desc.contains("prohibit", ignoreCase = true) ||
+                        desc.contains("blackhole", ignoreCase = true)
+                    ) {
+                        null
+                    } else {
+                        route.destination.toString()
+                    }
+                }.distinct()
+            } else {
+                emptyList()
+            }
+            val vpnHasDefault = vpnRoutes.any { it == "0.0.0.0/0" || it == "::/0" }
+
             result.add(
                 NetworkChannel(
                     id = iface,
@@ -465,7 +486,9 @@ object NetworkUtils {
                         }
                     } else {
                         null
-                    }
+                    },
+                    vpnRoutePrefixes = vpnRoutes,
+                    vpnHasDefaultRoute = vpnHasDefault
                 )
             )
         }
@@ -518,11 +541,16 @@ object NetworkUtils {
             } ?: vpnMap[ch.interfaceName]?.ownerPackage ?: continue
             val label = runCatching {
                 pm.getApplicationLabel(pm.getApplicationInfo(ownerPkg, 0)).toString().trim()
-            }.getOrNull()?.takeIf { it.isNotEmpty() } ?: continue
-            result[i] = ch.copy(
-                vpnAppLabel = label,
-                shortName = context.getString(com.multiroute.R.string.transport_vpn_named, label, ch.interfaceName)
-            )
+            }.getOrNull()?.takeIf { it.isNotEmpty() }
+            result[i] = if (label != null) {
+                ch.copy(
+                    vpnOwnerPackage = ownerPkg,
+                    vpnAppLabel = label,
+                    shortName = context.getString(com.multiroute.R.string.transport_vpn_named, label, ch.interfaceName)
+                )
+            } else {
+                ch.copy(vpnOwnerPackage = ownerPkg)
+            }
         }
 
         val synced = ensureHotspotChannel(result, hotspotInfo) { info ->

@@ -10,9 +10,11 @@ object RouteRuleBuilder {
     private val SAFE_IPV6_PREFIX_REGEX = Regex("""^[0-9a-fA-F:]+/(?:[0-9]|[1-9][0-9]|1[0-2][0-8])$""")
 
     const val DEFAULT_RULE_PREF = 14500
+    const val VPN_CIDR_PASSTHROUGH_PREF = 12900
     const val DNS_MARK_PREF = 12800
     const val LEGACY_DNS_MARK_PREF = 14450
     const val LAN_BYPASS_PREF = 14400
+    const val VPN_CIDR_WATCH_SENTINEL = "vpn_cidr_watch"
     const val BOOT_LOG_PATH = "/data/adb/multiroute/last_boot_sync.log"
 
     /**
@@ -108,7 +110,13 @@ object RouteRuleBuilder {
      * Builds cleanup commands for routing rules at specified preference levels.
      */
     fun buildCleanupCommands(
-        prefs: List<Int> = listOf(DEFAULT_RULE_PREF, LAN_BYPASS_PREF, DNS_MARK_PREF, LEGACY_DNS_MARK_PREF)
+        prefs: List<Int> = listOf(
+            DEFAULT_RULE_PREF,
+            VPN_CIDR_PASSTHROUGH_PREF,
+            LAN_BYPASS_PREF,
+            DNS_MARK_PREF,
+            LEGACY_DNS_MARK_PREF
+        )
     ): List<String> {
         val commands = mutableListOf<String>()
         for (pref in prefs) {
@@ -191,6 +199,41 @@ object RouteRuleBuilder {
     }
 
     /**
+     * Builds high-priority destination-prefix (`to <prefix>`) passthrough rules for non-global
+     * secondary VPNs so all apps (excluding the VPN's own owner UID to prevent loopback) can reach
+     * intranet targets while continuing to use their primary VPN or default network for Internet traffic.
+     */
+    fun buildVpnCidrPassthroughCommands(
+        targets: List<VpnIntranetPassthroughPolicy.VpnPassthroughTarget>,
+        pref: Int = VPN_CIDR_PASSTHROUGH_PREF
+    ): List<String> {
+        if (targets.isEmpty()) return emptyList()
+        val commands = mutableListOf<String>()
+        for (target in targets.sortedBy { it.interfaceName }) {
+            if (!isValidInterfaceName(target.interfaceName)) continue
+            val uidRanges = VpnIntranetPassthroughPolicy.buildExcludedOwnerUidRanges(target.ownerUid)
+            if (uidRanges.isEmpty()) continue
+            val prefixes = target.prefixes
+                .asSequence()
+                .mapNotNull(VpnIntranetPassthroughPolicy::normalizePrefix)
+                .filter { !isLinkLocalIpv6Prefix(it) }
+                .distinct()
+                .sortedWith(compareBy<String>({ ':' in it }, { it }))
+                .toList()
+            for (prefix in prefixes) {
+                val ipCmd = if (':' in prefix) "$IP_BIN -6" else IP_BIN
+                for (range in uidRanges) {
+                    commands.add(
+                        "$ipCmd rule add iif lo uidrange ${range.first}-${range.last} " +
+                            "to $prefix lookup ${target.interfaceName} pref $pref;"
+                    )
+                }
+            }
+        }
+        return commands
+    }
+
+    /**
      * Generates a single script string to synchronize kernel policy routing rules.
      */
     fun buildFullSyncScript(
@@ -201,10 +244,17 @@ object RouteRuleBuilder {
         channelResolvers: Map<String, List<String>> = emptyMap(),
         vpnInterfaces: Set<String> = emptySet(),
         dnsExcludedUids: Set<Int> = emptySet(),
-        dnsMarkPref: Int = DNS_MARK_PREF
+        dnsMarkPref: Int = DNS_MARK_PREF,
+        vpnCidrTargets: List<VpnIntranetPassthroughPolicy.VpnPassthroughTarget> = emptyList(),
+        vpnCidrPref: Int = VPN_CIDR_PASSTHROUGH_PREF
     ): String {
         val commands = mutableListOf<String>()
-        commands.addAll(buildCleanupCommands(listOf(pref, lanBypassPref, dnsMarkPref, LEGACY_DNS_MARK_PREF).distinct()))
+        commands.addAll(
+            buildCleanupCommands(
+                listOf(pref, vpnCidrPref, lanBypassPref, dnsMarkPref, LEGACY_DNS_MARK_PREF).distinct()
+            )
+        )
+        commands.addAll(buildVpnCidrPassthroughCommands(vpnCidrTargets, vpnCidrPref))
 
         val uidCmds = buildUidRoutingCommands(channelToUidsMap, pref, vpnInterfaces)
         if (uidCmds.isNotEmpty()) {

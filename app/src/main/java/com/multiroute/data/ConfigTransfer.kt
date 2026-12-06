@@ -97,6 +97,7 @@ object ConfigTransfer {
         root.put("scenarios", scenariosJson)
         val channelBackups = RouteConfigProvider.getChannelBackupMap(context)
         val multiVpnPackages = RouteConfigProvider.getMultiVpnSecondaryPackages(context)
+        val multiVpnCidrPackages = RouteConfigProvider.getMultiVpnCidrPassthroughPackages(context)
         val vpnHidePackages = RouteConfigProvider.getVpnHidePackages(context)
         val settingsObj = JSONObject()
             .put("dnsFollowsChannel", RouteConfigProvider.isDnsFollowsChannel(context))
@@ -111,6 +112,9 @@ object ConfigTransfer {
             .put("vpnHideEnabled", RouteConfigProvider.isVpnHideEnabled(context))
         if (multiVpnPackages.isNotEmpty()) {
             settingsObj.put("multiVpnSecondaryPackages", JSONArray(multiVpnPackages.sorted()))
+        }
+        if (multiVpnCidrPackages.isNotEmpty()) {
+            settingsObj.put("multiVpnCidrPassthroughPackages", JSONArray(multiVpnCidrPackages.sorted()))
         }
         if (vpnHidePackages.isNotEmpty()) {
             settingsObj.put("vpnHidePackages", JSONArray(vpnHidePackages.sorted()))
@@ -210,6 +214,13 @@ object ConfigTransfer {
                     .filter(com.multiroute.hook.MultiVpnPolicy::isValidPackageName)
                     .toSortedSet()
                 values[RouteConfigProvider.KEY_MULTI_VPN_SECONDARY_PACKAGES] = pkgs
+            }
+            if (s.has("multiVpnCidrPassthroughPackages")) {
+                val pkgs = s.stringArray("multiVpnCidrPassthroughPackages")
+                    .map { it.trim() }
+                    .filter(com.multiroute.hook.MultiVpnPolicy::isValidPackageName)
+                    .toSortedSet()
+                values[RouteConfigProvider.KEY_MULTI_VPN_CIDR_PASSTHROUGH_PACKAGES] = pkgs
             }
             if (s.has("vpnHidePackages")) {
                 val pkgs = s.stringArray("vpnHidePackages")
@@ -445,6 +456,7 @@ object ConfigTransfer {
             if (Section.ROUTING in sections) {
                 SuHelper.syncMultiVpnConfig(context)
                 SuHelper.syncVpnHideConfig(context)
+                SuHelper.syncAllRouteRules(context)
             }
             val importedTargets = (if (Section.ASSIGNMENTS in sections) doc.assignments.values else emptyList()) +
                 (if (Section.SCENARIOS in sections) doc.profiles.flatMap { it.overrides.values } else emptyList()) +

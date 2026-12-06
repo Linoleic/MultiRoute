@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Test
 
@@ -374,5 +375,21 @@ class ConfigTransferTest {
                 .put("clientPolicies", JSONObject().put("not-a-mac", JSONObject().put("blocked", true).put("routeTarget", "default").put("alias", "")))
         )
         assertNull(ConfigTransfer.parse(badMac.toString()))
+    }
+
+    @Test
+    fun parseHandlesMultiVpnCidrPassthroughPackages() {
+        val doc = document(3).put(
+            "settings",
+            JSONObject()
+                .put("multiVpnEnabled", true)
+                .put("multiVpnSecondaryPackages", JSONArray(listOf("com.tailscale.ipn")))
+                .put("multiVpnCidrPassthroughPackages", JSONArray(listOf("com.tailscale.ipn", "bad pkg!")))
+        )
+        val parsed = ConfigTransfer.parse(doc.toString())!!
+        val routingSettings = parsed.rulesSettings[ConfigTransfer.Section.ROUTING]!!
+        @Suppress("UNCHECKED_CAST")
+        val cidrPkgs = routingSettings[RouteConfigProvider.KEY_MULTI_VPN_CIDR_PASSTHROUGH_PACKAGES] as Set<String>
+        assertEquals(setOf("com.tailscale.ipn"), cidrPkgs)
     }
 }

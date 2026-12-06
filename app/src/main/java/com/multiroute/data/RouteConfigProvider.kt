@@ -98,6 +98,7 @@ class RouteConfigProvider : ContentProvider() {
         const val KEY_TRAFFIC_BG_SNAPSHOT = "traffic_bg_snapshot_enabled"
         const val KEY_MULTI_VPN_ENABLED = "multi_vpn_enabled"
         const val KEY_MULTI_VPN_SECONDARY_PACKAGES = "multi_vpn_secondary_packages"
+        const val KEY_MULTI_VPN_CIDR_PASSTHROUGH_PACKAGES = "multi_vpn_cidr_passthrough_packages"
         const val KEY_VPN_HIDE_ENABLED = "vpn_hide_enabled"
         const val KEY_VPN_HIDE_PACKAGES = "vpn_hide_packages"
 
@@ -126,6 +127,24 @@ class RouteConfigProvider : ContentProvider() {
                 .toSortedSet()
             context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit()
                 .putStringSet(KEY_MULTI_VPN_SECONDARY_PACKAGES, sanitized)
+                .apply()
+        }
+
+        fun getMultiVpnCidrPassthroughPackages(context: Context): Set<String> {
+            val raw = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                .getStringSet(KEY_MULTI_VPN_CIDR_PASSTHROUGH_PACKAGES, emptySet())
+                .orEmpty()
+            return raw.map { it.trim() }
+                .filter(com.multiroute.hook.MultiVpnPolicy::isValidPackageName)
+                .toSortedSet()
+        }
+
+        fun setMultiVpnCidrPassthroughPackages(context: Context, packages: Set<String>) {
+            val sanitized = packages.map { it.trim() }
+                .filter(com.multiroute.hook.MultiVpnPolicy::isValidPackageName)
+                .toSortedSet()
+            context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit()
+                .putStringSet(KEY_MULTI_VPN_CIDR_PASSTHROUGH_PACKAGES, sanitized)
                 .apply()
         }
 
