@@ -5,6 +5,32 @@ Release notes are generated from the matching `## vX.Y.Z` section, verbatim. Kee
 bilingual, Chinese first: the release page is what most users read.
 -->
 
+## v1.16.0 - 2026-12-08
+
+**中文**
+
+### 新增
+
+- **物理通道（Wi-Fi / 以太网）系统层 NetId 绑定**：将 `ConnectivityService` 按 UID 的 `NetId` 绑定从蜂窝扩展至主/副 Wi-Fi 与有线以太网，使分流至物理通道的应用在活跃 VPN 环境下可直接经由对应通道解析真实 DNS 并正常完成 STUN / ICE 建连。
+- **单通道离线禁止回退（断网保护，Issue #11）**：在单通道「离线备用通道」中新增「禁止回退（离线断网）」，支持单通道直阻与多跳备用链末端阻断，通道离线时通过 `pref 14500` IPv4/IPv6 `unreachable` 阻断出站以防回退泄漏，并同步支持配置导入导出及横幅/详情/拓扑状态展示。
+- **Wi-Fi 详情系统选网诊断标签**：在双 Wi-Fi 详情页展示自动连接、计费属性、用户手动首选与选网状态等诊断标签（兼容 Android 11+）。
+
+### 变更
+
+- **精简与规范中英文文案**：修正双 Wi-Fi 方案指引、信道标签、模块简介与诊断提示中的过时或冗余表述，清理未使用的遗留字符串。
+
+**English**
+
+### Added
+
+- **Per-UID NetId Pinning for Wi-Fi & Ethernet**: extends `ConnectivityService` per-UID `NetId` binding beyond cellular to primary/secondary Wi-Fi and Ethernet so routed apps resolve real DNS over the bound physical link and complete STUN/ICE even while a VPN is active.
+- **Per-Channel Offline Fallback Blocking / Fail-Closed (Issue #11)**: adds a **Block fallback (disconnect offline)** policy to each channel's backup picker (direct or end-of-chain), enforcing `pref 14500` IPv4/IPv6 `unreachable` rules when offline to prevent fallback IP leaks, with config backup/restore and banner/detail/topology indicators.
+- **Wi-Fi Selection Diagnostic Tags**: shows auto-join, meteredness, user-preferred, and selection-status tags in the Wi-Fi detail sheet (Android 11+).
+
+### Changed
+
+- **Refined Bilingual Copy**: tightens verbose wording, updates outdated Dual Wi-Fi guidance, channel labels, module description, and diagnostics, and removes unused legacy strings.
+
 ## v1.15.1 - 2026-12-07
 
 **中文**
