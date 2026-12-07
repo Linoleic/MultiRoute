@@ -481,6 +481,7 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         setSelectedTab(0)
     }
     fun updateRouteChannel(app: AppItem, channelId: String) = appRoutingDelegate.updateRouteChannel(app, channelId)
+    fun toggleAppIpv6Disabled(app: AppItem) = appRoutingDelegate.toggleAppIpv6Disabled(app)
     internal fun updateVpnUpstream(vpn: NetworkChannel, owner: RuleTarget, channelId: String) =
         appRoutingDelegate.updateVpnUpstream(vpn, owner, channelId)
     fun forceSyncAllRules() = appRoutingDelegate.forceSyncAllRules()

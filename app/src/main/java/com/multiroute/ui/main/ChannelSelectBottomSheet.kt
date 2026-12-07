@@ -79,6 +79,9 @@ internal fun ChannelSelectBottomSheet(
     trafficSnapshot: AppTrafficSnapshot? = null,
     onRefreshTraffic: (() -> Unit)? = null,
     onResetTraffic: (() -> Unit)? = null,
+    ipv6Disabled: Boolean = false,
+    ipv6ControlEnabled: Boolean = true,
+    onToggleIpv6Disabled: (() -> Unit)? = null,
     onSelectGateway: (String?, String?, (Boolean) -> Unit) -> Unit = { _, _, _ -> },
     onPreviewGateway: () -> Unit,
     onSelectChannel: (String) -> Unit,
@@ -206,6 +209,48 @@ internal fun ChannelSelectBottomSheet(
         }
         itemsIndexed(entries, key = { _, entry -> entry.key }) { index, entry ->
             ChannelOption(entry = entry, index = index, count = entries.size)
+        }
+        if (onToggleIpv6Disabled != null) {
+            item(key = "ipv6-control-section") {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 12.dp),
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.ipv6_disable_title),
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
+                            )
+                            Text(
+                                text = stringResource(
+                                    if (ipv6ControlEnabled) R.string.ipv6_disable_desc
+                                    else R.string.ipv6_disable_unsupported
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = ipv6Disabled,
+                            enabled = ipv6ControlEnabled,
+                            onCheckedChange = { onToggleIpv6Disabled() }
+                        )
+                    }
+                }
+            }
         }
         if (gatewayEnabled || gatewayTarget != null) {
             item(key = "gateway-section") {

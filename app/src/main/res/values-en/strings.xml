@@ -1420,4 +1420,20 @@
     <string name="vpn_cidr_override_chip_tailscale">+ 100.64.0.0/10 (Tailscale)</string>
     <string name="vpn_cidr_override_invalid">Invalid or disallowed CIDR: %1$s</string>
     <string name="vpn_cidr_override_clear">Clear</string>
+    <string name="ipv6_disable_title">Disable IPv6 (Force IPv4)</string>
+    <string name="ipv6_disable_desc">Blocks public IPv6 immediately via kernel ip -6 rule without ip6tables; useful for dual-stack timeouts or IPv4-only links</string>
+    <string name="ipv6_disable_unsupported">Kernel does not support ip -6 rule; per-app IPv6 disable is unavailable</string>
+    <string name="ipv6_disable_enabled_toast">Disabled IPv6 (IPv4-only) for %1$s</string>
+    <string name="ipv6_disable_disabled_toast">Restored dual-stack IPv6 for %1$s</string>
+    <string name="ui_filter_ipv6_disabled">IPv4 only (%1$d)</string>
+    <string name="ipv6_diag_title">IPv6 &amp; DNS Governance</string>
+    <string name="ipv6_dns_mode_l1">L1 (ip6tables nat DNAT)</string>
+    <string name="ipv6_dns_mode_l2">L2 (filter REJECT to IPv4)</string>
+    <string name="ipv6_dns_mode_l3">L3 (ip -6 rule fallback)</string>
+    <string name="ipv6_dns_mode_unavailable">Unavailable (IPv4 DNS only)</string>
+    <string name="ipv6_diag_disabled_count">IPv6 disabled: %1$d UID(s)</string>
+    <string name="settings_dns_ipv6_l1">IPv6 DNS: ip6tables NAT redirection active (L1)</string>
+    <string name="settings_dns_ipv6_l2">IPv6 DNS: no ip6table_nat in kernel; auto-falling back to IPv4 via filter REJECT (L2)</string>
+    <string name="settings_dns_ipv6_l3">IPv6 DNS: auto-falling back to IPv4 via ip -6 rule (L3)</string>
+    <string name="settings_dns_ipv6_unavailable">IPv6 DNS: kernel filtering unavailable; use per-app Disable IPv6 if needed</string>
 </resources>

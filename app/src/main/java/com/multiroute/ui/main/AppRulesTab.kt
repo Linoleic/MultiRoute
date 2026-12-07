@@ -325,6 +325,25 @@ private fun AppRulesContent(
                                 Text(stringResource(R.string.ui_filter_proxy_egress, uiState.routing.proxyGatewayRuleCount))
                             }
                         }
+                        if (uiState.routing.ipv6DisabledAppsCount > 0) {
+                            ToggleButton(
+                                checked = uiState.filterChannelId == FILTER_IPV6_DISABLED,
+                                onCheckedChange = {
+                                    viewModel.setFilterChannelId(
+                                        if (uiState.filterChannelId == FILTER_IPV6_DISABLED) null else FILTER_IPV6_DISABLED
+                                    )
+                                },
+                                shapes = toggleShapes,
+                                colors = toggleColors,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                            ) {
+                                if (uiState.filterChannelId == FILTER_IPV6_DISABLED) {
+                                    Icon(painterResource(R.drawable.ic_symbol_check), contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                }
+                                Text(stringResource(R.string.ui_filter_ipv6_disabled, uiState.routing.ipv6DisabledAppsCount))
+                            }
+                        }
 
                         // 动态按在线物理通道过滤 (排除热点下行通道)
                         for (channel in uiState.channels.filter { !it.isHotspot }) {
@@ -691,6 +710,20 @@ private fun AppItemRow(
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary
                     )
+                }
+                if (app.ipv6Disabled) {
+                    Surface(
+                        modifier = Modifier.padding(start = RoutingDimensions.textGap),
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                    ) {
+                        Text(
+                            text = "IPv4",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                        )
+                    }
                 }
             }
             if (stackChannel) AppChannelBadge(app, current, accent, isSelected)

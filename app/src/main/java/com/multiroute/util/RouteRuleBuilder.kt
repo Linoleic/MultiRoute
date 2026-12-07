@@ -11,6 +11,8 @@ object RouteRuleBuilder {
 
     const val DEFAULT_RULE_PREF = 14500
     const val VPN_CIDR_PASSTHROUGH_PREF = 12900
+    const val IPV6_DISABLE_PREF = 12850
+    const val IPV6_DNS_BLOCK_PREF = 12810
     const val DNS_MARK_PREF = 12800
     const val LEGACY_DNS_MARK_PREF = 14450
     const val LAN_BYPASS_PREF = 14400
@@ -64,6 +66,18 @@ object RouteRuleBuilder {
     /** Dedicated NAT POSTROUTING chain to masquerade marked DNS packets when rerouted across interfaces. */
     const val DNS_SNAT_CHAIN = "MULTIROUTE_DNS_SNAT"
 
+    /** Dedicated IPv6 NAT chain for L1 IPv6 DNS redirect when `ip6tables -t nat` is available. */
+    const val DNS6_NAT_CHAIN = "MULTIROUTE_DNS6"
+
+    /** Dedicated IPv6 mangle chain for stamping per-interface fwmark on redirected IPv6 DNS packets. */
+    const val DNS6_MANGLE_CHAIN = "MULTIROUTE_DNS6_MARK"
+
+    /** Dedicated IPv6 NAT POSTROUTING chain for masquerading marked IPv6 DNS packets. */
+    const val DNS6_SNAT_CHAIN = "MULTIROUTE_DNS6_SNAT"
+
+    /** Dedicated IPv6 filter OUTPUT chain for L2 fast-fail REJECT when falling back to IPv4 DNS. */
+    const val DNS6_FILTER_CHAIN = "MULTIROUTE_DNS6_REJECT"
+
     /** Dedicated mangle OUTPUT chain that lets active VPN egress bypass Qualcomm/HyperOS `qcom_SLA`. */
     const val SLA_GUARD_MANGLE_CHAIN = "MULTIROUTE_SLA_GUARD"
 
@@ -113,6 +127,8 @@ object RouteRuleBuilder {
         prefs: List<Int> = listOf(
             DEFAULT_RULE_PREF,
             VPN_CIDR_PASSTHROUGH_PREF,
+            IPV6_DISABLE_PREF,
+            IPV6_DNS_BLOCK_PREF,
             LAN_BYPASS_PREF,
             DNS_MARK_PREF,
             LEGACY_DNS_MARK_PREF
@@ -234,6 +250,24 @@ object RouteRuleBuilder {
     }
 
     /**
+     * Builds per-UID IPv6 disable rules (`unreachable` at [pref]) using pure `ip -6 rule`.
+     * Runs above channel/VPN rules while keeping `pref 0` (`local` / `::1`) intact so apps
+     * immediately receive `ENETUNREACH` and fall back to IPv4 without `ip6tables` dependency.
+     */
+    fun buildIpv6DisableCommands(
+        ipv6DisabledUids: Collection<Int>,
+        pref: Int = IPV6_DISABLE_PREF,
+        capabilities: Ipv6KernelCapabilities = Ipv6KernelCapabilities.DEFAULT_ASSUMED
+    ): List<String> {
+        if (!capabilities.ip6Rule) return emptyList()
+        val validUids = ipv6DisabledUids.filter(::isValidUid).distinct().sorted()
+        if (validUids.isEmpty()) return emptyList()
+        return validUids.map { uid ->
+            "$IP_BIN -6 rule add unreachable uidrange $uid-$uid pref $pref;"
+        }
+    }
+
+    /**
      * Generates a single script string to synchronize kernel policy routing rules.
      */
     fun buildFullSyncScript(
@@ -246,14 +280,27 @@ object RouteRuleBuilder {
         dnsExcludedUids: Set<Int> = emptySet(),
         dnsMarkPref: Int = DNS_MARK_PREF,
         vpnCidrTargets: List<VpnIntranetPassthroughPolicy.VpnPassthroughTarget> = emptyList(),
-        vpnCidrPref: Int = VPN_CIDR_PASSTHROUGH_PREF
+        vpnCidrPref: Int = VPN_CIDR_PASSTHROUGH_PREF,
+        ipv6DisabledUids: Set<Int> = emptySet(),
+        ipv6Capabilities: Ipv6KernelCapabilities = Ipv6KernelCapabilities.DEFAULT_ASSUMED,
+        ipv6DisablePref: Int = IPV6_DISABLE_PREF,
+        ipv6DnsBlockPref: Int = IPV6_DNS_BLOCK_PREF
     ): String {
         val commands = mutableListOf<String>()
         commands.addAll(
             buildCleanupCommands(
-                listOf(pref, vpnCidrPref, lanBypassPref, dnsMarkPref, LEGACY_DNS_MARK_PREF).distinct()
+                listOf(
+                    pref,
+                    vpnCidrPref,
+                    ipv6DisablePref,
+                    ipv6DnsBlockPref,
+                    lanBypassPref,
+                    dnsMarkPref,
+                    LEGACY_DNS_MARK_PREF
+                ).distinct()
             )
         )
+        commands.addAll(buildIpv6DisableCommands(ipv6DisabledUids, ipv6DisablePref, ipv6Capabilities))
         commands.addAll(buildVpnCidrPassthroughCommands(vpnCidrTargets, vpnCidrPref))
 
         val uidCmds = buildUidRoutingCommands(channelToUidsMap, pref, vpnInterfaces)
@@ -274,6 +321,22 @@ object RouteRuleBuilder {
         val uidResolvers = resolveUidResolvers(channelToUidsMap, channelResolvers, dnsExcludedUids)
         val uidInterfaces = channelToUidsMap.flatMap { (iface, uids) -> uids.map { it to iface } }.toMap()
         commands.addAll(buildDnsRedirectCommands(uidResolvers, uidInterfaces, dnsMarkPref))
+        val uidIpv6Resolvers = resolveUidIpv6Resolvers(
+            channelToUidsMap = channelToUidsMap,
+            channelResolvers = channelResolvers,
+            excludedUids = dnsExcludedUids + ipv6DisabledUids
+        )
+        val ipv4FallbackUids = uidResolvers.keys - ipv6DisabledUids
+        commands.addAll(
+            buildIpv6DnsCommands(
+                uidIpv6Resolvers = uidIpv6Resolvers,
+                uidIpv4FallbackUids = ipv4FallbackUids,
+                uidInterfaces = uidInterfaces,
+                capabilities = ipv6Capabilities,
+                dnsMarkPref = dnsMarkPref,
+                dnsBlockPref = ipv6DnsBlockPref
+            )
+        )
         commands.addAll(buildSlaGuardCommands(vpnInterfaces))
 
         return commands.joinToString(" ")
@@ -359,6 +422,165 @@ object RouteRuleBuilder {
             }
         }
         return result
+    }
+
+    /** Maps every assigned UID to the valid global/ULA IPv6 resolvers of its assigned channel. */
+    fun resolveUidIpv6Resolvers(
+        channelToUidsMap: Map<String, List<Int>>,
+        channelResolvers: Map<String, List<String>>,
+        excludedUids: Set<Int> = emptySet()
+    ): Map<Int, List<String>> {
+        if (channelResolvers.isEmpty()) return emptyMap()
+        val result = mutableMapOf<Int, List<String>>()
+        for ((iface, uids) in channelToUidsMap) {
+            val resolvers = channelResolvers[iface].orEmpty()
+                .mapNotNull(Ipv6Governance::normalizeGlobalIpv6Address)
+                .distinct()
+            if (resolvers.isEmpty()) continue
+            for (uid in uids) {
+                if (!isValidUid(uid) || uid in excludedUids) continue
+                result[uid] = resolvers
+            }
+        }
+        return result
+    }
+
+    /**
+     * Builds 3-tier IPv6 DNS governance commands gated by probed [capabilities]:
+     * - L1: `ip6tables -t nat` DNAT + `mangle` fwmark + `ip -6 rule` + `MASQUERADE` when supported
+     * - L2: `ip6tables -t filter` `REJECT` (`icmp6-port-unreachable` / `tcp-reset`) for instant IPv4 DNS fallback
+     * - L3: `ip -6 rule ... ipproto udp/tcp dport 53 unreachable` when `ip6tables -t filter` is absent
+     *
+     * Never invokes `ip6tables -t nat` when [Ipv6KernelCapabilities.ip6tablesNat] is false.
+     */
+    fun buildIpv6DnsCommands(
+        uidIpv6Resolvers: Map<Int, List<String>>,
+        uidIpv4FallbackUids: Collection<Int>,
+        uidInterfaces: Map<Int, String> = emptyMap(),
+        capabilities: Ipv6KernelCapabilities = Ipv6KernelCapabilities.DEFAULT_ASSUMED,
+        dnsMarkPref: Int = DNS_MARK_PREF,
+        dnsBlockPref: Int = IPV6_DNS_BLOCK_PREF
+    ): List<String> {
+        val commands = mutableListOf<String>()
+
+        // Capability-gated cleanup so unsupported tables are never touched.
+        if (capabilities.ip6tablesNat) {
+            commands.add("while $IP6TABLES_BIN -t nat -D OUTPUT -j $DNS6_NAT_CHAIN 2>/dev/null; do :; done;")
+            commands.add("$IP6TABLES_BIN -t nat -F $DNS6_NAT_CHAIN 2>/dev/null || true;")
+            commands.add("$IP6TABLES_BIN -t nat -X $DNS6_NAT_CHAIN 2>/dev/null || true;")
+            commands.add("while $IP6TABLES_BIN -t nat -D POSTROUTING -j $DNS6_SNAT_CHAIN 2>/dev/null; do :; done;")
+            commands.add("$IP6TABLES_BIN -t nat -F $DNS6_SNAT_CHAIN 2>/dev/null || true;")
+            commands.add("$IP6TABLES_BIN -t nat -X $DNS6_SNAT_CHAIN 2>/dev/null || true;")
+        }
+        if (capabilities.ip6tablesMangle) {
+            commands.add("while $IP6TABLES_BIN -t mangle -D OUTPUT -j $DNS6_MANGLE_CHAIN 2>/dev/null; do :; done;")
+            commands.add("$IP6TABLES_BIN -t mangle -F $DNS6_MANGLE_CHAIN 2>/dev/null || true;")
+            commands.add("$IP6TABLES_BIN -t mangle -X $DNS6_MANGLE_CHAIN 2>/dev/null || true;")
+        }
+        if (capabilities.ip6tablesFilter) {
+            commands.add("while $IP6TABLES_BIN -t filter -D OUTPUT -j $DNS6_FILTER_CHAIN 2>/dev/null; do :; done;")
+            commands.add("$IP6TABLES_BIN -t filter -F $DNS6_FILTER_CHAIN 2>/dev/null || true;")
+            commands.add("$IP6TABLES_BIN -t filter -X $DNS6_FILTER_CHAIN 2>/dev/null || true;")
+        }
+
+        val usableL1 = if (capabilities.canIpv6DnsDnat) {
+            uidIpv6Resolvers.filterKeys(::isValidUid)
+                .mapValues { (_, resolvers) ->
+                    resolvers.firstNotNullOfOrNull(Ipv6Governance::normalizeGlobalIpv6Address)
+                }
+                .filterValues { it != null }
+        } else {
+            emptyMap()
+        }
+
+        if (usableL1.isNotEmpty()) {
+            commands.add("$IP6TABLES_BIN -t nat -N $DNS6_NAT_CHAIN 2>/dev/null || true;")
+            commands.add("$IP6TABLES_BIN -t nat -F $DNS6_NAT_CHAIN;")
+            commands.add(
+                "$IP6TABLES_BIN -t nat -C OUTPUT -j $DNS6_NAT_CHAIN 2>/dev/null || " +
+                    "$IP6TABLES_BIN -t nat -A OUTPUT -j $DNS6_NAT_CHAIN;"
+            )
+
+            val referencedIfaces = usableL1.keys
+                .mapNotNull { uidInterfaces[it]?.takeIf(::isValidInterfaceName) }
+                .distinct()
+                .sorted()
+                .take(127)
+            val ifaceMarks = referencedIfaces.mapIndexed { idx, iface ->
+                iface to String.format(java.util.Locale.US, "0x%08x", (idx + 1) shl 24)
+            }.toMap()
+
+            if (ifaceMarks.isNotEmpty()) {
+                commands.add("$IP6TABLES_BIN -t mangle -N $DNS6_MANGLE_CHAIN 2>/dev/null || true;")
+                commands.add("$IP6TABLES_BIN -t mangle -F $DNS6_MANGLE_CHAIN;")
+                commands.add("$IP6TABLES_BIN -t mangle -I OUTPUT 1 -j $DNS6_MANGLE_CHAIN;")
+                commands.add("$IP6TABLES_BIN -t nat -N $DNS6_SNAT_CHAIN 2>/dev/null || true;")
+                commands.add("$IP6TABLES_BIN -t nat -F $DNS6_SNAT_CHAIN;")
+                commands.add(
+                    "$IP6TABLES_BIN -t nat -C POSTROUTING -j $DNS6_SNAT_CHAIN 2>/dev/null || " +
+                        "$IP6TABLES_BIN -t nat -A POSTROUTING -j $DNS6_SNAT_CHAIN;"
+                )
+                commands.add(
+                    "$IP6TABLES_BIN -t nat -A $DNS6_SNAT_CHAIN -m mark ! --mark 0x0/$DNS_FWMARK_MASK -j MASQUERADE;"
+                )
+                for ((iface, markHex) in ifaceMarks) {
+                    commands.add("$IP_BIN -6 rule add fwmark $markHex/$DNS_FWMARK_MASK lookup $iface pref $dnsMarkPref;")
+                }
+            }
+
+            for ((uid, resolver) in usableL1.toSortedMap()) {
+                val markHex = uidInterfaces[uid]?.let { ifaceMarks[it] }
+                for (proto in listOf("udp", "tcp")) {
+                    if (markHex != null) {
+                        commands.add(
+                            "$IP6TABLES_BIN -t mangle -A $DNS6_MANGLE_CHAIN -m owner --uid-owner $uid " +
+                                "! -d ::1/128 -p $proto --dport 53 -j MARK --set-xmark $markHex/$DNS_FWMARK_MASK;"
+                        )
+                    }
+                    commands.add(
+                        "$IP6TABLES_BIN -t nat -A $DNS6_NAT_CHAIN -m owner --uid-owner $uid " +
+                            "! -d ::1/128 -p $proto --dport 53 -j DNAT --to-destination [$resolver]:53;"
+                    )
+                }
+            }
+        }
+
+        val fallbackUids = uidIpv4FallbackUids
+            .filter { isValidUid(it) && it !in usableL1 }
+            .distinct()
+            .sorted()
+
+        if (fallbackUids.isNotEmpty()) {
+            if (capabilities.ip6tablesFilter) {
+                commands.add("$IP6TABLES_BIN -t filter -N $DNS6_FILTER_CHAIN 2>/dev/null || true;")
+                commands.add("$IP6TABLES_BIN -t filter -F $DNS6_FILTER_CHAIN;")
+                commands.add(
+                    "$IP6TABLES_BIN -t filter -C OUTPUT -j $DNS6_FILTER_CHAIN 2>/dev/null || " +
+                        "$IP6TABLES_BIN -t filter -A OUTPUT -j $DNS6_FILTER_CHAIN;"
+                )
+                for (uid in fallbackUids) {
+                    commands.add(
+                        "$IP6TABLES_BIN -t filter -A $DNS6_FILTER_CHAIN -m owner --uid-owner $uid " +
+                            "! -d ::1/128 -p udp --dport 53 -j REJECT --reject-with icmp6-port-unreachable;"
+                    )
+                    commands.add(
+                        "$IP6TABLES_BIN -t filter -A $DNS6_FILTER_CHAIN -m owner --uid-owner $uid " +
+                            "! -d ::1/128 -p tcp --dport 53 -j REJECT --reject-with tcp-reset;"
+                    )
+                }
+            } else if (capabilities.ip6Rule && capabilities.ip6RuleDport) {
+                for (uid in fallbackUids) {
+                    commands.add(
+                        "$IP_BIN -6 rule add uidrange $uid-$uid ipproto udp dport 53 unreachable pref $dnsBlockPref;"
+                    )
+                    commands.add(
+                        "$IP_BIN -6 rule add uidrange $uid-$uid ipproto tcp dport 53 unreachable pref $dnsBlockPref;"
+                    )
+                }
+            }
+        }
+
+        return commands
     }
 
     /**
@@ -523,23 +745,63 @@ object RouteRuleBuilder {
         val safeIfaces = interfaces.filter { isValidInterfaceName(it) }.distinct().sorted()
         val logDir = logPath.substringBeforeLast('/', "/data/adb/multiroute")
 
-        // Without any channel there is nothing to restore, and an empty `for` list would be a
-        // shell syntax error - emit a self-explanatory no-op script instead.
+        // Without any channel there is usually nothing to restore, and an empty `for` list would be a
+        // shell syntax error - emit a no-op script unless channel-independent rules (e.g. IPv6 disable) exist.
         if (safeIfaces.isEmpty()) {
-            return """
-                |#!/system/bin/sh
-                |# MultiRoute boot-time policy routing recovery
-                |# Generated automatically - do not edit by hand.
-                |mkdir -p $logDir && chmod 700 $logDir
-                |if [ "${'$'}(getprop sys.boot_completed 2>/dev/null)" = "1" ] && /system/bin/pm path android >/dev/null 2>&1; then
-                |  if ! /system/bin/pm path io.github.linoleic.multiroute >/dev/null 2>&1; then
-                |    rm -f /data/adb/service.d/00-multiroute-restore.sh /data/adb/service.d/01-multiroute-dualwifi.sh /data/adb/service.d/02-multiroute-adb.sh /data/system/multiroute_active /data/system/multiroute_rules_cache /data/system/multiroute_scenario_plans /data/system/multiroute_configured_route_interfaces "$logPath" /data/adb/multiroute/adb_boot_status /data/adb/multiroute/last_adb_boot.log 2>/dev/null
-                |    exit 0
-                |  fi
-                |fi
-                |echo "[${'$'}(date '+%Y-%m-%d %H:%M:%S')] no channels configured; nothing to restore" >> "$logPath" && chmod 600 "$logPath" 2>/dev/null
-                |exit 0
-                """.trimMargin()
+            val trimmedApply = applyScript.trim()
+            if (trimmedApply.isEmpty()) {
+                return """
+                    |#!/system/bin/sh
+                    |# MultiRoute boot-time policy routing recovery
+                    |# Generated automatically - do not edit by hand.
+                    |mkdir -p $logDir && chmod 700 $logDir
+                    |if [ "${'$'}(getprop sys.boot_completed 2>/dev/null)" = "1" ] && /system/bin/pm path android >/dev/null 2>&1; then
+                    |  if ! /system/bin/pm path io.github.linoleic.multiroute >/dev/null 2>&1; then
+                    |    rm -f /data/adb/service.d/00-multiroute-restore.sh /data/adb/service.d/01-multiroute-dualwifi.sh /data/adb/service.d/02-multiroute-adb.sh /data/system/multiroute_active /data/system/multiroute_rules_cache /data/system/multiroute_scenario_plans /data/system/multiroute_configured_route_interfaces "$logPath" /data/adb/multiroute/adb_boot_status /data/adb/multiroute/last_adb_boot.log 2>/dev/null
+                    |    exit 0
+                    |  fi
+                    |fi
+                    |echo "[${'$'}(date '+%Y-%m-%d %H:%M:%S')] no channels configured; nothing to restore" >> "$logPath" && chmod 600 "$logPath" 2>/dev/null
+                    |exit 0
+                    """.trimMargin()
+            }
+            val indentedIndependent = trimmedApply.lines().joinToString("\n") { "  $it" }
+            val independentTemplate = """
+#!/system/bin/sh
+# MultiRoute boot-time policy routing recovery
+# Generated automatically - do not edit by hand.
+mkdir -p @@LOG_DIR@@ && chmod 700 @@LOG_DIR@@
+
+cleanup_if_uninstalled() {
+  if [ "@@(getprop sys.boot_completed 2>/dev/null)" = "1" ] && /system/bin/pm path android >/dev/null 2>&1; then
+    if ! /system/bin/pm path io.github.linoleic.multiroute >/dev/null 2>&1; then
+      rm -f /data/adb/service.d/00-multiroute-restore.sh /data/adb/service.d/01-multiroute-dualwifi.sh /data/adb/service.d/02-multiroute-adb.sh /data/system/multiroute_active /data/system/multiroute_rules_cache /data/system/multiroute_scenario_plans /data/system/multiroute_configured_route_interfaces "@@LOG_PATH@@" /data/adb/multiroute/adb_boot_status /data/adb/multiroute/last_adb_boot.log 2>/dev/null
+      exit 0
+    fi
+  fi
+}
+
+cleanup_if_uninstalled
+
+log() {
+  echo "[@@(/system/bin/date '+%Y-%m-%d %H:%M:%S')] @@*" >> "@@LOG_PATH@@" && chmod 600 "@@LOG_PATH@@" 2>/dev/null
+}
+
+apply_rules() {
+@@BODY@@
+}
+
+log "applying channel-independent rules"
+apply_rules
+log "apply finished (rc=@@?)"
+exit 0
+"""
+            return independentTemplate
+                .trimIndent()
+                .replace("@@BODY@@", indentedIndependent)
+                .replace("@@LOG_DIR@@", logDir)
+                .replace("@@LOG_PATH@@", logPath)
+                .replace("@@", "$")
         }
 
         val body = applyScript.trim().ifEmpty { ":" }
@@ -791,6 +1053,26 @@ exit 0
             val to = range.substringAfter('-', range).toIntOrNull() ?: continue
             if (from != to || !isValidUid(from)) continue
             result[from] = table
+        }
+        return result
+    }
+
+    /**
+     * Extracts per-UID IPv6-disabled entries from `ip -6 rule show pref 12850` output.
+     */
+    fun parseKernelIpv6DisabledUids(lines: Collection<String>, pref: Int = IPV6_DISABLE_PREF): Set<Int> {
+        val result = linkedSetOf<Int>()
+        for (raw in lines) {
+            val line = raw.trim()
+            if (!line.startsWith("$pref:")) continue
+            if (!line.split(Regex("\\s+")).contains("unreachable")) continue
+            val range = line.substringAfter("uidrange ", "").substringBefore(' ').trim()
+            if (range.isEmpty()) continue
+            val from = range.substringBefore('-').toIntOrNull() ?: continue
+            val to = range.substringAfter('-', range).toIntOrNull() ?: continue
+            if (from == to && isValidUid(from)) {
+                result.add(from)
+            }
         }
         return result
     }

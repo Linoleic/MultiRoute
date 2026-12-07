@@ -471,6 +471,11 @@ fun MainScreen(
                             trafficSnapshot = if (canObserveTraffic) appTrafficMap[app.uid] else null,
                             onRefreshTraffic = if (canObserveTraffic) viewModel::refreshAppTrafficStats else null,
                             onResetTraffic = if (canObserveTraffic) viewModel::resetAppTrafficStats else null,
+                            ipv6Disabled = app.ipv6Disabled,
+                            ipv6ControlEnabled = uiState.diagnosticInfo?.ipv6Capabilities?.let { !it.probed || it.canDisableIpv6PerApp } ?: true,
+                            onToggleIpv6Disabled = if (RouteRuleBuilder.isValidUid(app.uid)) {
+                                { viewModel.toggleAppIpv6Disabled(app) }
+                            } else null,
                             onSelectGateway = { target, outboundTag, onSaved ->
                                 viewModel.proxyUpstream.saveGatewayAppTarget(app.ruleKey, target, outboundTag) { saved ->
                                     if (saved) viewModel.closeAppSheet()

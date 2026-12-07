@@ -445,4 +445,20 @@ class ConfigTransferTest {
         assertEquals(vpnTarget, parsed.hotspotSettings?.vpnShareTarget)
         assertEquals(vpnTarget, parsed.hotspotClientPolicies?.get("aa:bb:cc:dd:ee:ff")?.routeTarget)
     }
+
+    @Test
+    fun ipv6DisabledAppsRoundTripFiltersInvalidKeys() {
+        val doc = document().put(
+            "settings",
+            JSONObject().put(
+                "ipv6DisabledApps",
+                JSONArray(listOf("com.example.app", "com.tencent.mm@999", "invalid key!", "com.app@1000"))
+            )
+        )
+        val parsed = ConfigTransfer.parse(doc.toString())!!
+        val routingSettings = parsed.rulesSettings[ConfigTransfer.Section.ROUTING]!!
+        @Suppress("UNCHECKED_CAST")
+        val keys = routingSettings[RouteConfigProvider.KEY_IPV6_DISABLED_RULE_KEYS] as Set<String>
+        assertEquals(setOf("com.example.app", "com.tencent.mm@999"), keys)
+    }
 }

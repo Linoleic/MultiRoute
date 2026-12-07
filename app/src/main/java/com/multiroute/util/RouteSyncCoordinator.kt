@@ -55,6 +55,29 @@ internal class RouteSyncCoordinator(
     private val _activeFailoverMap = MutableStateFlow<Map<String, String>>(emptyMap())
     val activeFailoverMap: StateFlow<Map<String, String>> = _activeFailoverMap.asStateFlow()
     private var lastStatsSignature: Pair<List<Int>, List<String>>? = null
+    @Volatile
+    private var cachedIpv6Capabilities: Ipv6KernelCapabilities? = null
+
+    fun probeIpv6Capabilities(force: Boolean = false): Ipv6KernelCapabilities {
+        val existing = cachedIpv6Capabilities
+        if (!force && existing != null) return existing
+        val lines = shell.executeShellWithOutput(
+            Ipv6Governance.buildCapabilityProbeCommand(),
+            timeoutSeconds = 3
+        )
+        val parsed = Ipv6Governance.parseCapabilityProbeOutput(lines)
+        val effective = if (parsed.probed) parsed else Ipv6KernelCapabilities.DEFAULT_ASSUMED
+        if (parsed.probed) {
+            cachedIpv6Capabilities = parsed
+        }
+        return effective
+    }
+
+    internal fun updateCachedIpv6Capabilities(caps: Ipv6KernelCapabilities) {
+        if (caps.probed) {
+            cachedIpv6Capabilities = caps
+        }
+    }
 
     suspend fun <T> withRouteConfigLock(block: suspend () -> T): T = syncMutex.withLock { block() }
 
@@ -181,13 +204,22 @@ internal class RouteSyncCoordinator(
     }
 
     /**
-     * DNS resolvers of the given interfaces, as the platform itself sees them (IPv4 only, because the
-     * redirect rule that consumes them is an `iptables` rule). Used to send an assigned app's queries to
-     * its own channel instead of whatever resolver the default network provides.
+     * DNS resolvers of the given interfaces, as the platform itself sees them (both IPv4 and
+     * global/ULA IPv6). IPv4-only callers filter `!it.contains(':')`, while IPv6 DNS governance
+     * consumes the normalized IPv6 entries.
      */
     fun getChannelResolvers(context: Context, ifaces: Collection<String>): Map<String, List<String>> {
         val safeIfaces = ifaces.filter { RouteRuleBuilder.isValidInterfaceName(it) }.toSet()
         if (safeIfaces.isEmpty()) return emptyMap()
+
+        fun normalizeResolver(raw: String): String? {
+            val trimmed = raw.trim().removePrefix("/")
+            if (trimmed.isEmpty()) return null
+            if (!trimmed.contains(':')) {
+                return trimmed.takeIf { RouteRuleBuilder.isValidPrefix("$it/32") }
+            }
+            return Ipv6Governance.normalizeGlobalIpv6Address(trimmed)
+        }
 
         // 1. ConnectivityManager, i.e. exactly what the platform resolves with.
         val result = mutableMapOf<String, List<String>>()
@@ -200,7 +232,8 @@ internal class RouteSyncCoordinator(
                     val iface = lp.interfaceName ?: continue
                     if (!safeIfaces.contains(iface)) continue
                     val resolvers = lp.dnsServers.mapNotNull { it.hostAddress }
-                        .filter { it.isNotBlank() && !it.contains(':') }
+                        .mapNotNull(::normalizeResolver)
+                        .distinct()
                     if (resolvers.isNotEmpty()) result[iface] = resolvers
                 }
             }
@@ -219,14 +252,29 @@ internal class RouteSyncCoordinator(
                 val iface = chunk.substringBefore(' ').trim()
                 if (!safeIfaces.contains(iface) || result.containsKey(iface)) continue
                 val dns = Regex("""DnsAddresses: \[([^\]]*)\]""").find(chunk)?.groupValues?.get(1).orEmpty()
-                val resolvers = dns.split(',', '/').map { it.trim() }
-                    .filter { it.matches(Regex("""\d{1,3}(\.\d{1,3}){3}""")) }
+                val resolvers = dns.split(',')
+                    .mapNotNull(::normalizeResolver)
+                    .distinct()
                 if (resolvers.isNotEmpty()) result[iface] = resolvers
             }
         } catch (t: Throwable) {
             Log.w(TAG, "Shell resolver fallback failed: ${t.message}")
         }
         return result
+    }
+
+    private fun resolveIpv6DisabledUids(context: Context): Set<Int> {
+        if (ScenarioStore.isRoutingPaused(context)) return emptySet()
+        val keys = RouteConfigProvider.getIpv6DisabledRuleKeys(context)
+        if (keys.isEmpty()) return emptySet()
+        val secondaryInstalls = if (keys.any { '@' in it }) {
+            runCatching { listSecondaryUserInstalls() }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+        return keys.map { resolveUidForRuleKey(context, it, secondaryInstalls) }
+            .filter(RouteRuleBuilder::isValidUid)
+            .toSortedSet()
     }
 
     /**
@@ -652,6 +700,9 @@ internal class RouteSyncCoordinator(
             ChannelFailoverResolver.collectBackupCandidateInterfaces(backupMap, simInterfaces, vpnInterfaces)
         } else emptySet()
 
+        val ipv6Caps = probeIpv6Capabilities()
+        val ipv6DisabledUids = resolveIpv6DisabledUids(context)
+
         // 2. Validate interface route tables
         val candidateChannels = (channelToUidsMap.keys + backupCandidateChannels)
             .filterNot { NetworkUtils.isHotspotInterface(it, hotspotInfo) }
@@ -662,7 +713,9 @@ internal class RouteSyncCoordinator(
             val syncScript = RouteRuleBuilder.buildFullSyncScript(
                 emptyMap(),
                 vpnInterfaces = slaGuardVpns,
-                vpnCidrTargets = vpnCidrTargets
+                vpnCidrTargets = vpnCidrTargets,
+                ipv6DisabledUids = ipv6DisabledUids,
+                ipv6Capabilities = ipv6Caps
             )
             val success = shell.executeCommand(
                 syncScript,
@@ -671,7 +724,7 @@ internal class RouteSyncCoordinator(
             syncStatsAccounting(context, emptyList(), emptyList())
             if (!success || !updateRuleCache(context, emptyMap())) return false
             syncCellularPreferredUids(context, emptySet())
-            val bootOk = if (vpnCidrTargets.isNotEmpty()) {
+            val bootOk = if (vpnCidrTargets.isNotEmpty() || ipv6DisabledUids.isNotEmpty()) {
                 val cidrIfaces = vpnCidrTargets.map { it.interfaceName }.toSet()
                 updateBootRestoreScript(syncScript, cidrIfaces, cidrIfaces)
             } else {
@@ -749,7 +802,8 @@ internal class RouteSyncCoordinator(
             .toSet()
         Log.i(
             TAG,
-            "DNS redirect: channelResolvers=$channelResolvers for ${activeChannelMap.keys} excludedVpnOwners=$vpnOwnerUids"
+            "DNS redirect: channelResolvers=$channelResolvers for ${activeChannelMap.keys} " +
+                "excludedVpnOwners=$vpnOwnerUids ipv6Mode=${ipv6Caps.primaryDnsMode} ipv6Disabled=$ipv6DisabledUids"
         )
 
         // 4. Sync Linux kernel policy routing dynamically for active interfaces
@@ -759,7 +813,9 @@ internal class RouteSyncCoordinator(
             channelResolvers = channelResolvers,
             vpnInterfaces = vpnChannels.keys,
             dnsExcludedUids = vpnOwnerUids,
-            vpnCidrTargets = vpnCidrTargets
+            vpnCidrTargets = vpnCidrTargets,
+            ipv6DisabledUids = ipv6DisabledUids,
+            ipv6Capabilities = ipv6Caps
         )
         val success = shell.executeCommand(script, timeoutSeconds = RULE_SCRIPT_TIMEOUT_SECONDS)
 
@@ -779,10 +835,12 @@ internal class RouteSyncCoordinator(
                 bootChannels,
                 connectedPrefixes,
                 vpnInterfaces = vpnChannels.keys,
-                vpnCidrTargets = vpnCidrTargets
+                vpnCidrTargets = vpnCidrTargets,
+                ipv6DisabledUids = ipv6DisabledUids,
+                ipv6Capabilities = ipv6Caps
             )
             val cidrIfaces = vpnCidrTargets.map { it.interfaceName }.toSet()
-            val bootSaved = if (bootChannels.isEmpty() && cidrIfaces.isEmpty()) {
+            val bootSaved = if (bootChannels.isEmpty() && cidrIfaces.isEmpty() && ipv6DisabledUids.isEmpty()) {
                 shell.executeCommand("rm -f /data/adb/service.d/00-multiroute-restore.sh")
             } else {
                 updateBootRestoreScript(bootScript, bootChannels.keys + cidrIfaces, splitVpnInterfaces + cidrIfaces)

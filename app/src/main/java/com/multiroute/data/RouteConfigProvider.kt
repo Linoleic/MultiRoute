@@ -105,6 +105,7 @@ class RouteConfigProvider : ContentProvider() {
         const val KEY_MULTI_VPN_CIDR_OVERRIDES = "multi_vpn_cidr_overrides"
         const val KEY_VPN_HIDE_ENABLED = "vpn_hide_enabled"
         const val KEY_VPN_HIDE_PACKAGES = "vpn_hide_packages"
+        const val KEY_IPV6_DISABLED_RULE_KEYS = "ipv6_disabled_rule_keys"
 
         fun isMultiVpnEnabled(context: Context): Boolean =
             context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
@@ -269,6 +270,37 @@ class RouteConfigProvider : ContentProvider() {
             context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit()
                 .putStringSet(KEY_VPN_HIDE_PACKAGES, sanitized)
                 .apply()
+        }
+
+        fun getIpv6DisabledRuleKeys(context: Context): Set<String> {
+            val raw = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                .getStringSet(KEY_IPV6_DISABLED_RULE_KEYS, emptySet())
+                .orEmpty()
+            return raw.map { it.trim() }
+                .filter(::isValidRuleKey)
+                .toSortedSet()
+        }
+
+        fun setIpv6DisabledRuleKeys(context: Context, ruleKeys: Set<String>) {
+            val sanitized = ruleKeys.map { it.trim() }
+                .filter(::isValidRuleKey)
+                .toSortedSet()
+            context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit()
+                .apply {
+                    if (sanitized.isEmpty()) remove(KEY_IPV6_DISABLED_RULE_KEYS)
+                    else putStringSet(KEY_IPV6_DISABLED_RULE_KEYS, sanitized)
+                }
+                .apply()
+        }
+
+        fun isIpv6Disabled(context: Context, ruleKey: String): Boolean =
+            isValidRuleKey(ruleKey) && ruleKey in getIpv6DisabledRuleKeys(context)
+
+        fun setIpv6Disabled(context: Context, ruleKey: String, disabled: Boolean) {
+            if (!isValidRuleKey(ruleKey)) return
+            val current = getIpv6DisabledRuleKeys(context).toMutableSet()
+            val changed = if (disabled) current.add(ruleKey) else current.remove(ruleKey)
+            if (changed) setIpv6DisabledRuleKeys(context, current)
         }
 
         fun isTrafficBackgroundSnapshotEnabled(context: Context): Boolean =

@@ -50,7 +50,11 @@ data class DiagnosticInfo(
     /** Whether Qualcomm/HyperOS `qcom_SLM_wapper` is present in `mangle OUTPUT`. */
     val qcomSlaPresent: Boolean = false,
     /** Whether `MULTIROUTE_SLA_GUARD` is positioned ahead of `qcom_SLM_wapper`. */
-    val qcomSlaGuardActive: Boolean = false
+    val qcomSlaGuardActive: Boolean = false,
+    /** Probed IPv6 netfilter and `ip -6 rule` capabilities of the running kernel. */
+    val ipv6Capabilities: Ipv6KernelCapabilities = Ipv6KernelCapabilities(),
+    /** UIDs currently enforced as IPv4-only (`ip -6 rule pref 12850 unreachable`). */
+    val ipv6DisabledKernelUids: Set<Int> = emptySet()
 )
 
 /**
@@ -180,10 +184,15 @@ internal class ModuleDiagnosticsCollector(
         val kernelRules = mutableListOf<String>()
         val activeTables = mutableListOf<String>()
         var slaGuardStatus = RouteRuleBuilder.SlaGuardStatus(qcomSlaPresent = false, guardProtected = false)
+        var ipv6Capabilities = Ipv6KernelCapabilities()
+        var ipv6DisabledKernelUids = emptySet<Int>()
 
         try {
             val lines = shell.executeShellWithOutput(
-                "id; su -v; ip rule show pref 14500; ip -6 rule show pref 14500; echo __MR_MANGLE__; /system/bin/iptables -t mangle -S OUTPUT 2>/dev/null",
+                "id; su -v; ip rule show pref 14500; ip -6 rule show pref 14500; " +
+                    "echo __MR_IPV6_DISABLE__; ${RouteRuleBuilder.IP_BIN} -6 rule show pref ${RouteRuleBuilder.IPV6_DISABLE_PREF} 2>/dev/null; " +
+                    "echo __MR_MANGLE__; /system/bin/iptables -t mangle -S OUTPUT 2>/dev/null; " +
+                    Ipv6Governance.buildCapabilityProbeCommand(),
                 timeoutSeconds = 4
             )
             if (lines.isNotEmpty() && lines[0].contains("uid=0")) {
@@ -192,8 +201,15 @@ internal class ModuleDiagnosticsCollector(
             if (lines.size > 1) {
                 suVer = lines[1].trim()
             }
+            val ipv6DisableIdx = lines.indexOfFirst { it.trim() == "__MR_IPV6_DISABLE__" }
             val mangleIdx = lines.indexOfFirst { it.trim() == "__MR_MANGLE__" }
-            val ruleEnd = if (mangleIdx >= 0) mangleIdx else lines.size
+            val capsBeginIdx = lines.indexOfFirst { it.trim() == Ipv6Governance.PROBE_BEGIN }
+            val ruleEnd = when {
+                ipv6DisableIdx >= 0 -> ipv6DisableIdx
+                mangleIdx >= 0 -> mangleIdx
+                capsBeginIdx >= 0 -> capsBeginIdx
+                else -> lines.size
+            }
             for (i in 2 until ruleEnd) {
                 val line = lines[i].trim()
                 if (line.isNotEmpty() && line.contains("14500")) {
@@ -204,9 +220,22 @@ internal class ModuleDiagnosticsCollector(
                     }
                 }
             }
-            if (mangleIdx >= 0 && mangleIdx + 1 < lines.size) {
-                slaGuardStatus = RouteRuleBuilder.parseSlaGuardStatus(lines.subList(mangleIdx + 1, lines.size))
+            if (ipv6DisableIdx >= 0) {
+                val disableEnd = listOf(mangleIdx, capsBeginIdx, lines.size)
+                    .filter { it > ipv6DisableIdx }
+                    .minOrNull() ?: lines.size
+                ipv6DisabledKernelUids = RouteRuleBuilder.parseKernelIpv6DisabledUids(
+                    lines.subList(ipv6DisableIdx + 1, disableEnd)
+                )
             }
+            if (mangleIdx >= 0) {
+                val mangleEnd = if (capsBeginIdx > mangleIdx) capsBeginIdx else lines.size
+                if (mangleIdx + 1 < mangleEnd) {
+                    slaGuardStatus = RouteRuleBuilder.parseSlaGuardStatus(lines.subList(mangleIdx + 1, mangleEnd))
+                }
+            }
+            ipv6Capabilities = Ipv6Governance.parseCapabilityProbeOutput(lines)
+            routeSync.updateCachedIpv6Capabilities(ipv6Capabilities)
         } catch (_: Exception) {}
 
         val moduleState = getModuleState(context)
@@ -254,7 +283,9 @@ internal class ModuleDiagnosticsCollector(
             multiVpnHookReady = multiVpnHookReady,
             vpnHideHookReady = vpnHideHookReady,
             qcomSlaPresent = slaGuardStatus.qcomSlaPresent,
-            qcomSlaGuardActive = slaGuardStatus.guardProtected
+            qcomSlaGuardActive = slaGuardStatus.guardProtected,
+            ipv6Capabilities = ipv6Capabilities,
+            ipv6DisabledKernelUids = ipv6DisabledKernelUids
         )
     }
 
@@ -475,6 +506,13 @@ internal class ModuleDiagnosticsCollector(
                     sb.appendLine(context.getString(R.string.diag_channel_dns, iface, dnsList.joinToString(", ")))
                 }
             }
+            val caps = diag.ipv6Capabilities
+            sb.appendLine(
+                "• IPv6 kernel capabilities: probed=${caps.probed}, ip6Rule=${caps.ip6Rule}, " +
+                    "ip6RuleDport=${caps.ip6RuleDport}, filter=${caps.ip6tablesFilter}, " +
+                    "mangle=${caps.ip6tablesMangle}, nat=${caps.ip6tablesNat}, " +
+                    "dnsMode=${caps.primaryDnsMode}, ipv6DisabledUids=${diag.ipv6DisabledKernelUids.sorted()}"
+            )
         } catch (e: Exception) {
             sb.appendLine(context.getString(R.string.diag_dns_failed, e.message ?: ""))
         }
@@ -516,10 +554,13 @@ internal class ModuleDiagnosticsCollector(
 
         // 6. 内核策略路由规则 (pref 14500 & pref 14400)
         sb.appendLine(context.getString(R.string.diag_sec_kernel))
-        if (diag.kernelRules.isEmpty()) {
+        if (diag.kernelRules.isEmpty() && diag.ipv6DisabledKernelUids.isEmpty()) {
             sb.appendLine(context.getString(R.string.diag_no_kernel_rules))
         } else {
             diag.kernelRules.forEach { rule -> sb.appendLine("• $rule") }
+            diag.ipv6DisabledKernelUids.sorted().forEach { uid ->
+                sb.appendLine("• ${RouteRuleBuilder.IPV6_DISABLE_PREF}: from all uidrange $uid-$uid unreachable (IPv6 disabled)")
+            }
         }
         sb.appendLine()
 

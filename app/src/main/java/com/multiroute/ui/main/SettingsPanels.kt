@@ -29,6 +29,7 @@ import com.multiroute.BuildConfig
 import com.multiroute.R
 import com.multiroute.data.RouteConfigProvider
 import com.multiroute.util.CgroupHookEvidence
+import com.multiroute.util.Ipv6DnsMode
 import com.multiroute.util.ModuleStatus
 import com.multiroute.util.SocketEvidence
 import com.multiroute.util.SuHelper
@@ -140,6 +141,33 @@ internal fun ModuleDiagnosticsPanel(uiState: MainUiState, onProxyUpstream: () ->
                     com.multiroute.util.HotspotHookState.UNKNOWN -> com.multiroute.R.string.ui_unknown
                 })
             )
+            // 6. IPv6 与 DNS 治理能力
+            val ipv6Caps = diag?.ipv6Capabilities
+            if (ipv6Caps != null && ipv6Caps.probed) {
+                val modeLabel = stringResource(
+                    when (ipv6Caps.primaryDnsMode) {
+                        Ipv6DnsMode.DNAT_L1 -> R.string.ipv6_dns_mode_l1
+                        Ipv6DnsMode.FILTER_REJECT_L2 -> R.string.ipv6_dns_mode_l2
+                        Ipv6DnsMode.RULE_UNREACHABLE_L3 -> R.string.ipv6_dns_mode_l3
+                        Ipv6DnsMode.UNAVAILABLE -> R.string.ipv6_dns_mode_unavailable
+                    }
+                )
+                val yes = "✓"
+                val no = "✗"
+                val capFlags = "ip -6 rule ${if (ipv6Caps.ip6Rule) yes else no} · " +
+                    "filter ${if (ipv6Caps.ip6tablesFilter) yes else no} · " +
+                    "nat ${if (ipv6Caps.ip6tablesNat) yes else no}"
+                val disabledCount = diag.ipv6DisabledKernelUids.size
+                val summary = if (disabledCount > 0) {
+                    "$modeLabel ($capFlags) · ${stringResource(R.string.ipv6_diag_disabled_count, disabledCount)}"
+                } else {
+                    "$modeLabel ($capFlags)"
+                }
+                DiagnosticItem(
+                    label = stringResource(R.string.ipv6_diag_title),
+                    value = summary
+                )
+            }
             TransparentProxyDiagnosticItems(uiState.env.transparentProxyDiagnostics)
             TextButton(onClick = onProxyUpstream) {
                 Text(stringResource(R.string.proxy_upstream_title))
@@ -381,6 +409,20 @@ internal fun NetworkSettingsPanel(uiState: MainUiState, viewModel: MainScreenVie
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.outline
                     )
+                    val ipv6Caps = uiState.diagnosticInfo?.ipv6Capabilities
+                    if (uiState.isDnsFollowsChannel && ipv6Caps != null && ipv6Caps.probed) {
+                        val statusRes = when (ipv6Caps.primaryDnsMode) {
+                            Ipv6DnsMode.DNAT_L1 -> R.string.settings_dns_ipv6_l1
+                            Ipv6DnsMode.FILTER_REJECT_L2 -> R.string.settings_dns_ipv6_l2
+                            Ipv6DnsMode.RULE_UNREACHABLE_L3 -> R.string.settings_dns_ipv6_l3
+                            Ipv6DnsMode.UNAVAILABLE -> R.string.settings_dns_ipv6_unavailable
+                        }
+                        Text(
+                            text = stringResource(statusRes),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                 }
                 Switch(
                     checked = uiState.isDnsFollowsChannel,

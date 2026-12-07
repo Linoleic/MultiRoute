@@ -679,4 +679,125 @@ class RouteRuleBuilderTest {
         assertTrue(script.contains("ip -6 rule del pref 12900"))
         assertTrue(script.contains("to 100.67.4.106/32 lookup tun2 pref 12900;"))
     }
+
+    @Test
+    fun testIpv6DisableCommandsAndParsing() {
+        val supported = Ipv6KernelCapabilities(probed = true, ip6Rule = true)
+        val cmds = RouteRuleBuilder.buildIpv6DisableCommands(
+            listOf(10500, 10200, 10500, 1000, 99910309),
+            capabilities = supported
+        )
+        assertEquals(
+            listOf(
+                "/system/bin/ip -6 rule add unreachable uidrange 10200-10200 pref 12850;",
+                "/system/bin/ip -6 rule add unreachable uidrange 10500-10500 pref 12850;",
+                "/system/bin/ip -6 rule add unreachable uidrange 99910309-99910309 pref 12850;"
+            ),
+            cmds
+        )
+
+        val unsupported = Ipv6KernelCapabilities(probed = true, ip6Rule = false)
+        assertTrue(RouteRuleBuilder.buildIpv6DisableCommands(listOf(10500), capabilities = unsupported).isEmpty())
+
+        val parsed = RouteRuleBuilder.parseKernelIpv6DisabledUids(
+            listOf(
+                "12850:\tfrom all uidrange 10305-10305 unreachable",
+                "12850:\tfrom all uidrange 99910309-99910309 unreachable",
+                "12850:\tfrom all uidrange 1000-1000 unreachable",
+                "14500:\tfrom all uidrange 10500-10500 unreachable"
+            )
+        )
+        assertEquals(setOf(10305, 99910309), parsed)
+    }
+
+    @Test
+    fun testIpv6DnsThreeTierFallback() {
+        val channelMap = mapOf("wlan0" to listOf(10305, 10306), "rmnet_data0" to listOf(10307))
+        val resolvers = mapOf(
+            "wlan0" to listOf("192.168.1.1", "3a77:2c88:73a5::1"),
+            // IPv6-only channel has no IPv4 resolver -> must NOT be rejected in L2/L3
+            "rmnet_data0" to listOf("240e:4c:4008::1")
+        )
+
+        // Tier L1: ip6tables -t nat + mangle + ip6 rule
+        val l1Caps = Ipv6KernelCapabilities(
+            probed = true,
+            ip6Rule = true,
+            ip6tablesFilter = true,
+            ip6tablesMangle = true,
+            ip6tablesNat = true
+        )
+        val l1Script = RouteRuleBuilder.buildFullSyncScript(
+            channelToUidsMap = channelMap,
+            channelResolvers = resolvers,
+            ipv6DisabledUids = setOf(10306),
+            ipv6Capabilities = l1Caps
+        )
+        assertTrue(l1Script.contains("-6 rule add unreachable uidrange 10306-10306 pref 12850;"))
+        assertTrue(l1Script.contains("-t nat -A ${RouteRuleBuilder.DNS6_NAT_CHAIN} -m owner --uid-owner 10305 ! -d ::1/128 -p udp --dport 53 -j DNAT --to-destination [3a77:2c88:73a5::1]:53;"))
+        assertTrue(l1Script.contains("-t mangle -A ${RouteRuleBuilder.DNS6_MANGLE_CHAIN} -m owner --uid-owner 10305 ! -d ::1/128 -p udp --dport 53 -j MARK"))
+        assertTrue(l1Script.contains("-6 rule add fwmark 0x02000000/${RouteRuleBuilder.DNS_FWMARK_MASK} lookup wlan0 pref ${RouteRuleBuilder.DNS_MARK_PREF};"))
+        assertTrue(l1Script.contains("-t nat -A ${RouteRuleBuilder.DNS6_SNAT_CHAIN} -m mark ! --mark 0x0/${RouteRuleBuilder.DNS_FWMARK_MASK} -j MASQUERADE;"))
+        assertFalse(l1Script.contains("-t filter -A ${RouteRuleBuilder.DNS6_FILTER_CHAIN}"))
+
+        // Tier L2 (tablet kernel): no ip6tables -t nat, filter REJECT for IPv4-capable channels only
+        val l2Caps = Ipv6KernelCapabilities(
+            probed = true,
+            ip6Rule = true,
+            ip6RuleDport = false,
+            ip6tablesFilter = true,
+            ip6tablesMangle = true,
+            ip6tablesNat = false
+        )
+        val l2Script = RouteRuleBuilder.buildFullSyncScript(
+            channelToUidsMap = channelMap,
+            channelResolvers = resolvers,
+            ipv6DisabledUids = setOf(10306),
+            ipv6Capabilities = l2Caps
+        )
+        assertFalse(l2Script.contains("ip6tables -t nat"))
+        assertTrue(l2Script.contains("-t filter -A ${RouteRuleBuilder.DNS6_FILTER_CHAIN} -m owner --uid-owner 10305 ! -d ::1/128 -p udp --dport 53 -j REJECT --reject-with icmp6-port-unreachable;"))
+        assertTrue(l2Script.contains("-t filter -A ${RouteRuleBuilder.DNS6_FILTER_CHAIN} -m owner --uid-owner 10305 ! -d ::1/128 -p tcp --dport 53 -j REJECT --reject-with tcp-reset;"))
+        // 10306 already has IPv6 disabled globally via pref 12850; 10307 has IPv6-only channel -> neither gets REJECT
+        assertFalse(l2Script.contains("${RouteRuleBuilder.DNS6_FILTER_CHAIN} -m owner --uid-owner 10306"))
+        assertFalse(l2Script.contains("${RouteRuleBuilder.DNS6_FILTER_CHAIN} -m owner --uid-owner 10307"))
+
+        // Tier L3: no ip6tables at all, ip -6 rule dport unreachable
+        val l3Caps = Ipv6KernelCapabilities(
+            probed = true,
+            ip6Rule = true,
+            ip6RuleDport = true,
+            ip6tablesFilter = false,
+            ip6tablesMangle = false,
+            ip6tablesNat = false
+        )
+        val l3Script = RouteRuleBuilder.buildFullSyncScript(
+            channelToUidsMap = channelMap,
+            channelResolvers = resolvers,
+            ipv6Capabilities = l3Caps
+        )
+        assertFalse(l3Script.contains("/system/bin/ip6tables"))
+        assertTrue(l3Script.contains("/system/bin/ip -6 rule add uidrange 10305-10305 ipproto udp dport 53 unreachable pref 12810;"))
+        assertTrue(l3Script.contains("/system/bin/ip -6 rule add uidrange 10305-10305 ipproto tcp dport 53 unreachable pref 12810;"))
+
+        // Unavailable: neither filter nor dport -> no ip6tables or 12810 commands
+        val unavailableCaps = Ipv6KernelCapabilities(probed = true, ip6Rule = true)
+        val unavailableScript = RouteRuleBuilder.buildFullSyncScript(
+            channelToUidsMap = channelMap,
+            channelResolvers = resolvers,
+            ipv6Capabilities = unavailableCaps
+        )
+        assertFalse(unavailableScript.contains("/system/bin/ip6tables"))
+        assertFalse(unavailableScript.contains("dport 53 unreachable pref 12810"))
+    }
+
+    @Test
+    fun testBootRestoreScriptWithChannelIndependentRulesOnly() {
+        val apply = "/system/bin/ip -6 rule add unreachable uidrange 10305-10305 pref 12850;"
+        val script = RouteRuleBuilder.buildBootRestoreScript(apply, emptyList())
+        assertTrue(script.contains("applying channel-independent rules"))
+        assertTrue(script.contains(apply))
+        assertFalse(script.contains("for _f in"))
+        assertFalse(script.contains("@@"))
+    }
 }

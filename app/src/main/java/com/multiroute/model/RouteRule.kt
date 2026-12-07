@@ -47,7 +47,8 @@ data class AppItem(
     val targetChannelId: String,   // CHANNEL_DEFAULT or NetworkChannel.id
     val isSystemApp: Boolean,
     /** 0 = primary user; other values are OEM clone spaces / work profiles (Xiaomi XSpace = 999). */
-    val userId: Int = 0
+    val userId: Int = 0,
+    val ipv6Disabled: Boolean = false
 ) {
     /**
      * Stable identity in the rule store. A clone-space install of the same package gets its own key

@@ -1415,4 +1415,20 @@
     <string name="vpn_cidr_override_chip_tailscale">+ 100.64.0.0/10 (Tailscale)</string>
     <string name="vpn_cidr_override_invalid">无效或不允许的网段：%1$s</string>
     <string name="vpn_cidr_override_clear">清空</string>
+    <string name="ipv6_disable_title">禁用 IPv6（强制 IPv4）</string>
+    <string name="ipv6_disable_desc">通过内核 ip -6 rule 即时阻断公网 IPv6，无需 ip6tables；适用于双栈超时或不支持 IPv6 的通道</string>
+    <string name="ipv6_disable_unsupported">当前内核不支持 ip -6 rule，无法按应用禁用 IPv6</string>
+    <string name="ipv6_disable_enabled_toast">已为 %1$s 禁用 IPv6（强制 IPv4）</string>
+    <string name="ipv6_disable_disabled_toast">已为 %1$s 恢复双栈 IPv6</string>
+    <string name="ui_filter_ipv6_disabled">仅 IPv4 (%1$d)</string>
+    <string name="ipv6_diag_title">IPv6 与 DNS 治理</string>
+    <string name="ipv6_dns_mode_l1">L1（ip6tables nat DNAT 改写）</string>
+    <string name="ipv6_dns_mode_l2">L2（filter REJECT 回落 IPv4）</string>
+    <string name="ipv6_dns_mode_l3">L3（ip -6 rule 端口拦截回落）</string>
+    <string name="ipv6_dns_mode_unavailable">不可用（仅 IPv4 DNS 改写）</string>
+    <string name="ipv6_diag_disabled_count">已禁用 IPv6：%1$d 个 UID</string>
+    <string name="settings_dns_ipv6_l1">IPv6 DNS：已启用 ip6tables NAT 改写 (L1)</string>
+    <string name="settings_dns_ipv6_l2">IPv6 DNS：内核无 ip6table_nat，已自动通过 filter REJECT 回落至 IPv4 解析 (L2)</string>
+    <string name="settings_dns_ipv6_l3">IPv6 DNS：已通过 ip -6 rule 回落至 IPv4 解析 (L3)</string>
+    <string name="settings_dns_ipv6_unavailable">IPv6 DNS：内核不支持过滤，建议对异常应用开启「禁用 IPv6」</string>
 </resources>

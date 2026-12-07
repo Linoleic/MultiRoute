@@ -51,12 +51,14 @@ internal class AppRoutingDelegate(
     fun reloadStoredTargets() {
         if (allApps.isEmpty()) return
         val currentRules = RouteConfigProvider.getAllRules(application)
+        val ipv6DisabledKeys = RouteConfigProvider.getIpv6DisabledRuleKeys(application)
         var changed = false
         val updated = allApps.map { app ->
             val target = currentRules[app.ruleKey] ?: CHANNEL_DEFAULT
-            if (target != app.targetChannelId) {
+            val ipv6Disabled = app.ruleKey in ipv6DisabledKeys
+            if (target != app.targetChannelId || ipv6Disabled != app.ipv6Disabled) {
                 changed = true
-                app.copy(targetChannelId = target)
+                app.copy(targetChannelId = target, ipv6Disabled = ipv6Disabled)
             } else {
                 app
             }
@@ -346,6 +348,41 @@ internal class AppRoutingDelegate(
         }
     }
 
+    fun toggleAppIpv6Disabled(app: AppItem) {
+        if (!RouteRuleBuilder.isValidUid(app.uid)) return
+        val next = !app.ipv6Disabled
+        RouteConfigProvider.setIpv6Disabled(application, app.ruleKey, next)
+        allApps = allApps.map {
+            if (it.ruleKey == app.ruleKey) it.copy(ipv6Disabled = next) else it
+        }
+        uiStateFlow.update { state ->
+            val sheetApp = state.selectedAppForSheet
+            if (sheetApp?.ruleKey == app.ruleKey) {
+                state.copy(navigation = state.navigation.copy(selectedAppForSheet = sheetApp.copy(ipv6Disabled = next)))
+            } else {
+                state
+            }
+        }
+        filterApps()
+
+        scope.launch {
+            uiStateFlow.update { it.copy(routing = it.routing.copy(isSyncing = true)) }
+            val ok = SuHelper.syncAllRouteRules(application)
+            val msgRes = when {
+                !ok -> R.string.vm_sync_pending
+                next -> R.string.ipv6_disable_enabled_toast
+                else -> R.string.ipv6_disable_disabled_toast
+            }
+            uiStateFlow.update {
+                it.copy(
+                    routing = it.routing.copy(isSyncing = false),
+                    snackBarMessage = application.getString(msgRes, app.appName)
+                )
+            }
+            onRefreshEnvironment()
+        }
+    }
+
     fun forceSyncAllRules() {
         scope.launch {
             uiStateFlow.update { it.copy(routing = it.routing.copy(isSyncing = true)) }
@@ -496,6 +533,7 @@ internal class AppRoutingDelegate(
                 }
 
                 val currentRules = RouteConfigProvider.getAllRules(application)
+                val ipv6DisabledKeys = RouteConfigProvider.getIpv6DisabledRuleKeys(application)
                 if (!enumerationIncomplete && !secondaryScanFailed) {
                     val uidByRuleKey = loaded.associate { it.ruleKey to it.uid }
                     val freshUids = RouteConfigProvider.reconcileUidRulesMap(
@@ -515,7 +553,12 @@ internal class AppRoutingDelegate(
                 }
                 packageNamesByUid = loaded.groupBy({ it.uid }, { it.packageName })
                 allApps = sortInstalledApps(
-                    loaded.map { it.copy(targetChannelId = currentRules[it.ruleKey] ?: CHANNEL_DEFAULT) }
+                    loaded.map {
+                        it.copy(
+                            targetChannelId = currentRules[it.ruleKey] ?: CHANNEL_DEFAULT,
+                            ipv6Disabled = it.ruleKey in ipv6DisabledKeys
+                        )
+                    }
                 )
                 filterApps()
                 uiStateFlow.update {
@@ -541,7 +584,11 @@ internal class AppRoutingDelegate(
             val routing = state.routing
             val query = routing.searchQuery.trim().lowercase()
             val showSys = routing.showSystemApps
-            val filterChannel = resolveProxyEgressFilter(routing.filterChannelId, proxyGatewayRuleKeys)
+            val ipv6DisabledCount = allApps.count { it.ipv6Disabled }
+            val filterChannel = resolveIpv6DisabledFilter(
+                resolveProxyEgressFilter(routing.filterChannelId, proxyGatewayRuleKeys),
+                ipv6DisabledCount
+            )
             val channels = state.channelProbe.channels
             val effectiveTargets = if (routing.filterByEffectiveChannel) {
                 resolveEffectiveAppTargets(allApps, channels, state.scenario).targetsByRuleKey
@@ -558,6 +605,7 @@ internal class AppRoutingDelegate(
                     null -> true
                     "configured" -> app.targetChannelId != CHANNEL_DEFAULT
                     FILTER_PROXY_EGRESS -> matchesProxyGatewayRule(app.ruleKey, proxyGatewayRuleKeys)
+                    FILTER_IPV6_DISABLED -> app.ipv6Disabled
                     else -> {
                         val target = effectiveTargets[app.ruleKey] ?: app.targetChannelId
                         target == filterChannel || target == filterInterface
@@ -574,6 +622,7 @@ internal class AppRoutingDelegate(
                     baseApps = allApps,
                     filterChannelId = filterChannel,
                     proxyGatewayRuleCount = proxyGatewayRuleKeys.size,
+                    ipv6DisabledAppsCount = ipv6DisabledCount,
                     totalAppsCount = allApps.size,
                     configuredAppsCount = configuredCount
                 )
@@ -583,9 +632,13 @@ internal class AppRoutingDelegate(
 }
 
 internal const val FILTER_PROXY_EGRESS = "gateway"
+internal const val FILTER_IPV6_DISABLED = "ipv6_disabled"
 
 internal fun resolveProxyEgressFilter(filter: String?, configuredRuleKeys: Set<String>): String? =
     filter.takeUnless { it == FILTER_PROXY_EGRESS && configuredRuleKeys.isEmpty() }
+
+internal fun resolveIpv6DisabledFilter(filter: String?, ipv6DisabledCount: Int): String? =
+    filter.takeUnless { it == FILTER_IPV6_DISABLED && ipv6DisabledCount <= 0 }
 
 internal fun matchesProxyGatewayRule(ruleKey: String, configuredRuleKeys: Set<String>): Boolean =
     ruleKey in configuredRuleKeys

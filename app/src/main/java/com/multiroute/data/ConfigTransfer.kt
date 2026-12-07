@@ -102,6 +102,7 @@ object ConfigTransfer {
         val multiVpnCidrHotspotPackages = RouteConfigProvider.getMultiVpnCidrHotspotPackages(context)
         val multiVpnCidrOverrides = RouteConfigProvider.getMultiVpnCidrOverrides(context)
         val vpnHidePackages = RouteConfigProvider.getVpnHidePackages(context)
+        val ipv6DisabledApps = RouteConfigProvider.getIpv6DisabledRuleKeys(context)
         val settingsObj = JSONObject()
             .put("dnsFollowsChannel", RouteConfigProvider.isDnsFollowsChannel(context))
             .put("keepSlaveWifiScreenOff", RouteConfigProvider.isKeepSlaveWifiScreenOff(context))
@@ -130,6 +131,9 @@ object ConfigTransfer {
         }
         if (vpnHidePackages.isNotEmpty()) {
             settingsObj.put("vpnHidePackages", JSONArray(vpnHidePackages.sorted()))
+        }
+        if (ipv6DisabledApps.isNotEmpty()) {
+            settingsObj.put("ipv6DisabledApps", JSONArray(ipv6DisabledApps.sorted()))
         }
         if (channelBackups.isNotEmpty()) {
             settingsObj.put("channelBackups", JSONObject(channelBackups.toSortedMap()))
@@ -252,6 +256,13 @@ object ConfigTransfer {
                     .filter(com.multiroute.hook.VpnHidePolicy::isValidPackageName)
                     .toSortedSet()
                 values[RouteConfigProvider.KEY_VPN_HIDE_PACKAGES] = pkgs
+            }
+            if (s.has("ipv6DisabledApps")) {
+                val keys = s.stringArray("ipv6DisabledApps")
+                    .map { it.trim() }
+                    .filter(RouteConfigProvider::isValidRuleKey)
+                    .toSortedSet()
+                values[RouteConfigProvider.KEY_IPV6_DISABLED_RULE_KEYS] = keys
             }
             ruleSettings[Section.ROUTING] = values; sections += Section.ROUTING
             if (version == 1 && s.has("manualScenarioId")) {
