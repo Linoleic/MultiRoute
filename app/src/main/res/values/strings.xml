@@ -407,6 +407,7 @@
     <string name="topology_hotspot_kill_switch">断网保护</string>
     <string name="topology_hotspot_vpn_share">VPN 共享</string>
     <string name="topology_failover_active_badge">已转移</string>
+    <string name="topology_failover_blocked_badge">已断网</string>
     <string name="topology_health_rtt">%1$dms</string>
     <string name="topology_health_unreachable">异常</string>
     <string name="topology_edge_default">默认</string>
@@ -1157,8 +1158,14 @@
     <string name="channel_backup_configured_short">备用：%1$s</string>
     <string name="channel_failover_active_note">已容灾回落至：%1$s</string>
     <string name="channel_failover_banner">已启用备用通道回落：%1$s</string>
+    <string name="channel_failover_blocked_banner">离线断网保护生效：%1$s</string>
+    <string name="channel_failover_blocked_active_note">通道离线，已阻断回退防 IP 泄漏</string>
+    <string name="channel_backup_block_title">禁止回退（离线断网）</string>
+    <string name="channel_backup_block_desc">通道离线时阻断绑定应用联网，防止自动回退到其他网卡或 SIM 卡导致 IP 变更</string>
+    <string name="channel_backup_block_short">离线：禁止回退</string>
+    <string name="channel_backup_block_active_short">已断网阻断</string>
     <string name="channel_backup_picker_title">选择备用通道 · %1$s</string>
-    <string name="channel_backup_picker_desc">当主通道离线或外网不可达时，按此备用通道优先承接分流（自动防环路）；全不可用时再回退系统默认网络。</string>
+    <string name="channel_backup_picker_desc">通道离线或外网不可达时的处理策略：可回退系统默认网络、禁止回退（直接断网防 IP 变更），或按备用通道优先承接（自动防环路）。</string>
     <string name="channel_backup_no_candidates">暂无其他可用候选通道</string>
     <string name="channel_backup_saved">已更新备用通道并同步规则</string>
     <string name="channel_backup_cycle_error">无法设置：会形成备用通道环路</string>

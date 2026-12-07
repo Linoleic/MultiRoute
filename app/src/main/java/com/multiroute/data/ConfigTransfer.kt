@@ -216,7 +216,7 @@ object ConfigTransfer {
                 val rawBackups = s.obj("channelBackups").strings()
                 require(rawBackups.all { (k, v) ->
                     com.multiroute.util.ChannelFailoverResolver.isValidBackupTarget(k) &&
-                        com.multiroute.util.ChannelFailoverResolver.isValidBackupTarget(v) &&
+                        com.multiroute.util.ChannelFailoverResolver.isValidBackupValue(v) &&
                         k != v
                 })
                 val sanitized = com.multiroute.util.ChannelFailoverResolver.sanitizeBackupMap(rawBackups)

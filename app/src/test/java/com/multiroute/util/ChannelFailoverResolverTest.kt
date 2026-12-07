@@ -117,4 +117,59 @@ class ChannelFailoverResolverTest {
             ChannelFailoverResolver.collectBackupCandidateInterfaces(mapOf("wlan1" to vpnKey), emptyMap(), vpnInterfaces)
         )
     }
+
+    @Test
+    fun offlineBlockPreventsFallbackAcrossAutoFailoverStatesAndMarksOnlineUidsStrict() {
+        val block = ChannelFailoverResolver.BACKUP_BLOCK_OFFLINE
+        assertTrue(ChannelFailoverResolver.isBlockOfflineTarget(block))
+        assertTrue(ChannelFailoverResolver.isValidBackupValue(block))
+        assertFalse(ChannelFailoverResolver.isValidBackupTarget(block))
+        assertFalse(ChannelFailoverResolver.wouldCreateCycle(emptyMap(), simTarget, block))
+
+        val sanitized = ChannelFailoverResolver.sanitizeBackupMap(
+            mapOf(simTarget to block, block to "wlan0", "wlan0" to "wlan1")
+        )
+        assertEquals(mapOf(simTarget to block, "wlan0" to "wlan1"), sanitized)
+        assertEquals(
+            setOf("wlan1"),
+            ChannelFailoverResolver.collectBackupCandidateInterfaces(sanitized, emptyMap())
+        )
+
+        // Direct block works even when global autoFailoverEnabled is false
+        val offlineDirect = ChannelFailoverResolver.resolveAssignments(
+            rawUidTargets = mapOf(10200 to simTarget, 10201 to "wlan0"),
+            simInterfaces = emptyMap(),
+            onlineInterfaces = setOf("wlan0"),
+            backupMap = mapOf(simTarget to block),
+            autoFailoverEnabled = false
+        )
+        assertEquals(setOf(10200), offlineDirect.blockedUids)
+        assertEquals(mapOf(simTarget to block), offlineDirect.fallbackRoutes)
+        assertEquals(mapOf("wlan0" to listOf(10201)), offlineDirect.activeChannelMap)
+        assertTrue(offlineDirect.strictFailClosedUids.isEmpty())
+
+        // While primary is online with a block-terminating chain, UID is marked strictFailClosed
+        val onlineStrict = ChannelFailoverResolver.resolveAssignments(
+            rawUidTargets = mapOf(10200 to simTarget, 10201 to "wlan1"),
+            simInterfaces = mapOf(simTarget to listOf("rmnet_data0")),
+            onlineInterfaces = setOf("rmnet_data0", "wlan1"),
+            backupMap = mapOf(simTarget to "wlan0", "wlan0" to block),
+            autoFailoverEnabled = true
+        )
+        assertEquals(listOf(10200), onlineStrict.activeChannelMap["rmnet_data0"])
+        assertEquals(setOf(10200), onlineStrict.strictFailClosedUids)
+        assertTrue(onlineStrict.blockedUids.isEmpty())
+
+        // Multi-hop chain ending in block blocks UID when all real hops are offline
+        val chainBlocked = ChannelFailoverResolver.resolveAssignments(
+            rawUidTargets = mapOf(10200 to simTarget),
+            simInterfaces = emptyMap(),
+            onlineInterfaces = setOf("wlan1"),
+            backupMap = mapOf(simTarget to "wlan0", "wlan0" to block),
+            autoFailoverEnabled = true
+        )
+        assertEquals(setOf(10200), chainBlocked.blockedUids)
+        assertEquals(mapOf(simTarget to block), chainBlocked.fallbackRoutes)
+        assertTrue(chainBlocked.activeChannelMap.isEmpty())
+    }
 }

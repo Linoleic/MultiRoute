@@ -410,6 +410,7 @@
     <string name="topology_hotspot_kill_switch">Kill-Switch</string>
     <string name="topology_hotspot_vpn_share">VPN share</string>
     <string name="topology_failover_active_badge">Failover</string>
+    <string name="topology_failover_blocked_badge">Blocked</string>
     <string name="topology_health_rtt">%1$dms</string>
     <string name="topology_health_unreachable">Down</string>
     <string name="topology_edge_default">Default</string>
@@ -1162,8 +1163,14 @@
     <string name="channel_backup_configured_short">Backup: %1$s</string>
     <string name="channel_failover_active_note">Failover active: %1$s</string>
     <string name="channel_failover_banner">Backup failover active: %1$s</string>
+    <string name="channel_failover_blocked_banner">Offline kill-switch active: %1$s</string>
+    <string name="channel_failover_blocked_active_note">Channel offline; fallback blocked</string>
+    <string name="channel_backup_block_title">Block fallback (disconnect offline)</string>
+    <string name="channel_backup_block_desc">Blocks routed apps when this channel goes offline, preventing silent fallback and IP changes on other SIMs or networks</string>
+    <string name="channel_backup_block_short">Offline: block fallback</string>
+    <string name="channel_backup_block_active_short">Blocked</string>
     <string name="channel_backup_picker_title">Backup channel · %1$s</string>
-    <string name="channel_backup_picker_desc">When this channel goes offline or fails connectivity checks, traffic falls back here before system default (cycle-checked).</string>
+    <string name="channel_backup_picker_desc">Action when this channel goes offline or loses internet: fall back to the system default network, block traffic to prevent IP leaks, or switch to a backup channel (cycle-safe).</string>
     <string name="channel_backup_no_candidates">No other candidate channels available</string>
     <string name="channel_backup_saved">Backup channel updated and synced</string>
     <string name="channel_backup_cycle_error">Cannot set: would create a backup cycle</string>

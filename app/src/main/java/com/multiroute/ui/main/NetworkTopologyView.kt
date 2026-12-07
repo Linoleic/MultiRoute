@@ -1289,7 +1289,13 @@ private fun NodeHeaderTrail(
                     )
                 }
             }
-            if (node.activeFailoverTarget != null) {
+            if (com.multiroute.util.ChannelFailoverResolver.isBlockOfflineTarget(node.activeFailoverTarget)) {
+                TopologyBadge(
+                    text = stringResource(R.string.topology_failover_blocked_badge),
+                    containerColor = palette.healthPoor.copy(alpha = 0.16f),
+                    contentColor = palette.healthPoor
+                )
+            } else if (node.activeFailoverTarget != null) {
                 TopologyBadge(
                     text = stringResource(R.string.topology_failover_active_badge),
                     containerColor = palette.warning.copy(alpha = 0.16f),

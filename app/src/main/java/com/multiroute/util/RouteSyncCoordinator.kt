@@ -707,7 +707,8 @@ internal class RouteSyncCoordinator(
         val candidateChannels = (channelToUidsMap.keys + backupCandidateChannels)
             .filterNot { NetworkUtils.isHotspotInterface(it, hotspotInfo) }
             .toSet()
-        if (!hasAnyConfiguredTargets || candidateChannels.isEmpty()) {
+        val hasOfflineBlockConfigured = backupMap.values.any(ChannelFailoverResolver::isBlockOfflineTarget)
+        if (!hasAnyConfiguredTargets || (candidateChannels.isEmpty() && !hasOfflineBlockConfigured)) {
             _activeFailoverMap.value = emptyMap()
             val slaGuardVpns = if (ScenarioStore.isRoutingPaused(context)) emptySet() else vpnChannels.keys
             val syncScript = RouteRuleBuilder.buildFullSyncScript(
@@ -740,8 +741,12 @@ internal class RouteSyncCoordinator(
         }
 
         val splitVpnInterfaces = vpnChannels.filterValues { it.vpnOwnerUid > 0 }.keys
-        var routeReadyChannels = getInterfacesWithDefaultRoute(candidateChannels, splitVpnInterfaces)
-        if ((candidateChannels intersect splitVpnInterfaces).any { it !in routeReadyChannels }) {
+        var routeReadyChannels = if (candidateChannels.isEmpty()) {
+            emptySet()
+        } else {
+            getInterfacesWithDefaultRoute(candidateChannels, splitVpnInterfaces)
+        }
+        if (candidateChannels.isNotEmpty() && (candidateChannels intersect splitVpnInterfaces).any { it !in routeReadyChannels }) {
             // Network callbacks may precede installation of the VPN routing table by netd.
             delay(650L)
             routeReadyChannels = getInterfacesWithDefaultRoute(candidateChannels, splitVpnInterfaces)
@@ -778,8 +783,11 @@ internal class RouteSyncCoordinator(
                     failoverResolution.fallbackRoutes.entries.joinToString { "${it.key}->${it.value}" }
             )
         }
+        if (failoverResolution.blockedUids.isNotEmpty()) {
+            Log.i(TAG, "Offline fallback block active for ${failoverResolution.blockedUids.size} UID(s)")
+        }
 
-        if (failoverResolution.activeChannelMap.isEmpty() && candidateChannels.isNotEmpty()) {
+        if (failoverResolution.activeChannelMap.isEmpty() && candidateChannels.isNotEmpty() && failoverResolution.blockedUids.isEmpty()) {
             Log.w(
                 TAG,
                 "None of $candidateChannels is currently usable (offline or unvalidated); clearing their kernel rules " +
@@ -815,7 +823,9 @@ internal class RouteSyncCoordinator(
             dnsExcludedUids = vpnOwnerUids,
             vpnCidrTargets = vpnCidrTargets,
             ipv6DisabledUids = ipv6DisabledUids,
-            ipv6Capabilities = ipv6Caps
+            ipv6Capabilities = ipv6Caps,
+            offlineBlockedUids = failoverResolution.blockedUids,
+            strictFailClosedUids = failoverResolution.strictFailClosedUids
         )
         val success = shell.executeCommand(script, timeoutSeconds = RULE_SCRIPT_TIMEOUT_SECONDS)
 
@@ -837,7 +847,8 @@ internal class RouteSyncCoordinator(
                 vpnInterfaces = vpnChannels.keys,
                 vpnCidrTargets = vpnCidrTargets,
                 ipv6DisabledUids = ipv6DisabledUids,
-                ipv6Capabilities = ipv6Caps
+                ipv6Capabilities = ipv6Caps,
+                strictFailClosedUids = failoverResolution.strictFailClosedUids
             )
             val cidrIfaces = vpnCidrTargets.map { it.interfaceName }.toSet()
             val bootSaved = if (bootChannels.isEmpty() && cidrIfaces.isEmpty() && ipv6DisabledUids.isEmpty()) {

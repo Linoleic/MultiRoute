@@ -188,11 +188,17 @@ object RouteRuleBuilder {
     /**
      * Builds per-UID routing rules for both IPv4 and IPv6.
      * Rejects invalid interfaces and UIDs.
+     *
+     * When a UID is in [strictFailClosedUids], an `unreachable` guard is appended at the same [pref]
+     * right after the `lookup <iface>` rule for both IPv4 and IPv6 so that if the interface or its
+     * routing table disappears before the next sync, traffic fails closed instead of leaking to the
+     * system default network.
      */
     fun buildUidRoutingCommands(
         channelToUidsMap: Map<String, List<Int>>,
         pref: Int = DEFAULT_RULE_PREF,
-        vpnInterfaces: Set<String> = emptySet()
+        vpnInterfaces: Set<String> = emptySet(),
+        strictFailClosedUids: Set<Int> = emptySet()
     ): List<String> {
         val commands = mutableListOf<String>()
         val sortedChannels = channelToUidsMap.keys.sorted()
@@ -201,14 +207,39 @@ object RouteRuleBuilder {
             val isPhysical = iface !in vpnInterfaces && !isTunnelInterface(iface)
             val uids = channelToUidsMap[iface]?.filter { isValidUid(it) }?.distinct()?.sorted() ?: continue
             for (uid in uids) {
+                val failClosed = uid in strictFailClosedUids
                 commands.add("$IP_BIN rule add uidrange $uid-$uid lookup $iface pref $pref;")
+                if (failClosed) {
+                    commands.add("$IP_BIN rule add unreachable uidrange $uid-$uid pref $pref;")
+                }
                 commands.add("$IP_BIN -6 rule add uidrange $uid-$uid lookup $iface pref $pref;")
-                if (isPhysical) {
+                if (isPhysical || failClosed) {
                     // Keep the guard even while IPv6 works: an IPv4-only physical channel or a later
                     // route withdrawal must not let this UID fall through to another link. A successful
                     // lookup above wins first.
                     commands.add("$IP_BIN -6 rule add unreachable uidrange $uid-$uid pref $pref;")
                 }
+            }
+        }
+        return commands
+    }
+
+    /**
+     * Builds `unreachable` blocking rules at [pref] for UIDs whose assigned channel is offline
+     * and configured to block fallback rather than falling back to the system default network.
+     */
+    fun buildOfflineBlockCommands(
+        offlineBlockedUids: Collection<Int>,
+        pref: Int = DEFAULT_RULE_PREF,
+        capabilities: Ipv6KernelCapabilities = Ipv6KernelCapabilities.DEFAULT_ASSUMED
+    ): List<String> {
+        val validUids = offlineBlockedUids.filter(::isValidUid).distinct().sorted()
+        if (validUids.isEmpty()) return emptyList()
+        val commands = mutableListOf<String>()
+        for (uid in validUids) {
+            commands.add("$IP_BIN rule add unreachable uidrange $uid-$uid pref $pref;")
+            if (capabilities.ip6Rule) {
+                commands.add("$IP_BIN -6 rule add unreachable uidrange $uid-$uid pref $pref;")
             }
         }
         return commands
@@ -284,7 +315,9 @@ object RouteRuleBuilder {
         ipv6DisabledUids: Set<Int> = emptySet(),
         ipv6Capabilities: Ipv6KernelCapabilities = Ipv6KernelCapabilities.DEFAULT_ASSUMED,
         ipv6DisablePref: Int = IPV6_DISABLE_PREF,
-        ipv6DnsBlockPref: Int = IPV6_DNS_BLOCK_PREF
+        ipv6DnsBlockPref: Int = IPV6_DNS_BLOCK_PREF,
+        offlineBlockedUids: Set<Int> = emptySet(),
+        strictFailClosedUids: Set<Int> = emptySet()
     ): String {
         val commands = mutableListOf<String>()
         commands.addAll(
@@ -303,7 +336,7 @@ object RouteRuleBuilder {
         commands.addAll(buildIpv6DisableCommands(ipv6DisabledUids, ipv6DisablePref, ipv6Capabilities))
         commands.addAll(buildVpnCidrPassthroughCommands(vpnCidrTargets, vpnCidrPref))
 
-        val uidCmds = buildUidRoutingCommands(channelToUidsMap, pref, vpnInterfaces)
+        val uidCmds = buildUidRoutingCommands(channelToUidsMap, pref, vpnInterfaces, strictFailClosedUids)
         if (uidCmds.isNotEmpty()) {
             val physicalPrefixes = connectedPrefixes.filterKeys {
                 it !in vpnInterfaces && !isTunnelInterface(it)
@@ -316,6 +349,8 @@ object RouteRuleBuilder {
             }
             commands.addAll(uidCmds)
         }
+        val routedUids = channelToUidsMap.filterKeys(::isValidInterfaceName).values.flatten().toSet()
+        commands.addAll(buildOfflineBlockCommands(offlineBlockedUids - routedUids, pref, ipv6Capabilities))
         // DNS redirection is applied together with the routing rules so both are atomic and both are
         // replayed by the boot script. An empty [channelResolvers] flushes the chain and drops the jump.
         val uidResolvers = resolveUidResolvers(channelToUidsMap, channelResolvers, dnsExcludedUids)
@@ -1052,7 +1087,9 @@ exit 0
             val from = range.substringBefore('-').toIntOrNull() ?: continue
             val to = range.substringAfter('-', range).toIntOrNull() ?: continue
             if (from != to || !isValidUid(from)) continue
-            result[from] = table
+            if (table != "unreachable" || from !in result) {
+                result[from] = table
+            }
         }
         return result
     }

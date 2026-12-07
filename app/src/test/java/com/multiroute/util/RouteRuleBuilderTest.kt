@@ -800,4 +800,31 @@ class RouteRuleBuilderTest {
         assertFalse(script.contains("for _f in"))
         assertFalse(script.contains("@@"))
     }
+
+    @Test
+    fun testOfflineBlockAndStrictFailClosedRules() {
+        val script = RouteRuleBuilder.buildFullSyncScript(
+            channelToUidsMap = mapOf("rmnet_data0" to listOf(10400)),
+            connectedPrefixes = mapOf("rmnet_data0" to listOf("10.0.0.0/24")),
+            offlineBlockedUids = setOf(10401),
+            strictFailClosedUids = setOf(10400)
+        )
+        assertTrue(script.contains("/system/bin/ip rule add uidrange 10400-10400 lookup rmnet_data0 pref 14500;"))
+        assertTrue(script.contains("/system/bin/ip rule add unreachable uidrange 10400-10400 pref 14500;"))
+        assertTrue(script.contains("/system/bin/ip -6 rule add unreachable uidrange 10400-10400 pref 14500;"))
+        assertTrue(script.contains("/system/bin/ip rule add unreachable uidrange 10401-10401 pref 14500;"))
+        assertTrue(script.contains("/system/bin/ip -6 rule add unreachable uidrange 10401-10401 pref 14500;"))
+        assertFalse(script.contains("uidrange 10401-10401 lookup"))
+        assertFalse(script.contains("uidrange 10401-10401 to 192.168.0.0/16"))
+
+        val parsed = RouteRuleBuilder.parseKernelUidRules(
+            listOf(
+                "14500:\tfrom all uidrange 10400-10400 lookup rmnet_data0",
+                "14500:\tfrom all uidrange 10400-10400 unreachable",
+                "14500:\tfrom all uidrange 10401-10401 unreachable"
+            ),
+            includeUnreachable = true
+        )
+        assertEquals(mapOf(10400 to "rmnet_data0", 10401 to "unreachable"), parsed)
+    }
 }

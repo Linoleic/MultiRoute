@@ -305,6 +305,30 @@ class ConfigTransferTest {
             RouteConfigProvider.parseChannelBackupMapJson(settings[RouteConfigProvider.KEY_CHANNEL_BACKUP_MAP] as String)
         )
 
+        val blockDoc = document().put(
+            "settings",
+            JSONObject().put(
+                "channelBackups",
+                JSONObject().put(simTarget, com.multiroute.util.ChannelFailoverResolver.BACKUP_BLOCK_OFFLINE)
+            )
+        )
+        val parsedBlock = ConfigTransfer.parse(blockDoc.toString())!!
+        assertEquals(
+            mapOf(simTarget to com.multiroute.util.ChannelFailoverResolver.BACKUP_BLOCK_OFFLINE),
+            RouteConfigProvider.parseChannelBackupMapJson(
+                parsedBlock.rulesSettings.getValue(ConfigTransfer.Section.ROUTING)[RouteConfigProvider.KEY_CHANNEL_BACKUP_MAP] as String
+            )
+        )
+
+        val invalidBlockAsSource = document().put(
+            "settings",
+            JSONObject().put(
+                "channelBackups",
+                JSONObject().put(com.multiroute.util.ChannelFailoverResolver.BACKUP_BLOCK_OFFLINE, "wlan0")
+            )
+        )
+        assertNull(ConfigTransfer.parse(invalidBlockAsSource.toString()))
+
         val cyclic = document().put(
             "settings",
             JSONObject().put("channelBackups", JSONObject().put("wlan1", "wlan0").put("wlan0", "wlan1"))

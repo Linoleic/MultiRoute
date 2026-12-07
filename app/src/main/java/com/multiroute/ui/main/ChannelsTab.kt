@@ -165,10 +165,38 @@ fun ChannelsTab(
 
                     if (uiState.activeFailovers.isNotEmpty()) {
                         item(key = "active-failovers-banner") {
+                            val hasBlocked = uiState.activeFailovers.values.any(ChannelFailoverResolver::isBlockOfflineTarget)
+                            val allBlocked = uiState.activeFailovers.values.all(ChannelFailoverResolver::isBlockOfflineTarget)
+                            val resolveTargetLabel: (String) -> String = { raw ->
+                                if (ChannelFailoverResolver.isBlockOfflineTarget(raw)) {
+                                    context.getString(R.string.channel_backup_block_active_short)
+                                } else {
+                                    uiState.channels.firstOrNull { it.id == raw || it.interfaceName == raw }
+                                        ?.let { NetworkUtils.channelLabel(context, it) }
+                                        ?: NetworkUtils.savedTargetLabel(context, raw)
+                                }
+                            }
+                            val bannerText = if (allBlocked) {
+                                stringResource(
+                                    R.string.channel_failover_blocked_banner,
+                                    uiState.activeFailovers.keys.joinToString(" · ", transform = resolveTargetLabel)
+                                )
+                            } else {
+                                stringResource(
+                                    R.string.channel_failover_banner,
+                                    uiState.activeFailovers.entries.joinToString(" · ") { (src, dst) ->
+                                        "${resolveTargetLabel(src)} → ${resolveTargetLabel(dst)}"
+                                    }
+                                )
+                            }
                             Surface(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = MaterialTheme.shapes.medium,
-                                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f)
+                                color = if (hasBlocked) {
+                                    MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f)
+                                } else {
+                                    MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f)
+                                }
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -176,18 +204,25 @@ fun ChannelsTab(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Icon(
-                                        painter = painterResource(R.drawable.ic_symbol_warning),
+                                        painter = painterResource(
+                                            if (hasBlocked) R.drawable.ic_symbol_error else R.drawable.ic_symbol_warning
+                                        ),
                                         contentDescription = null,
                                         modifier = Modifier.size(18.dp),
-                                        tint = MaterialTheme.colorScheme.onTertiaryContainer
+                                        tint = if (hasBlocked) {
+                                            MaterialTheme.colorScheme.onErrorContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onTertiaryContainer
+                                        }
                                     )
                                     Text(
-                                        text = stringResource(
-                                            R.string.channel_failover_banner,
-                                            uiState.activeFailovers.entries.joinToString(" · ") { "${it.key} → ${it.value}" }
-                                        ),
+                                        text = bannerText,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onTertiaryContainer
+                                        color = if (hasBlocked) {
+                                            MaterialTheme.colorScheme.onErrorContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onTertiaryContainer
+                                        }
                                     )
                                 }
                             }
@@ -1574,15 +1609,25 @@ fun ChannelDetailCard(
             vpnUpstreamAction?.invoke()
 
             if (!channel.isHotspot && (activeFailoverTarget != null || !backupTarget.isNullOrBlank())) {
-                val failoverNote = if (activeFailoverTarget != null) {
-                    stringResource(R.string.channel_failover_active_note, activeFailoverTarget)
-                } else {
-                    stringResource(R.string.channel_backup_configured_short, backupTarget!!)
+                val isActiveBlocked = ChannelFailoverResolver.isBlockOfflineTarget(activeFailoverTarget)
+                val isBackupBlocked = ChannelFailoverResolver.isBlockOfflineTarget(backupTarget)
+                val failoverNote = when {
+                    isActiveBlocked -> stringResource(R.string.channel_failover_blocked_active_note)
+                    activeFailoverTarget != null -> stringResource(R.string.channel_failover_active_note, activeFailoverTarget)
+                    isBackupBlocked -> stringResource(R.string.channel_backup_block_short)
+                    else -> stringResource(
+                        R.string.channel_backup_configured_short,
+                        NetworkUtils.savedTargetLabel(LocalContext.current, backupTarget!!)
+                    )
                 }
                 Text(
                     text = failoverNote,
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (activeFailoverTarget != null) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = when {
+                        isActiveBlocked -> MaterialTheme.colorScheme.error
+                        activeFailoverTarget != null -> MaterialTheme.colorScheme.tertiary
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -1705,6 +1750,49 @@ internal fun ChannelBackupPickerSheet(
                             painter = painterResource(R.drawable.ic_symbol_check),
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+            val blockSelected = ChannelFailoverResolver.isBlockOfflineTarget(currentBackup)
+            Surface(
+                onClick = { onSelectBackup(ChannelFailoverResolver.BACKUP_BLOCK_OFFLINE) },
+                shape = RoundedCornerShape(12.dp),
+                color = if (blockSelected) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
+                else MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.channel_backup_block_title),
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                            color = if (blockSelected) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = stringResource(R.string.channel_backup_block_desc),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (blockSelected) {
+                                MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f)
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    }
+                    if (blockSelected) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_symbol_check),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error
                         )
                     }
                 }

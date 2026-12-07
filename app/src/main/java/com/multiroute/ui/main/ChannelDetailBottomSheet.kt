@@ -411,12 +411,15 @@ internal fun ChannelDetailContent(
                     )
                     if (!channel.isHotspot) {
                         val ctx = LocalContext.current
-                        val backupDisplay = if (backupTarget.isNullOrBlank()) {
-                            stringResource(com.multiroute.R.string.channel_backup_default)
-                        } else {
-                            channels.firstOrNull { it.id == backupTarget || it.interfaceName == backupTarget }
-                                ?.let { NetworkUtils.channelLabel(ctx, it) }
-                                ?: NetworkUtils.savedTargetLabel(ctx, backupTarget)
+                        val backupDisplay = when {
+                            backupTarget.isNullOrBlank() -> stringResource(com.multiroute.R.string.channel_backup_default)
+                            com.multiroute.util.ChannelFailoverResolver.isBlockOfflineTarget(backupTarget) ->
+                                stringResource(com.multiroute.R.string.channel_backup_block_title)
+                            else -> {
+                                channels.firstOrNull { it.id == backupTarget || it.interfaceName == backupTarget }
+                                    ?.let { NetworkUtils.channelLabel(ctx, it) }
+                                    ?: NetworkUtils.savedTargetLabel(ctx, backupTarget)
+                            }
                         }
                         DetailPropertyRow(
                             label = stringResource(com.multiroute.R.string.channel_backup_label),
@@ -424,13 +427,24 @@ internal fun ChannelDetailContent(
                             onChange = onChangeBackupChannel
                         )
                         if (activeFailoverTarget != null) {
-                            val activeLabel = channels.firstOrNull {
-                                it.id == activeFailoverTarget || it.interfaceName == activeFailoverTarget
-                            }?.let { NetworkUtils.channelLabel(ctx, it) } ?: activeFailoverTarget
+                            val isActiveBlocked =
+                                com.multiroute.util.ChannelFailoverResolver.isBlockOfflineTarget(activeFailoverTarget)
+                            val activeText = if (isActiveBlocked) {
+                                stringResource(com.multiroute.R.string.channel_failover_blocked_active_note)
+                            } else {
+                                val activeLabel = channels.firstOrNull {
+                                    it.id == activeFailoverTarget || it.interfaceName == activeFailoverTarget
+                                }?.let { NetworkUtils.channelLabel(ctx, it) } ?: activeFailoverTarget
+                                stringResource(com.multiroute.R.string.channel_failover_active_note, activeLabel)
+                            }
                             Text(
-                                text = stringResource(com.multiroute.R.string.channel_failover_active_note, activeLabel),
+                                text = activeText,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.tertiary
+                                color = if (isActiveBlocked) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.tertiary
+                                }
                             )
                         }
                     }

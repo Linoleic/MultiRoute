@@ -360,7 +360,7 @@ class RouteConfigProvider : ContentProvider() {
                 setChannelBackupMap(context, current)
                 return true
             }
-            if (!ChannelFailoverResolver.isValidBackupTarget(backupChannel)) return false
+            if (!ChannelFailoverResolver.isValidBackupValue(backupChannel)) return false
             if (ChannelFailoverResolver.wouldCreateCycle(current, sourceChannel, backupChannel)) {
                 return false
             }
