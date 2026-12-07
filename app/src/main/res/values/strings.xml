@@ -223,6 +223,8 @@
     <string name="ui_hotspot_reported_upstream">系统当前上游</string>
     <string name="topology_action_hotspot_upstream">更改上游</string>
     <string name="settings_hotspot_hook_status">热点上行 Hook (Tethering)</string>
+    <string name="settings_vpn_hook_status">VPN 增强 Hook (system_server)</string>
+    <string name="diag_vpn_hook_summary">多 VPN 共存 %1$s · VPN 隐藏 %2$s</string>
     <string name="diag_hotspot_hook_old">已加载旧版本，请重启生效</string>
     <string name="diag_hotspot_hook_not_loaded">未加载（请检查 NetworkStack Tethering 作用域）</string>
     <string name="ui_vpn_upstream_shortcut">上游 · %1$s</string>
@@ -1337,13 +1339,12 @@
     <string name="vpn_mgmt_tools_summary">管理多 VPN 共存、内网 CIDR 穿透与 VPN 隐藏</string>
     <string name="vpn_mgmt_summary_multi_on">多 VPN 已开启（%1$d 副槽位）</string>
     <string name="vpn_mgmt_summary_hide_on">VPN 隐藏已开启（%1$d 应用）</string>
-    <string name="vpn_mgmt_hook_ready_badge">Hook 就绪</string>
     <string name="vpn_mgmt_hook_reboot_badge">需重启</string>
     <string name="vpn_mgmt_cidr_collapsed_active">已开启 %1$d / %2$d 个 · 点击展开</string>
     <string name="vpn_mgmt_cidr_collapsed_none">未开启 · 点击展开配置</string>
     <string name="settings_multi_vpn_section">同用户多 VPN 共存</string>
     <string name="settings_multi_vpn_title">允许副槽位 VPN 共存</string>
-    <string name="settings_multi_vpn_desc_ready">Hook 已就绪 · 选中的副槽位 VPN 将在独立通道运行，不抢占主 VPN</string>
+    <string name="settings_multi_vpn_desc_ready">选中的副槽位 VPN 将在独立通道运行，不抢占主 VPN</string>
     <string name="settings_multi_vpn_desc_needs_reboot">需重启系统生效 · 仅对选中的副槽位 VPN 应用生效</string>
     <string name="settings_multi_vpn_apps_title">副槽位 VPN 应用</string>
     <string name="settings_multi_vpn_apps_none">未选择（将沿用系统单 VPN 互踢）</string>
@@ -1353,7 +1354,7 @@
     <string name="settings_multi_vpn_picker_hint">副槽位 VPN 默认不接管全局流量，仅处理在 MultiRoute 中显式分流给它的应用；系统「始终开启/锁死」开启时副槽位会自动停用。</string>
     <string name="settings_multi_vpn_uninstalled_suffix">（未安装）</string>
     <string name="settings_vpn_hide_title">隐藏运行中的 VPN</string>
-    <string name="settings_vpn_hide_desc_ready">Hook 已就绪 · 在系统网络 API 层对所选应用隐藏 VPN 状态（零进程注入，不隐藏底层 tun 网卡枚举）</string>
+    <string name="settings_vpn_hide_desc_ready">在系统网络 API 层对所选应用隐藏 VPN 状态（零进程注入，不隐藏底层 tun 网卡枚举）</string>
     <string name="settings_vpn_hide_desc_needs_reboot">需重启系统以在 system_server 中加载隐藏 VPN Hook（重启后生效）</string>
     <string name="settings_vpn_hide_apps_title">选择隐藏 VPN 的应用</string>
     <string name="settings_vpn_hide_apps_none">未选择应用（点击添加）</string>

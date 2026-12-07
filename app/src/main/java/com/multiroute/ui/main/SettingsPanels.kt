@@ -141,6 +141,19 @@ internal fun ModuleDiagnosticsPanel(uiState: MainUiState, onProxyUpstream: () ->
                     com.multiroute.util.HotspotHookState.UNKNOWN -> com.multiroute.R.string.ui_unknown
                 })
             )
+            // 5b. VPN 增强 Hook 状态 (system_server)
+            DiagnosticItem(
+                label = stringResource(com.multiroute.R.string.settings_vpn_hook_status),
+                value = if (diag != null) {
+                    stringResource(
+                        com.multiroute.R.string.diag_vpn_hook_summary,
+                        if (diag.multiVpnHookReady == true) "✓" else "✗",
+                        if (diag.vpnHideHookReady == true) "✓" else "✗"
+                    )
+                } else {
+                    stringResource(com.multiroute.R.string.ui_unknown)
+                }
+            )
             // 6. IPv6 与 DNS 治理能力
             val ipv6Caps = diag?.ipv6Capabilities
             if (ipv6Caps != null && ipv6Caps.probed) {

@@ -223,6 +223,8 @@
     <string name="ui_hotspot_reported_upstream">Active system upstream</string>
     <string name="topology_action_hotspot_upstream">Change upstream</string>
     <string name="settings_hotspot_hook_status">Hotspot upstream hook (Tethering)</string>
+    <string name="settings_vpn_hook_status">VPN enhancement hooks (system_server)</string>
+    <string name="diag_vpn_hook_summary">Multi-VPN %1$s · VPN Hide %2$s</string>
     <string name="diag_hotspot_hook_old">Outdated version loaded; reboot to update</string>
     <string name="diag_hotspot_hook_not_loaded">Not loaded (check NetworkStack Tethering scope)</string>
     <string name="ui_vpn_upstream_shortcut">Upstream · %1$s</string>
@@ -1342,13 +1344,12 @@
     <string name="vpn_mgmt_tools_summary">Manage multi-VPN coexistence, intranet CIDR passthrough, and VPN hiding</string>
     <string name="vpn_mgmt_summary_multi_on">Multi-VPN on (%1$d secondary)</string>
     <string name="vpn_mgmt_summary_hide_on">VPN hide on (%1$d apps)</string>
-    <string name="vpn_mgmt_hook_ready_badge">Hook Ready</string>
     <string name="vpn_mgmt_hook_reboot_badge">Reboot Needed</string>
     <string name="vpn_mgmt_cidr_collapsed_active">Active: %1$d / %2$d · Tap to expand</string>
     <string name="vpn_mgmt_cidr_collapsed_none">Off · Tap to configure</string>
     <string name="settings_multi_vpn_section">Multi-VPN Coexistence</string>
     <string name="settings_multi_vpn_title">Enable secondary VPN slots</string>
-    <string name="settings_multi_vpn_desc_ready">Hooks ready · selected apps run in isolated secondary VPN slots without revoking primary VPN</string>
+    <string name="settings_multi_vpn_desc_ready">Selected apps run in isolated secondary VPN slots without revoking primary VPN</string>
     <string name="settings_multi_vpn_desc_needs_reboot">Reboot required for hooks · applies only to selected secondary VPN apps</string>
     <string name="settings_multi_vpn_apps_title">Secondary VPN apps</string>
     <string name="settings_multi_vpn_apps_none">None selected (native single-VPN behavior)</string>
@@ -1358,7 +1359,7 @@
     <string name="settings_multi_vpn_picker_hint">Secondary VPNs never capture global traffic; they only handle apps explicitly assigned to them in MultiRoute. Disabled automatically while VPN Lockdown is active.</string>
     <string name="settings_multi_vpn_uninstalled_suffix"> (not installed)</string>
     <string name="settings_vpn_hide_title">Hide Active VPN</string>
-    <string name="settings_vpn_hide_desc_ready">Hooks ready · hide VPN status in system network APIs for selected apps (zero app injection; does not hide raw tun interface enumeration)</string>
+    <string name="settings_vpn_hide_desc_ready">Hide VPN status in system network APIs for selected apps (zero app injection; does not hide raw tun interface enumeration)</string>
     <string name="settings_vpn_hide_desc_needs_reboot">Reboot required to load VPN hide hooks in system_server</string>
     <string name="settings_vpn_hide_apps_title">Apps to Hide VPN From</string>
     <string name="settings_vpn_hide_apps_none">No apps selected (tap to choose)</string>

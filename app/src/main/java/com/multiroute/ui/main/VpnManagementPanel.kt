@@ -120,7 +120,9 @@ internal fun VpnManagementPanel(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    HookStatusBadge(ready = multiVpnHookReady)
+                    if (!multiVpnHookReady) {
+                        HookRebootBadge()
+                    }
                 }
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
@@ -412,7 +414,9 @@ internal fun VpnManagementPanel(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    HookStatusBadge(ready = vpnHideHookReady)
+                    if (!vpnHideHookReady) {
+                        HookRebootBadge()
+                    }
                 }
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
@@ -524,18 +528,16 @@ internal fun VpnManagementPanel(
 }
 
 @Composable
-private fun HookStatusBadge(ready: Boolean) {
+private fun HookRebootBadge() {
     Surface(
         shape = RoundedCornerShape(50),
-        color = if (ready) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.tertiaryContainer
+        color = MaterialTheme.colorScheme.tertiaryContainer
     ) {
         Text(
-            text = stringResource(
-                if (ready) R.string.vpn_mgmt_hook_ready_badge else R.string.vpn_mgmt_hook_reboot_badge
-            ),
+            text = stringResource(R.string.vpn_mgmt_hook_reboot_badge),
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
             style = MaterialTheme.typography.labelSmall,
-            color = if (ready) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onTertiaryContainer,
+            color = MaterialTheme.colorScheme.onTertiaryContainer,
             maxLines = 1
         )
     }
