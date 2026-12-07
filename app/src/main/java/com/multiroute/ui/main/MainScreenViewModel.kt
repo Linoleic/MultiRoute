@@ -22,6 +22,7 @@ import com.multiroute.model.ScenarioTrigger
 import com.multiroute.model.ScenarioVpnCondition
 import com.multiroute.tile.TileRefreshHelper
 import com.multiroute.util.AppTrafficSnapshot
+import com.multiroute.util.ChannelDnsDiagnosticResult
 import com.multiroute.util.ChannelHealthStatus
 import com.multiroute.util.ChannelTrafficStats
 import com.multiroute.util.RouteRuleBuilder
@@ -72,6 +73,9 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     private val _channelHealth = MutableStateFlow<Map<String, ChannelHealthStatus>>(emptyMap())
     val channelHealth: StateFlow<Map<String, ChannelHealthStatus>> = _channelHealth.asStateFlow()
 
+    private val _channelDnsDiagnostics = MutableStateFlow<Map<String, ChannelDnsDiagnosticResult>>(emptyMap())
+    val channelDnsDiagnostics: StateFlow<Map<String, ChannelDnsDiagnosticResult>> = _channelDnsDiagnostics.asStateFlow()
+
     private val _appTrafficStats = MutableStateFlow<Map<Int, AppTrafficSnapshot>>(emptyMap())
     val appTrafficStats: StateFlow<Map<Int, AppTrafficSnapshot>> = _appTrafficStats.asStateFlow()
 
@@ -103,6 +107,7 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
             cellularControlStateFlow = _cellularControlState,
             channelTrafficFlow = _channelTraffic,
             channelHealthFlow = _channelHealth,
+            channelDnsFlow = _channelDnsDiagnostics,
             onRefreshScenario = { scenarioDelegate.refreshScenarioState() },
             onRulesMigrated = {
                 appRoutingDelegate.reloadStoredTargets()
@@ -346,6 +351,7 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     }
     fun probeChannelsHealthNow() = envDelegate.probeChannelsHealthNow()
     fun probeSingleChannelHealth(channel: NetworkChannel) = envDelegate.probeSingleChannelHealth(channel)
+    fun probeSingleChannelDns(channel: NetworkChannel) = envDelegate.probeSingleChannelDns(channel)
     fun toggleChannelHealthAutoProbe() = envDelegate.toggleChannelHealthAutoProbe()
     fun setChannelBackup(sourceChannelId: String, backupChannelId: String?) =
         envDelegate.setChannelBackup(sourceChannelId, backupChannelId)

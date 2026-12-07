@@ -1436,4 +1436,24 @@
     <string name="settings_dns_ipv6_l2">IPv6 DNS: no ip6table_nat in kernel; auto-falling back to IPv4 via filter REJECT (L2)</string>
     <string name="settings_dns_ipv6_l3">IPv6 DNS: auto-falling back to IPv4 via ip -6 rule (L3)</string>
     <string name="settings_dns_ipv6_unavailable">IPv6 DNS: kernel filtering unavailable; use per-app Disable IPv6 if needed</string>
+    <string name="channel_dns_probe_btn">DNS egress &amp; leak check</string>
+    <string name="channel_dns_probing">Probing channel DNS…</string>
+    <string name="channel_dns_result_title">DNS egress &amp; leak diagnostics</string>
+    <string name="channel_dns_status_ok">Healthy</string>
+    <string name="channel_dns_status_info">Info</string>
+    <string name="channel_dns_status_warn">Warning</string>
+    <string name="channel_dns_status_error">Error</string>
+    <string name="channel_dns_no_resolvers">No DNS resolvers configured on this channel</string>
+    <string name="channel_dns_egress_ip">Egress resolver: %1$s</string>
+    <string name="channel_dns_finding_all_unreachable">All configured DNS resolvers are unreachable</string>
+    <string name="channel_dns_finding_v6_unreachable">IPv6 DNS resolver is unreachable (relying on IPv4 DNS)</string>
+    <string name="channel_dns_finding_l1">IPv6 DNS: ip6tables NAT redirection active on this channel (L1)</string>
+    <string name="channel_dns_finding_l2">IPv6 DNS: no ip6table_nat; falling back to IPv4 via filter REJECT (L2)</string>
+    <string name="channel_dns_finding_l3">IPv6 DNS: falling back to IPv4 via ip -6 rule (L3)</string>
+    <string name="channel_dns_finding_v6_leak_risk">Risk: kernel cannot filter IPv6 DNS and default link has IPv6 DNS; enable Disable IPv6 per app if needed</string>
+    <string name="channel_dns_finding_follow_off">DNS-follows-channel is off; routed apps may query the default network resolver</string>
+    <string name="channel_dns_finding_private_dns">Strict Private DNS (%1$s) is active; DoT queries bypass UDP 53 redirection</string>
+    <string name="channel_dns_finding_fake_ip">Fake-IP (198.18.0.0/15) detected; proxy client intercepts DNS resolution</string>
+    <string name="channel_dns_finding_egress_isolated">DNS egress resolver (%1$s) is isolated from the default channel</string>
+    <string name="channel_dns_finding_egress_shared">Warning: DNS egress resolver (%1$s) matches the default channel</string>
 </resources>

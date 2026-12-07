@@ -1431,4 +1431,24 @@
     <string name="settings_dns_ipv6_l2">IPv6 DNS：内核无 ip6table_nat，已自动通过 filter REJECT 回落至 IPv4 解析 (L2)</string>
     <string name="settings_dns_ipv6_l3">IPv6 DNS：已通过 ip -6 rule 回落至 IPv4 解析 (L3)</string>
     <string name="settings_dns_ipv6_unavailable">IPv6 DNS：内核不支持过滤，建议对异常应用开启「禁用 IPv6」</string>
+    <string name="channel_dns_probe_btn">DNS 出口与泄漏检测</string>
+    <string name="channel_dns_probing">正在探测通道 DNS…</string>
+    <string name="channel_dns_result_title">DNS 出口与泄漏诊断</string>
+    <string name="channel_dns_status_ok">正常</string>
+    <string name="channel_dns_status_info">提示</string>
+    <string name="channel_dns_status_warn">告警</string>
+    <string name="channel_dns_status_error">异常</string>
+    <string name="channel_dns_no_resolvers">该通道未配置任何 DNS 解析器</string>
+    <string name="channel_dns_egress_ip">出口解析器：%1$s</string>
+    <string name="channel_dns_finding_all_unreachable">所有配置的 DNS 解析器均不可达</string>
+    <string name="channel_dns_finding_v6_unreachable">IPv6 DNS 解析器不可达（已降级依赖 IPv4 DNS）</string>
+    <string name="channel_dns_finding_l1">IPv6 DNS：已启用 ip6tables NAT 改写至本通道解析器 (L1)</string>
+    <string name="channel_dns_finding_l2">IPv6 DNS：内核无 ip6table_nat，已通过 filter REJECT 回落 IPv4 改写 (L2)</string>
+    <string name="channel_dns_finding_l3">IPv6 DNS：已通过 ip -6 rule 端口拦截回落 IPv4 改写 (L3)</string>
+    <string name="channel_dns_finding_v6_leak_risk">风险：内核不支持 IPv6 DNS 拦截且默认网络存在 IPv6 DNS，建议对分流应用开启「禁用 IPv6」</string>
+    <string name="channel_dns_finding_follow_off">已关闭「DNS 随指派通道解析」，分流应用可能通过默认网络解析 DNS</string>
+    <string name="channel_dns_finding_private_dns">系统已启用强制私人 DNS（%1$s），DoT 查询可能不走 UDP 53 改写</string>
+    <string name="channel_dns_finding_fake_ip">检测到 Fake-IP（198.18.0.0/15），代理客户端接管了域名解析</string>
+    <string name="channel_dns_finding_egress_isolated">DNS 出口解析器（%1$s）与默认通道已隔离</string>
+    <string name="channel_dns_finding_egress_shared">告警：DNS 出口解析器（%1$s）与默认通道相同，请核对上游/分流配置</string>
 </resources>

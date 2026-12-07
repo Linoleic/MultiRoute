@@ -537,6 +537,7 @@ fun MainScreen(
                         val hotspotStatus by com.multiroute.wifi.DualWifiManager.status.collectAsState()
                         val hotspotState by viewModel.hotspotController.state.collectAsState()
                         val healthMap by viewModel.channelHealth.collectAsState()
+                        val dnsMap by viewModel.channelDnsDiagnostics.collectAsState()
                         val routedApps = remember(channel.id, channel.interfaceName, uiState.routing.baseApps) {
                             uiState.routing.baseApps.filter { it.targetChannelId == channel.id || it.targetChannelId == channel.interfaceName }
                         }
@@ -551,6 +552,8 @@ fun MainScreen(
                             trafficFlow = viewModel.channelTraffic,
                             healthStatus = healthMap[channel.id],
                             isProbingHealth = uiState.isProbingHealth || channel.id in uiState.probingHealthChannelIds,
+                            dnsDiagnostics = dnsMap[channel.id],
+                            isProbingDns = channel.id in uiState.probingDnsChannelIds,
                             backupTarget = uiState.channelBackups[channel.id],
                             activeFailoverTarget = uiState.activeFailovers[channel.id]
                                 ?: uiState.activeFailovers[channel.interfaceName],
@@ -601,6 +604,9 @@ fun MainScreen(
                             } else null,
                             onProbeHealth = if (!channel.isHotspot) {
                                 { viewModel.probeSingleChannelHealth(channel) }
+                            } else null,
+                            onProbeDns = if (!channel.isHotspot) {
+                                { viewModel.probeSingleChannelDns(channel) }
                             } else null,
                             onChangeBackupChannel = if (!channel.isHotspot) {
                                 {

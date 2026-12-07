@@ -91,6 +91,7 @@ data class ChannelProbeUiState(
     val isProbingHealth: Boolean = false,
     val testingChannelIds: Set<String> = emptySet(),
     val probingHealthChannelIds: Set<String> = emptySet(),
+    val probingDnsChannelIds: Set<String> = emptySet(),
     val channelBackups: Map<String, String> = emptyMap(),
     val activeFailovers: Map<String, String> = emptyMap(),
     val testServerConfig: TestServerConfig = TestServerConfig()
@@ -209,6 +210,7 @@ data class MainUiState(
     val isProbingHealth: Boolean get() = channelProbe.isProbingHealth
     val testingChannelIds: Set<String> get() = channelProbe.testingChannelIds
     val probingHealthChannelIds: Set<String> get() = channelProbe.probingHealthChannelIds
+    val probingDnsChannelIds: Set<String> get() = channelProbe.probingDnsChannelIds
     val channelBackups: Map<String, String> get() = channelProbe.channelBackups
     val activeFailovers: Map<String, String> get() = channelProbe.activeFailovers
     val testServerConfig: TestServerConfig get() = channelProbe.testServerConfig

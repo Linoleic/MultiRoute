@@ -32,8 +32,12 @@ import com.multiroute.R
 import com.multiroute.model.AppItem
 import com.multiroute.model.NetworkChannel
 import com.multiroute.ui.wifi.hotspotBandLabel
+import com.multiroute.util.ChannelDnsDiagnosticResult
 import com.multiroute.util.ChannelHealthStatus
 import com.multiroute.util.ChannelTrafficStats
+import com.multiroute.util.DnsDiagnosticFinding
+import com.multiroute.util.DnsFindingCode
+import com.multiroute.util.DnsFindingSeverity
 import com.multiroute.util.HotspotHookState
 import com.multiroute.util.HotspotUpstreamPolicy
 import com.multiroute.util.NetworkUtils
@@ -56,6 +60,8 @@ internal fun ChannelDetailBottomSheet(
     trafficFlow: StateFlow<Map<String, ChannelTrafficStats>>? = null,
     healthStatus: ChannelHealthStatus? = null,
     isProbingHealth: Boolean = false,
+    dnsDiagnostics: ChannelDnsDiagnosticResult? = null,
+    isProbingDns: Boolean = false,
     backupTarget: String? = null,
     activeFailoverTarget: String? = null,
     testServerName: String = "",
@@ -77,6 +83,7 @@ internal fun ChannelDetailBottomSheet(
     onChangeVpnUpstream: (() -> Unit)? = null,
     onOpenVpnSettings: (() -> Unit)? = null,
     onProbeHealth: (() -> Unit)? = null,
+    onProbeDns: (() -> Unit)? = null,
     onChangeBackupChannel: (() -> Unit)? = null,
     onTestChannel: () -> Unit,
     onDismiss: () -> Unit
@@ -121,6 +128,7 @@ internal fun ChannelDetailBottomSheet(
             onChangeVpnUpstream = onChangeVpnUpstream,
             onOpenVpnSettings = onOpenVpnSettings,
             onProbeHealth = onProbeHealth,
+            onProbeDns = onProbeDns,
             onChangeBackupChannel = onChangeBackupChannel,
             onTestChannel = onTestChannel,
             onDismiss = onDismiss
@@ -142,6 +150,8 @@ internal fun ChannelDetailContent(
     trafficFlow: StateFlow<Map<String, ChannelTrafficStats>>? = null,
     healthStatus: ChannelHealthStatus? = null,
     isProbingHealth: Boolean = false,
+    dnsDiagnostics: ChannelDnsDiagnosticResult? = null,
+    isProbingDns: Boolean = false,
     backupTarget: String? = null,
     activeFailoverTarget: String? = null,
     testServerName: String = "",
@@ -165,6 +175,7 @@ internal fun ChannelDetailContent(
     onChangeVpnUpstream: (() -> Unit)? = null,
     onOpenVpnSettings: (() -> Unit)? = null,
     onProbeHealth: (() -> Unit)? = null,
+    onProbeDns: (() -> Unit)? = null,
     onChangeBackupChannel: (() -> Unit)? = null,
     onTestChannel: () -> Unit,
     onDismiss: () -> Unit = {}
@@ -903,6 +914,40 @@ internal fun ChannelDetailContent(
                                 Text(stringResource(com.multiroute.R.string.channel_health_quick_204))
                             }
                         }
+
+                        if (onProbeDns != null) {
+                            OutlinedButton(
+                                onClick = onProbeDns,
+                                enabled = !isProbingDns && !isTestingSingle,
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                if (isProbingDns) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                } else {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_symbol_dns),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    stringResource(
+                                        if (isProbingDns) R.string.channel_dns_probing
+                                        else R.string.channel_dns_probe_btn
+                                    )
+                                )
+                            }
+                        }
+
+                        if (dnsDiagnostics != null) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                            ChannelDnsDiagnosticsSection(dnsDiagnostics)
+                        }
                     }
                 }
             }
@@ -917,6 +962,170 @@ internal fun ChannelDetailContent(
                 }
             }
         }
+}
+
+@Composable
+private fun ChannelDnsDiagnosticsSection(diag: ChannelDnsDiagnosticResult) {
+    val (badgeBg, badgeFg, badgeRes) = when (diag.overallSeverity) {
+        DnsFindingSeverity.OK -> Triple(
+            Color(0xFFE8F5E9),
+            Color(0xFF1B5E20),
+            R.string.channel_dns_status_ok
+        )
+        DnsFindingSeverity.INFO -> Triple(
+            MaterialTheme.colorScheme.secondaryContainer,
+            MaterialTheme.colorScheme.onSecondaryContainer,
+            R.string.channel_dns_status_info
+        )
+        DnsFindingSeverity.WARNING -> Triple(
+            MaterialTheme.colorScheme.tertiaryContainer,
+            MaterialTheme.colorScheme.onTertiaryContainer,
+            R.string.channel_dns_status_warn
+        )
+        DnsFindingSeverity.ERROR -> Triple(
+            MaterialTheme.colorScheme.errorContainer,
+            MaterialTheme.colorScheme.onErrorContainer,
+            R.string.channel_dns_status_error
+        )
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = stringResource(R.string.channel_dns_result_title),
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                val platformSummary = when {
+                    diag.platformFakeIp -> "Fake-IP"
+                    diag.platformResolvedV4 && diag.platformResolvedV6 -> "A+AAAA ✓"
+                    diag.platformResolvedV4 -> "A ✓"
+                    diag.platformResolvedV6 -> "AAAA ✓"
+                    else -> null
+                }
+                if (platformSummary != null) {
+                    Text(
+                        text = platformSummary,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = badgeBg
+                ) {
+                    Text(
+                        text = stringResource(badgeRes),
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = badgeFg
+                    )
+                }
+            }
+        }
+
+        if (diag.resolverResults.isEmpty()) {
+            Text(
+                text = stringResource(R.string.channel_dns_no_resolvers),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.outline
+            )
+        } else {
+            diag.resolverResults.forEach { res ->
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = res.serverIp,
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (res.isIpv6) "IPv6" else "IPv4",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.outline
+                            )
+                        }
+                        val statusText = when {
+                            res.reachable && res.rttMs != null -> "✓ ${res.rttMs} ms"
+                            res.reachable -> "✓"
+                            else -> "✗ ${res.error ?: "Timeout"}"
+                        }
+                        Text(
+                            text = statusText,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = if (res.reachable) Color(0xFF2E7D32) else MaterialTheme.colorScheme.error
+                        )
+                    }
+                    if (res.egressResolverIp != null || res.isFakeIp) {
+                        val sub = buildString {
+                            if (res.egressResolverIp != null) {
+                                append(stringResource(R.string.channel_dns_egress_ip, res.egressResolverIp))
+                            }
+                            if (res.ecsPrefix != null) {
+                                if (isNotEmpty()) append(" · ")
+                                append("ECS ${res.ecsPrefix}")
+                            }
+                            if (res.isFakeIp) {
+                                if (isNotEmpty()) append(" · ")
+                                append("Fake-IP")
+                            }
+                        }
+                        Text(
+                            text = sub,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+
+        diag.findings.forEach { finding ->
+            val color = when (finding.severity) {
+                DnsFindingSeverity.ERROR -> MaterialTheme.colorScheme.error
+                DnsFindingSeverity.WARNING -> MaterialTheme.colorScheme.tertiary
+                DnsFindingSeverity.OK -> Color(0xFF2E7D32)
+                DnsFindingSeverity.INFO -> MaterialTheme.colorScheme.onSurfaceVariant
+            }
+            Text(
+                text = "• ${dnsFindingText(finding)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = color
+            )
+        }
+    }
+}
+
+@Composable
+private fun dnsFindingText(finding: DnsDiagnosticFinding): String = when (finding.code) {
+    DnsFindingCode.ALL_RESOLVERS_UNREACHABLE -> stringResource(R.string.channel_dns_finding_all_unreachable)
+    DnsFindingCode.IPV6_DNS_UNREACHABLE -> stringResource(R.string.channel_dns_finding_v6_unreachable)
+    DnsFindingCode.IPV6_DNS_PROTECTED_L1 -> stringResource(R.string.channel_dns_finding_l1)
+    DnsFindingCode.IPV6_DNS_FALLBACK_L2 -> stringResource(R.string.channel_dns_finding_l2)
+    DnsFindingCode.IPV6_DNS_FALLBACK_L3 -> stringResource(R.string.channel_dns_finding_l3)
+    DnsFindingCode.IPV6_LEAK_RISK_NO_FILTER -> stringResource(R.string.channel_dns_finding_v6_leak_risk)
+    DnsFindingCode.DNS_FOLLOW_OFF -> stringResource(R.string.channel_dns_finding_follow_off)
+    DnsFindingCode.PRIVATE_DNS_STRICT -> stringResource(R.string.channel_dns_finding_private_dns, finding.detail)
+    DnsFindingCode.FAKE_IP_DETECTED -> stringResource(R.string.channel_dns_finding_fake_ip)
+    DnsFindingCode.EGRESS_ISOLATED -> stringResource(R.string.channel_dns_finding_egress_isolated, finding.detail)
+    DnsFindingCode.EGRESS_MATCHES_DEFAULT -> stringResource(R.string.channel_dns_finding_egress_shared, finding.detail)
 }
 
 @Composable

@@ -19,10 +19,14 @@ import com.multiroute.data.ScenarioStore
 import com.multiroute.data.TestServerManager
 import com.multiroute.model.NetworkChannel
 import com.multiroute.util.AndroidVpnGateway
+import com.multiroute.util.ChannelDnsAnalyzer
+import com.multiroute.util.ChannelDnsDiagnosticResult
+import com.multiroute.util.ChannelDnsProber
 import com.multiroute.util.ChannelHealthStatus
 import com.multiroute.util.ChannelHealthTracker
 import com.multiroute.util.ChannelTrafficStats
 import com.multiroute.util.ChannelTrafficTracker
+import com.multiroute.util.Ipv6KernelCapabilities
 import com.multiroute.util.NetworkUtils
 import com.multiroute.util.SuHelper
 import kotlinx.coroutines.CancellationException
@@ -51,6 +55,7 @@ internal class EnvironmentAndChannelDelegate(
     private val cellularControlStateFlow: MutableStateFlow<CellularControlUiState>,
     private val channelTrafficFlow: MutableStateFlow<Map<String, ChannelTrafficStats>>,
     private val channelHealthFlow: MutableStateFlow<Map<String, ChannelHealthStatus>>,
+    private val channelDnsFlow: MutableStateFlow<Map<String, ChannelDnsDiagnosticResult>>,
     private val onRefreshScenario: () -> Unit,
     private val onRulesMigrated: () -> Unit = {}
 ) {
@@ -324,6 +329,8 @@ internal class EnvironmentAndChannelDelegate(
                 }
                 healthTracker.retainChannels(activeChannels.map { it.id }.toSet())
                 channelHealthFlow.value = healthTracker.snapshot()
+                val activeIds = activeChannels.map { it.id }.toSet()
+                channelDnsFlow.update { current -> current.filterKeys { it in activeIds } }
 
                 uiStateFlow.update { state ->
                     state.copy(
@@ -751,6 +758,68 @@ internal class EnvironmentAndChannelDelegate(
                 withContext(Dispatchers.IO) { NetworkUtils.getActiveChannels(application) }
             }
             runChannelsHealthProbe(currentChannels)
+        }
+    }
+
+    fun probeSingleChannelDns(channel: NetworkChannel) {
+        if (channel.isHotspot || channel.id in uiStateFlow.value.channelProbe.probingDnsChannelIds) return
+        scope.launch {
+            uiStateFlow.update { state ->
+                state.copy(
+                    channelProbe = state.channelProbe.copy(
+                        probingDnsChannelIds = state.channelProbe.probingDnsChannelIds + channel.id
+                    )
+                )
+            }
+            try {
+                val snapshot = uiStateFlow.value
+                val channels = snapshot.channels
+                val defaultChannel = channels.firstOrNull { it.isDefault }
+                val defaultEgressIp = defaultChannel?.let { channelDnsFlow.value[it.id]?.primaryEgressIp }
+                val isDnsFollows = snapshot.isDnsFollowsChannel
+                val ipv6Caps = snapshot.diagnosticInfo?.ipv6Capabilities ?: Ipv6KernelCapabilities()
+
+                val result = ChannelDnsProber.probeChannel(
+                    context = application,
+                    channel = channel,
+                    defaultChannel = defaultChannel,
+                    defaultChannelEgressIp = defaultEgressIp,
+                    isDnsFollowsChannel = isDnsFollows,
+                    ipv6Capabilities = ipv6Caps
+                )
+
+                val defaultHasV6 = defaultChannel?.dnsServers?.any { ':' in it } == true
+                channelDnsFlow.update { current ->
+                    val updated = current.toMutableMap()
+                    updated[channel.id] = result
+                    if (channel.isDefault) {
+                        val newDefaultEgress = result.primaryEgressIp
+                        val channelMap = channels.associateBy { it.id }
+                        for ((id, existing) in current) {
+                            if (id == channel.id) continue
+                            val ch = channelMap[id] ?: continue
+                            updated[id] = ChannelDnsAnalyzer.refreshCrossChannelFindings(
+                                result = existing,
+                                isDefaultChannel = ch.isDefault,
+                                isVpnChannel = ch.isVpn,
+                                isDnsFollowsChannel = isDnsFollows,
+                                ipv6Capabilities = ipv6Caps,
+                                defaultChannelHasIpv6Dns = defaultHasV6,
+                                defaultChannelEgressIp = newDefaultEgress
+                            )
+                        }
+                    }
+                    updated
+                }
+            } finally {
+                uiStateFlow.update { state ->
+                    state.copy(
+                        channelProbe = state.channelProbe.copy(
+                            probingDnsChannelIds = state.channelProbe.probingDnsChannelIds - channel.id
+                        )
+                    )
+                }
+            }
         }
     }
 
