@@ -87,6 +87,9 @@ object DualWifiManager {
         }
     }
 
+    internal fun resolveErrorMessage(currentError: String?, secondaryConnected: Boolean): String? =
+        if (secondaryConnected) null else currentError
+
     fun clearErrorMessage() {
         _status.update { it.copy(errorMessage = null) }
     }
@@ -536,6 +539,7 @@ object DualWifiManager {
                     secondaryObtainingIp = secObtainingIp,
                     secondaryObtainingIpSsid = secObtainingIpSsid,
                     secondaryConnected = secConnected,
+                    errorMessage = resolveErrorMessage(it.errorMessage, secConnected),
                     isHotspotEnabled = hotspotInfo.isEnabled,
                     hotspotIface = hotspotInfo.iface,
                     hotspotFreq = hotspotInfo.frequencyMhz,

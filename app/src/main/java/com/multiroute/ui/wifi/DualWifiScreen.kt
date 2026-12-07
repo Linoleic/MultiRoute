@@ -26,14 +26,37 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.multiroute.R
+import com.multiroute.wifi.DualWifiBandHelper
 import com.multiroute.wifi.DualWifiCapability
 import com.multiroute.wifi.DualWifiStatus
 import com.multiroute.wifi.WifiScanItem
+import kotlinx.coroutines.launch
+
+internal enum class DualWifiScanFilter {
+    ALL,
+    SAVED,
+    NO_CONFLICT
+}
+
+internal fun filterWifiScanResults(
+    items: List<WifiScanItem>,
+    filter: DualWifiScanFilter,
+    primaryFreq: Int,
+    allowDual5gHbs: Boolean
+): List<WifiScanItem> = when (filter) {
+    DualWifiScanFilter.ALL -> items
+    DualWifiScanFilter.SAVED -> items.filter { it.isSaved || it.isPrimary || it.isSecondary }
+    DualWifiScanFilter.NO_CONFLICT -> items.filter {
+        it.isPrimary || it.isSecondary || primaryFreq <= 0 ||
+            !DualWifiBandHelper.isBandConflicted(it.frequencyMhz, primaryFreq, allowDual5gHbs)
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -49,7 +72,10 @@ fun DualWifiScreen(
     val status = uiState.status
 
     var passwordInput by remember(uiState.pendingPasswordItem) { mutableStateOf("") }
+    var passwordVisible by remember(uiState.pendingPasswordItem) { mutableStateOf(false) }
     var selectedDetailItem by remember { mutableStateOf<WifiScanItem?>(null) }
+    var scanFilter by remember { mutableStateOf(DualWifiScanFilter.ALL) }
+    val coroutineScope = rememberCoroutineScope()
 
     val singleScroll = listState ?: rememberLazyListState()
     val managementContent: LazyListScope.() -> Unit = {
@@ -57,9 +83,9 @@ fun DualWifiScreen(
             Spacer(modifier = Modifier.height(4.dp))
         }
 
-        // 1. 连接方案选择与软硬件支持状态
+        // 1. 双通道总控与软硬件支持详情卡片
         item {
-            DualWifiSupportCard(
+            DualWifiOverviewCard(
                 status = status,
                 selectedScheme = uiState.selectedScheme,
                 onSelectScheme = { viewModel.onSelectScheme(it) },
@@ -69,14 +95,7 @@ fun DualWifiScreen(
                 onDeactivateClick = { viewModel.deactivateDualWifi() },
                 onClearBlocklist = { viewModel.clearBlocklist() },
                 detailsExpanded = uiState.supportDetailsExpanded,
-                onToggleDetails = { viewModel.setSupportDetailsExpanded(!uiState.supportDetailsExpanded) }
-            )
-        }
-
-        // 4. 当前双 Wi-Fi 通道状态卡片
-        item {
-            ActiveChannelsCard(
-                status = status,
+                onToggleDetails = { viewModel.setSupportDetailsExpanded(!uiState.supportDetailsExpanded) },
                 isAutoReconnect = uiState.isAutoReconnect,
                 onToggleAutoReconnect = { viewModel.setAutoReconnect(it) },
                 onOpenSystemWifi = { viewModel.openSystemWifiSettings() },
@@ -200,7 +219,12 @@ fun DualWifiScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.End
                         ) {
-                            TextButton(onClick = { viewModel.setSupportDetailsExpanded(true) }) {
+                            TextButton(
+                                onClick = {
+                                    viewModel.setSupportDetailsExpanded(true)
+                                    coroutineScope.launch { singleScroll.animateScrollToItem(0) }
+                                }
+                            ) {
                                 Text(
                                     text = stringResource(R.string.dual_wifi_switch_scheme),
                                     color = MaterialTheme.colorScheme.error
@@ -226,15 +250,37 @@ fun DualWifiScreen(
         stickyHeader(key = "scan-header") {
             Surface(color = MaterialTheme.colorScheme.background) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = stringResource(R.string.dual_wifi_scan_title),
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        modifier = Modifier.weight(1f).padding(end = 8.dp), maxLines = 2, overflow = TextOverflow.Ellipsis
-                    )
+                    Row(
+                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.dual_wifi_scan_title),
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (status.scanResults.isNotEmpty()) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh
+                            ) {
+                                Text(
+                                    text = "${status.scanResults.size}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
                     OutlinedButton(
                         onClick = { viewModel.scanNetworks() },
                         enabled = !status.isScanning,
@@ -257,14 +303,45 @@ fun DualWifiScreen(
             }
         }
 
+        if (status.scanResults.isNotEmpty()) {
+            item(key = "scan-filters") {
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    val filters = listOf(
+                        DualWifiScanFilter.ALL to stringResource(R.string.dual_wifi_filter_all),
+                        DualWifiScanFilter.SAVED to stringResource(R.string.dual_wifi_filter_saved),
+                        DualWifiScanFilter.NO_CONFLICT to stringResource(R.string.dual_wifi_filter_no_conflict)
+                    )
+                    filters.forEach { (filter, label) ->
+                        FilterChip(
+                            selected = scanFilter == filter,
+                            onClick = { scanFilter = filter },
+                            label = { Text(label, style = MaterialTheme.typography.labelMedium) }
+                        )
+                    }
+                }
+            }
+        }
+
         // 4. Wi-Fi 扫描结果列表
-        if (status.scanResults.isEmpty()) {
+        val allowDual5gHbs = status.capability.dual5gHbsSupported != false
+        val filteredResults = filterWifiScanResults(
+            items = status.scanResults,
+            filter = scanFilter,
+            primaryFreq = status.primaryFreq,
+            allowDual5gHbs = allowDual5gHbs
+        )
+        if (filteredResults.isEmpty()) {
             item {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = MaterialTheme.shapes.large,
                     colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
                     )
                 ) {
                     Box(
@@ -274,8 +351,11 @@ fun DualWifiScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = if (status.isScanning) stringResource(R.string.dual_wifi_scanning)
-                            else stringResource(R.string.dual_wifi_no_scan_results),
+                            text = when {
+                                status.isScanning -> stringResource(R.string.dual_wifi_scanning)
+                                status.scanResults.isNotEmpty() -> stringResource(R.string.dual_wifi_filter_empty)
+                                else -> stringResource(R.string.dual_wifi_no_scan_results)
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -283,8 +363,7 @@ fun DualWifiScreen(
                 }
             }
         } else {
-            val allowDual5gHbs = status.capability.dual5gHbsSupported != false
-            items(status.scanResults, key = { "${it.ssid}_${it.bssid}_${it.frequencyMhz}" }) { item ->
+            items(filteredResults, key = { "${it.ssid}_${it.bssid}_${it.frequencyMhz}" }) { item ->
                 WifiScanRow(
                     item = item,
                     primaryFreq = status.primaryFreq,
@@ -414,7 +493,21 @@ fun DualWifiScreen(
                         onValueChange = { passwordInput = it },
                         label = { Text(stringResource(R.string.dual_wifi_dialog_password_hint)) },
                         singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
+                        visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                                Icon(
+                                    painter = painterResource(
+                                        if (passwordVisible) R.drawable.ic_symbol_visibility_off
+                                        else R.drawable.ic_symbol_visibility
+                                    ),
+                                    contentDescription = stringResource(
+                                        if (passwordVisible) R.string.dual_wifi_password_hide
+                                        else R.string.dual_wifi_password_show
+                                    )
+                                )
+                            }
+                        },
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -464,7 +557,7 @@ fun DualWifiScreen(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun DualWifiSupportCard(
+private fun DualWifiOverviewCard(
     status: DualWifiStatus,
     selectedScheme: com.multiroute.wifi.DualWifiScheme,
     onSelectScheme: (com.multiroute.wifi.DualWifiScheme) -> Unit,
@@ -474,231 +567,403 @@ private fun DualWifiSupportCard(
     onDeactivateClick: () -> Unit,
     onClearBlocklist: () -> Unit,
     detailsExpanded: Boolean,
-    onToggleDetails: () -> Unit
+    onToggleDetails: () -> Unit,
+    isAutoReconnect: Boolean,
+    onToggleAutoReconnect: (Boolean) -> Unit,
+    onOpenSystemWifi: () -> Unit,
+    onDisconnectSecondary: () -> Unit
 ) {
     val capability = status.capability
     val dualWifiActive = status.isDualWifiActive
-    ElevatedCard(
+    val schemeLabel = schemeBadge(capability.effectiveScheme)
+    val hwLabel = stringResource(
+        if (capability.hardwareSupported) R.string.wifi_i18n_hardware_supported
+        else R.string.wifi_i18n_hardware_unsupported
+    )
+
+    Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.elevatedCardColors(
-            containerColor = MaterialTheme.colorScheme.surface
-        )
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Keep the default card compact: hardware support is the only diagnostic shown until expanded.
+            // 1. Header Row: Status + Primary Action
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Icon(
                     painter = painterResource(
-                        if (capability.hardwareSupported) R.drawable.ic_symbol_check_circle_filled
+                        if (dualWifiActive) R.drawable.ic_symbol_check_circle_filled
+                        else if (capability.hardwareSupported) R.drawable.ic_symbol_wifi
                         else R.drawable.ic_symbol_tune
                     ),
                     contentDescription = null,
-                    tint = if (capability.hardwareSupported) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary
+                    tint = if (dualWifiActive || capability.hardwareSupported) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(22.dp)
                 )
-                Text(
-                    text = stringResource(R.string.wifi_i18n_support_details),
-                    modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = if (capability.hardwareSupported)
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
-                    else MaterialTheme.colorScheme.error.copy(alpha = 0.15f)
-                ) {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = stringResource(if (capability.hardwareSupported) R.string.wifi_i18n_hardware_supported else R.string.wifi_i18n_hardware_unsupported),
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = if (capability.hardwareSupported) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        text = stringResource(R.string.dual_wifi_status_title),
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = stringResource(R.string.dual_wifi_support_summary, schemeLabel, hwLabel),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (capability.hardwareSupported) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+                when {
+                    isDeactivating -> OutlinedButton(
+                        onClick = {},
+                        enabled = false,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.dual_wifi_feature_disabling), fontSize = 12.sp)
+                    }
+                    isActivating -> Button(
+                        onClick = {},
+                        enabled = false,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.dual_wifi_activating), fontSize = 12.sp)
+                    }
+                    dualWifiActive -> OutlinedButton(
+                        onClick = onDeactivateClick,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text(stringResource(R.string.dual_wifi_feature_disable), fontSize = 12.sp)
+                    }
+                    else -> Button(
+                        onClick = onActivateClick,
+                        enabled = capability.hardwareSupported,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                    ) {
+                        Text(stringResource(R.string.dual_wifi_feature_enable), fontSize = 12.sp)
+                    }
+                }
             }
 
-            FlowRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(onClick = onToggleDetails) {
-                    Text(stringResource(if (detailsExpanded) R.string.wifi_i18n_hide_details else R.string.wifi_i18n_show_details))
+            // 2. Primary & Secondary Wi-Fi Channel Tiles
+            val primMeta = listOfNotNull(
+                status.primaryIface ?: if (status.primaryIp != null) "wlan0" else null,
+                if (status.primaryFreq > 0) "${status.primaryFreq} MHz" else null,
+                status.primaryIp
+            ).joinToString(" · ").ifEmpty { null }
+
+            val primLevel = when {
+                status.primaryRssi >= -55 -> 4
+                status.primaryRssi >= -65 -> 3
+                status.primaryRssi >= -75 -> 2
+                status.primaryRssi >= -85 -> 1
+                status.primarySsid != null -> 3
+                else -> 0
+            }
+
+            ChannelTile(
+                label = stringResource(R.string.dual_wifi_primary_label),
+                title = status.primarySsid ?: stringResource(R.string.dual_wifi_not_connected),
+                subtitle = primMeta,
+                accentColor = MaterialTheme.colorScheme.primary,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                iconContent = {
+                    WifiSignalIcon(
+                        level = primLevel,
+                        tint = MaterialTheme.colorScheme.primary,
+                        badgeText = if (status.secondaryConnected) "1" else null,
+                        modifier = Modifier.size(20.dp)
+                    )
+                },
+                trailingAction = {
+                    TextButton(
+                        onClick = onOpenSystemWifi,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Text(stringResource(R.string.dual_wifi_open_system_wifi), fontSize = 12.sp)
+                    }
                 }
-                when {
-                    isDeactivating -> OutlinedButton(onClick = {}, enabled = false) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.width(8.dp))
-                        Text(stringResource(R.string.dual_wifi_feature_disabling))
+            )
+
+            val secTitle = when {
+                status.secondaryConnected -> status.secondarySsid
+                status.isConnecting -> status.connectingSsid ?: status.secondaryObtainingIpSsid
+                status.secondaryObtainingIp -> status.secondaryObtainingIpSsid
+                else -> null
+            } ?: stringResource(R.string.dual_wifi_not_connected)
+
+            val secMeta = when {
+                status.secondaryConnected -> listOfNotNull(
+                    status.secondaryIface ?: if (status.secondaryIp != null) "wlan1" else null,
+                    if (status.secondaryFreq > 0) "${status.secondaryFreq} MHz" else null,
+                    status.secondaryIp
+                ).joinToString(" · ").ifEmpty { null }
+                status.secondaryObtainingIp -> stringResource(R.string.dual_wifi_obtaining_ip)
+                status.isConnecting && !status.connectingSsid.isNullOrBlank() ->
+                    stringResource(R.string.dual_wifi_connecting, status.connectingSsid)
+                else -> null
+            }
+
+            val secLevel = when {
+                status.secondaryRssi >= -55 -> 4
+                status.secondaryRssi >= -65 -> 3
+                status.secondaryRssi >= -75 -> 2
+                status.secondaryRssi >= -85 -> 1
+                else -> 3
+            }
+
+            ChannelTile(
+                label = stringResource(R.string.dual_wifi_secondary_label),
+                title = secTitle,
+                subtitle = secMeta,
+                subtitleColor = if (status.secondaryObtainingIp || status.isConnecting) {
+                    MaterialTheme.colorScheme.secondary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                accentColor = if (status.secondaryConnected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                containerColor = if (status.secondaryConnected) {
+                    MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.38f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHigh
+                },
+                iconContent = {
+                    if (status.secondaryConnected) {
+                        WifiSignalIcon(
+                            level = secLevel,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            badgeText = "2",
+                            modifier = Modifier.size(20.dp)
+                        )
+                    } else {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_symbol_wifi_off),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.outline,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
-                    isActivating -> Button(onClick = {}, enabled = false) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.width(8.dp))
-                        Text(stringResource(R.string.dual_wifi_activating))
+                },
+                trailingAction = if (status.secondaryConnected) {
+                    {
+                        TextButton(
+                            onClick = onDisconnectSecondary,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.dual_wifi_disconnect),
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
                     }
-                    dualWifiActive -> OutlinedButton(onClick = onDeactivateClick) {
-                        Text(stringResource(R.string.dual_wifi_feature_disable))
-                    }
-                    else -> Button(onClick = onActivateClick, enabled = capability.hardwareSupported) {
-                        Text(stringResource(R.string.dual_wifi_feature_enable))
-                    }
+                } else null
+            )
+
+            // 3. Auto-Reconnect Switch Row
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(
+                        text = stringResource(R.string.dual_wifi_auto_reconnect),
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
+                    )
+                    Text(
+                        text = stringResource(R.string.dual_wifi_auto_reconnect_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = isAutoReconnect,
+                    onCheckedChange = onToggleAutoReconnect
+                )
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+            // 4. Collapsible Support Details & Scheme Footer
+            Surface(
+                onClick = onToggleDetails,
+                shape = RoundedCornerShape(10.dp),
+                color = Color.Transparent,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_symbol_tune),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.wifi_i18n_support_details),
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = stringResource(if (detailsExpanded) R.string.wifi_i18n_hide_details else R.string.wifi_i18n_show_details),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Icon(
+                        painter = painterResource(
+                            if (detailsExpanded) R.drawable.ic_symbol_expand_less
+                            else R.drawable.ic_symbol_expand_more
+                        ),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
 
             AnimatedVisibility(visible = detailsExpanded, enter = AppMotion.expand(), exit = AppMotion.collapse()) {
-                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
-
-                    // 1. 硬件并发能力 (STA + STA 并发)
-                    DiagnosticItemRow(
-                        icon = R.drawable.ic_symbol_memory,
-                        title = stringResource(R.string.wifi_i18n_hardware_concurrency),
-                        statusText = stringResource(if (capability.hardwareSupported) R.string.wifi_i18n_hardware_supported else R.string.wifi_i18n_hardware_unsupported),
-                        isOk = capability.hardwareSupported,
-                        details = buildList {
-                            val chipsetLabel = if (capability.wifiChipsetRes != 0) stringResource(capability.wifiChipsetRes) else capability.wifiChipset
-                            add(stringResource(R.string.wifi_i18n_chipset, chipsetLabel, if (capability.romInfo.socModel.isNotEmpty()) stringResource(R.string.wifi_i18n_soc_suffix, capability.romInfo.socModel) else ""))
-                            add(stringResource(R.string.wifi_i18n_interfaces, capability.primaryIface ?: "wlan0", capability.secondaryIface ?: "wlan1"))
-                            if (capability.dual5gHbsSupported != null) {
-                                add(
-                                    stringResource(
-                                        if (capability.dual5gHbsSupported) R.string.wifi_i18n_dual_5g_hbs_supported
-                                        else R.string.wifi_i18n_dual_5g_hbs_unsupported
-                                    )
-                                )
-                            }
-                            add(stringResource(if (capability.hardwareSupported) R.string.wifi_i18n_arch_supported else R.string.wifi_i18n_arch_unsupported))
-                        }
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    // Connection Scheme Selector
+                    SchemeSelectorContent(
+                        selectedScheme = selectedScheme,
+                        onSelectScheme = onSelectScheme
                     )
 
-                    // 2. 系统定制环境与方案
-                    DiagnosticItemRow(
-                        icon = R.drawable.ic_symbol_phone_android,
-                        title = stringResource(R.string.wifi_i18n_system_scheme),
-                        statusText = schemeBadge(capability.effectiveScheme),
-                        isOk = true,
-                        details = buildList {
+                    // Compact Hardware & Runtime Diagnostics
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.dual_wifi_diag_section),
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+
+                            val chipsetLabel = if (capability.wifiChipsetRes != 0) stringResource(capability.wifiChipsetRes) else capability.wifiChipset
+                            val socSuffix = if (capability.romInfo.socModel.isNotEmpty()) stringResource(R.string.wifi_i18n_soc_suffix, capability.romInfo.socModel) else ""
+                            val hbsText = capability.dual5gHbsSupported?.let { supported ->
+                                stringResource(if (supported) R.string.wifi_i18n_dual_5g_hbs_supported else R.string.wifi_i18n_dual_5g_hbs_unsupported)
+                            }
+                            CompactDiagRow(
+                                label = stringResource(R.string.dual_wifi_diag_hardware),
+                                value = listOfNotNull(
+                                    "$chipsetLabel$socSuffix",
+                                    "${capability.primaryIface ?: "wlan0"} + ${capability.secondaryIface ?: "wlan1"}",
+                                    hbsText
+                                ).joinToString("\n")
+                            )
+
                             val effectiveRomLabel = if (capability.romInfo.isCustomRomOnOemHardware) {
                                 stringResource(R.string.wifi_i18n_rom_custom_oem, capability.romInfo.manufacturer)
                             } else {
                                 romLabel(capability.romInfo.romType)
                             }
-                            add(stringResource(R.string.wifi_i18n_system_environment, effectiveRomLabel, capability.romInfo.model, capability.romInfo.androidVersion))
-                            add(when (capability.effectiveScheme) {
-                                com.multiroute.wifi.DualWifiScheme.XIAOMI_SLAVE -> stringResource(R.string.wifi_i18n_mechanism_xiaomi)
-                                com.multiroute.wifi.DualWifiScheme.AOSP_OVERLAY -> stringResource(R.string.wifi_i18n_mechanism_aosp)
-                                com.multiroute.wifi.DualWifiScheme.ROOT_DIRECT -> stringResource(R.string.wifi_i18n_mechanism_root)
-                                com.multiroute.wifi.DualWifiScheme.AUTO -> stringResource(R.string.wifi_i18n_mechanism_auto)
-                            })
-                            add(stringResource(
+                            val slaveText = stringResource(
                                 if (capability.romInfo.hasSlaveWifiService) R.string.wifi_i18n_slave_service_found
                                 else R.string.wifi_i18n_slave_service_missing
-                            ))
-                            add(
-                                capability.romInfo.wifiResourcesPackage?.let {
-                                    stringResource(R.string.wifi_i18n_wifi_resources_pkg, it)
-                                } ?: stringResource(R.string.wifi_i18n_wifi_resources_none)
                             )
-                        },
-                        content = {
-                            SchemeSelectorContent(
-                                selectedScheme = selectedScheme,
-                                onSelectScheme = onSelectScheme
+                            val resText = capability.romInfo.wifiResourcesPackage?.let {
+                                stringResource(R.string.wifi_i18n_wifi_resources_pkg, it)
+                            } ?: stringResource(R.string.wifi_i18n_wifi_resources_none)
+                            CompactDiagRow(
+                                label = stringResource(R.string.dual_wifi_diag_rom),
+                                value = listOf(
+                                    stringResource(R.string.wifi_i18n_system_environment, effectiveRomLabel, capability.romInfo.model, capability.romInfo.androidVersion),
+                                    slaveText,
+                                    resText
+                                ).joinToString("\n")
                             )
-                        }
-                    )
 
-                    // 3. 系统多网络配置 Overlay
-                    val isXiaomi = capability.effectiveScheme == com.multiroute.wifi.DualWifiScheme.XIAOMI_SLAVE
-                    val isRootDirect = capability.effectiveScheme == com.multiroute.wifi.DualWifiScheme.ROOT_DIRECT
-                    DiagnosticItemRow(
-                        icon = R.drawable.ic_symbol_layers,
-                        title = stringResource(R.string.wifi_i18n_overlay_title),
-                        statusText = when {
-                            isXiaomi -> stringResource(R.string.wifi_i18n_oem_builtin)
-                            isRootDirect -> stringResource(R.string.wifi_i18n_no_overlay_root)
-                            capability.configEnabled -> stringResource(R.string.wifi_i18n_enabled)
-                            else -> stringResource(R.string.wifi_i18n_disabled)
-                        },
-                        isOk = isXiaomi || isRootDirect || capability.configEnabled,
-                        details = buildList {
-                            if (isRootDirect) {
-                                add(stringResource(R.string.wifi_i18n_direct_channel))
-                                add(stringResource(R.string.wifi_i18n_direct_ready))
-                            } else {
-                                add(stringResource(R.string.wifi_i18n_config_switch, capability.configEnabled))
-                                add(stringResource(R.string.wifi_i18n_current_state, stringResource(if (capability.configEnabled) R.string.wifi_i18n_overlay_enabled_detail else R.string.wifi_i18n_disabled)))
+                            val isXiaomi = capability.effectiveScheme == com.multiroute.wifi.DualWifiScheme.XIAOMI_SLAVE
+                            val isRootDirect = capability.effectiveScheme == com.multiroute.wifi.DualWifiScheme.ROOT_DIRECT
+                            val overlayStatus = when {
+                                isXiaomi -> stringResource(R.string.wifi_i18n_oem_builtin)
+                                isRootDirect -> stringResource(R.string.wifi_i18n_no_overlay_root)
+                                capability.configEnabled -> stringResource(R.string.wifi_i18n_enabled)
+                                else -> stringResource(R.string.wifi_i18n_disabled)
                             }
-                        }
-                    )
-
-                    // 4. 并发运行工作模式 (Multi-AP 并发)
-                    DiagnosticItemRow(
-                        icon = R.drawable.ic_symbol_hub,
-                        title = stringResource(R.string.wifi_i18n_concurrency_mode),
-                        statusText = stringResource(if (capability.modeActive) R.string.wifi_i18n_mode_active else R.string.wifi_i18n_inactive),
-                        isOk = capability.modeActive,
-                        details = buildList {
-                            add(stringResource(R.string.wifi_i18n_running_mode))
-                            add(stringResource(if (capability.modeActive) R.string.wifi_i18n_mode_2_status else R.string.wifi_i18n_single_internet_status))
-                        }
-                    )
-
-                    // 5. 副 Wi-Fi 物理层链路
-                    val secLinked = status.secondaryConnected
-                    DiagnosticItemRow(
-                        icon = R.drawable.ic_symbol_wifi_tethering,
-                        title = stringResource(R.string.wifi_i18n_secondary_physical_link, status.secondaryIface ?: capability.secondaryIface ?: "wlan1"),
-                        statusText = stringResource(if (secLinked) R.string.wifi_i18n_link_active else R.string.wifi_i18n_link_ready),
-                        isOk = secLinked,
-                        details = buildList {
-                            if (secLinked) {
-                                status.secondarySsid?.let { add(stringResource(R.string.wifi_i18n_network_label, it)) }
-                                status.secondaryIp?.let { add("IP: $it") }
-                                if (status.secondaryFreq > 0) add(stringResource(R.string.wifi_i18n_frequency_label, status.secondaryFreq))
-                                if (status.secondaryRssi < 0) add(stringResource(R.string.wifi_i18n_signal_label, status.secondaryRssi))
-                            } else {
-                                add(stringResource(R.string.wifi_i18n_idle_interface))
-                            }
-                        }
-                    )
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
-
-                    // 清理网络临时限制按钮
-                    OutlinedButton(
-                        onClick = onClearBlocklist,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_symbol_cleaning_services),
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Column(modifier = Modifier.padding(vertical = 4.dp)) {
-                            Text(
-                                text = stringResource(R.string.dual_wifi_clear_blocklist),
-                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
+                            val modeStatus = stringResource(
+                                if (capability.modeActive) R.string.wifi_i18n_mode_2_status
+                                else R.string.wifi_i18n_single_internet_status
                             )
-                            Text(
-                                text = stringResource(R.string.dual_wifi_clear_blocklist_desc),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            CompactDiagRow(
+                                label = stringResource(R.string.dual_wifi_diag_overlay_mode),
+                                value = "$overlayStatus\n$modeStatus"
+                            )
+
+                            val secLinkText = if (status.secondaryConnected) {
+                                listOfNotNull(
+                                    status.secondarySsid,
+                                    status.secondaryIp,
+                                    if (status.secondaryFreq > 0) "${status.secondaryFreq} MHz" else null,
+                                    if (status.secondaryRssi < 0) "${status.secondaryRssi} dBm" else null
+                                ).joinToString(" · ")
+                            } else {
+                                stringResource(R.string.wifi_i18n_idle_interface)
+                            }
+                            CompactDiagRow(
+                                label = stringResource(R.string.dual_wifi_diag_secondary_link),
+                                value = "${status.secondaryIface ?: capability.secondaryIface ?: "wlan1"}: $secLinkText"
                             )
                         }
                     }
 
+                    // Maintenance Action
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        OutlinedButton(
+                            onClick = onClearBlocklist,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_symbol_cleaning_services),
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.dual_wifi_clear_blocklist),
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                        Text(
+                            text = stringResource(R.string.dual_wifi_clear_blocklist_desc),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        )
+                    }
                 }
             }
         }
@@ -706,102 +971,77 @@ private fun DualWifiSupportCard(
 }
 
 @Composable
-private fun DiagnosticItemRow(
-    @DrawableRes icon: Int,
+private fun ChannelTile(
+    label: String,
     title: String,
-    statusText: String,
-    isOk: Boolean,
-    details: List<String>,
-    content: (@Composable () -> Unit)? = null
+    subtitle: String?,
+    accentColor: Color,
+    containerColor: Color,
+    subtitleColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    iconContent: @Composable () -> Unit,
+    trailingAction: (@Composable () -> Unit)? = null
 ) {
     Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+        shape = RoundedCornerShape(12.dp),
+        color = containerColor,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(accentColor.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    painter = painterResource(icon),
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                    tint = if (isOk) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                iconContent()
+            }
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = accentColor
                 )
                 Text(
                     text = title,
-                    modifier = Modifier.weight(1f),
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-            }
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 26.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                details.forEach { line ->
+                if (!subtitle.isNullOrBlank()) {
                     Text(
-                        text = line,
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = subtitleColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 26.dp),
-                horizontalArrangement = Arrangement.Start
-            ) {
-                Surface(
-                    modifier = Modifier.widthIn(max = 240.dp),
-                    shape = RoundedCornerShape(6.dp),
-                    color = if (isOk)
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.8f)
-                    else
-                        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            painter = painterResource(
-                                if (isOk) R.drawable.ic_symbol_check
-                                else R.drawable.ic_symbol_close
-                            ),
-                            contentDescription = null,
-                            modifier = Modifier.size(12.dp),
-                            tint = if (isOk) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onErrorContainer
-                        )
-                        Text(
-                            text = statusText,
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
-                            color = if (isOk) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onErrorContainer,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-
-            content?.invoke()
+            trailingAction?.invoke()
         }
+    }
+}
+
+@Composable
+private fun CompactDiagRow(label: String, value: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.outline
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurface
+        )
     }
 }
 
@@ -848,233 +1088,6 @@ internal fun WifiSignalIcon(
     }
 }
 
-@Composable
-private fun ActiveChannelsCard(
-    status: com.multiroute.wifi.DualWifiStatus,
-    isAutoReconnect: Boolean,
-    onToggleAutoReconnect: (Boolean) -> Unit,
-    onOpenSystemWifi: () -> Unit,
-    onDisconnectSecondary: () -> Unit
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Text(
-                text = stringResource(R.string.dual_wifi_status_title),
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-            )
-
-            // 主 Wi-Fi
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        val primLevel = when {
-                            status.primaryRssi >= -55 -> 4
-                            status.primaryRssi >= -65 -> 3
-                            status.primaryRssi >= -75 -> 2
-                            status.primaryRssi >= -85 -> 1
-                            status.primarySsid != null -> 3
-                            else -> 0
-                        }
-                        WifiSignalIcon(
-                            level = primLevel,
-                            tint = MaterialTheme.colorScheme.primary,
-                            badgeText = if (status.secondaryConnected) "1" else null,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.dual_wifi_primary_label),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Text(
-                            text = status.primarySsid ?: stringResource(R.string.dual_wifi_not_connected),
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                            maxLines = 1,
-                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                        )
-                        if (status.primaryIp != null) {
-                            Text(
-                                text = "${status.primaryIface ?: "wlan0"} • ${status.primaryIp} • ${if (status.primaryFreq > 0) "${status.primaryFreq} MHz" else ""}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-
-                    OutlinedButton(
-                        onClick = onOpenSystemWifi,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Text(
-                            text = stringResource(R.string.dual_wifi_open_system_wifi),
-                            fontSize = 11.sp
-                        )
-                    }
-                }
-            }
-
-            // 副 Wi-Fi
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = if (status.secondaryConnected)
-                    MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.4f)
-                else
-                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (status.secondaryConnected) MaterialTheme.colorScheme.secondary.copy(alpha = 0.15f)
-                                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (status.secondaryConnected) {
-                            val secLevel = when {
-                                status.secondaryRssi >= -55 -> 4
-                                status.secondaryRssi >= -65 -> 3
-                                status.secondaryRssi >= -75 -> 2
-                                status.secondaryRssi >= -85 -> 1
-                                else -> 3
-                            }
-                            WifiSignalIcon(
-                                level = secLevel,
-                                tint = MaterialTheme.colorScheme.secondary,
-                                badgeText = "2",
-                                modifier = Modifier.size(20.dp)
-                            )
-                        } else {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_symbol_wifi_off),
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.outline,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.dual_wifi_secondary_label),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (status.secondaryConnected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        val secTitle = when {
-                            status.secondaryConnected -> status.secondarySsid
-                            status.isConnecting -> status.connectingSsid ?: status.secondaryObtainingIpSsid
-                            status.secondaryObtainingIp -> status.secondaryObtainingIpSsid
-                            else -> null
-                        } ?: stringResource(R.string.dual_wifi_not_connected)
-                        Text(
-                            text = secTitle,
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                            maxLines = 1,
-                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                        )
-                        when {
-                            status.secondaryConnected && status.secondaryIp != null -> {
-                                Text(
-                                    text = "${status.secondaryIface ?: "wlan1"} • ${status.secondaryIp} • ${if (status.secondaryFreq > 0) "${status.secondaryFreq} MHz" else ""}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            status.secondaryObtainingIp -> {
-                                Text(
-                                    text = stringResource(R.string.dual_wifi_obtaining_ip),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.secondary
-                                )
-                            }
-                            status.isConnecting && !status.connectingSsid.isNullOrBlank() -> {
-                                Text(
-                                    text = stringResource(R.string.dual_wifi_connecting, status.connectingSsid),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.secondary
-                                )
-                            }
-                        }
-                    }
-
-                    if (status.secondaryConnected) {
-                        OutlinedButton(
-                            onClick = onDisconnectSecondary,
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Text(
-                                text = stringResource(R.string.dual_wifi_disconnect),
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.error
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 自动重连开关
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                    Text(
-                        text = stringResource(R.string.dual_wifi_auto_reconnect),
-                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
-                    )
-                    Text(
-                        text = stringResource(R.string.dual_wifi_auto_reconnect_desc),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Switch(
-                    checked = isAutoReconnect,
-                    onCheckedChange = onToggleAutoReconnect
-                )
-            }
-        }
-    }
-}
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun WifiScanRow(
@@ -1092,23 +1105,22 @@ private fun WifiScanRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onCardClick),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(
             containerColor = when {
-                item.isSecondary -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.3f)
-                item.isPrimary -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.2f)
-                else -> MaterialTheme.colorScheme.surface
+                item.isSecondary -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f)
+                item.isPrimary -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
+                else -> MaterialTheme.colorScheme.surfaceContainerLow
             }
         )
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Xiaomi style Wi-Fi signal icon
             WifiSignalIcon(
                 level = item.level,
                 tint = when {
@@ -1124,15 +1136,17 @@ private fun WifiScanRow(
                 modifier = Modifier.size(22.dp)
             )
 
-            // SSID and Meta
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
                         text = item.ssid,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f, fill = false),
                         style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -1141,25 +1155,22 @@ private fun WifiScanRow(
                         Icon(
                             painter = painterResource(R.drawable.ic_symbol_lock),
                             contentDescription = null,
-                            modifier = Modifier.size(14.dp),
+                            modifier = Modifier.size(13.dp),
                             tint = MaterialTheme.colorScheme.outline
                         )
                     }
                 }
 
                 FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                    maxItemsInEachRow = 2
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    // Band Tag
-                    SuggestionChip(
-                        onClick = onCardClick,
-                        label = { Text(scanBandLabel(item.frequencyMhz), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        modifier = Modifier.height(22.dp)
+                    ScanMetaPill(
+                        text = scanBandLabel(item.frequencyMhz),
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
-                    // Conflict & Recommendation tags
                     val isSameBandConflict = remember(item.frequencyMhz, primaryFreq, allowDual5gHbs) {
                         !item.isPrimary && com.multiroute.wifi.DualWifiBandHelper.isBandConflicted(
                             item.frequencyMhz,
@@ -1169,91 +1180,77 @@ private fun WifiScanRow(
                     }
 
                     if (isHotspotEnabled && !item.isPrimary && !item.isSecondary) {
-                        SuggestionChip(
-                            onClick = onCardClick,
-                            label = {
-                                Text(
-                                    stringResource(R.string.dual_wifi_hotspot_conflict_badge),
-                                    fontSize = 10.sp,
-                                    color = MaterialTheme.colorScheme.error,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
-                            colors = SuggestionChipDefaults.suggestionChipColors(
-                                containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f)
-                            ),
-                            modifier = Modifier.height(22.dp)
+                        ScanMetaPill(
+                            text = stringResource(R.string.dual_wifi_hotspot_conflict_badge),
+                            containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer
                         )
                     } else if (isSameBandConflict) {
-                        SuggestionChip(
-                            onClick = onCardClick,
-                            label = { Text(stringResource(R.string.dual_wifi_band_conflict), fontSize = 10.sp, color = MaterialTheme.colorScheme.error, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            colors = SuggestionChipDefaults.suggestionChipColors(
-                                containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f)
-                            ),
-                            modifier = Modifier.height(22.dp)
+                        ScanMetaPill(
+                            text = stringResource(R.string.dual_wifi_band_conflict),
+                            containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer
                         )
                     } else if (primaryFreq > 0 && !item.isPrimary && !item.isSecondary) {
-                        SuggestionChip(
-                            onClick = onCardClick,
-                            label = { Text(stringResource(R.string.dual_wifi_band_recommended), fontSize = 10.sp, color = MaterialTheme.colorScheme.tertiary, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            colors = SuggestionChipDefaults.suggestionChipColors(
-                                containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.4f)
-                            ),
-                            modifier = Modifier.height(22.dp)
+                        ScanMetaPill(
+                            text = stringResource(R.string.dual_wifi_band_recommended),
+                            containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f),
+                            contentColor = MaterialTheme.colorScheme.onTertiaryContainer
                         )
                     }
 
-                    // Saved Tag
                     if (item.isSaved) {
-                        SuggestionChip(
-                            onClick = onCardClick,
-                            label = { Text(stringResource(R.string.dual_wifi_saved_badge), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            colors = SuggestionChipDefaults.suggestionChipColors(
-                                containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.5f)
-                            ),
-                            modifier = Modifier.height(22.dp)
+                        ScanMetaPill(
+                            text = stringResource(R.string.dual_wifi_saved_badge),
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
                         )
                     }
                 }
             }
 
-            // Action Button
             when {
                 item.isPrimary -> {
-                    Badge(containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                    ) {
                         Text(
                             text = stringResource(R.string.wifi_i18n_primary_wifi_short),
+                            style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }
                 }
                 item.isSecondary -> {
-                    Badge(containerColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.2f)) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.18f)
+                    ) {
                         Text(
                             text = stringResource(R.string.wifi_i18n_secondary_wifi_short),
+                            style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }
                 }
                 isConnecting -> {
-                    CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                    CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
                 }
                 else -> {
-                    Button(
+                    FilledTonalButton(
                         onClick = onConnectClick,
                         modifier = Modifier.widthIn(max = 132.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        shape = RoundedCornerShape(10.dp),
                         colors = if (isHotspotEnabled) {
-                            ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                                 contentColor = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                        } else ButtonDefaults.buttonColors()
+                        } else ButtonDefaults.filledTonalButtonColors()
                     ) {
                         Text(
                             text = if (isHotspotEnabled) stringResource(R.string.dual_wifi_hotspot_conflict_badge)
@@ -1267,6 +1264,27 @@ private fun WifiScanRow(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ScanMetaPill(
+    text: String,
+    containerColor: Color,
+    contentColor: Color
+) {
+    Surface(
+        shape = RoundedCornerShape(6.dp),
+        color = containerColor
+    ) {
+        Text(
+            text = text,
+            fontSize = 11.sp,
+            color = contentColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+        )
     }
 }
 
@@ -1319,14 +1337,12 @@ private fun SchemeSelectorContent(
     onSelectScheme: (com.multiroute.wifi.DualWifiScheme) -> Unit
 ) {
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 26.dp),
+        modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text(
             text = stringResource(R.string.dual_wifi_scheme_title),
-            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
             color = MaterialTheme.colorScheme.onSurface
         )
         Text(
@@ -1334,8 +1350,6 @@ private fun SchemeSelectorContent(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
 
         val schemes = listOf(
             Triple(
@@ -1368,14 +1382,14 @@ private fun SchemeSelectorContent(
                 color = if (isSelected)
                     MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
                 else
-                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
+                    MaterialTheme.colorScheme.surfaceContainerHigh,
                 border = if (isSelected)
                     androidx.compose.foundation.BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
                 else null,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
-                    modifier = Modifier.padding(12.dp),
+                    modifier = Modifier.padding(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {

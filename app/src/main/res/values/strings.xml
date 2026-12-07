@@ -1463,4 +1463,16 @@
     <string name="diag_dual_wifi_slave_service_found">SlaveWifiService 已注册</string>
     <string name="diag_dual_wifi_slave_service_missing">SlaveWifiService 未注册</string>
     <string name="diag_dual_wifi_res_none">无</string>
+    <string name="dual_wifi_filter_all">全部</string>
+    <string name="dual_wifi_filter_saved">已保存</string>
+    <string name="dual_wifi_filter_no_conflict">无频段冲突</string>
+    <string name="dual_wifi_filter_empty">当前筛选条件下无可用网络</string>
+    <string name="dual_wifi_support_summary">方案：%1$s · %2$s</string>
+    <string name="dual_wifi_diag_section">硬件与运行时诊断</string>
+    <string name="dual_wifi_diag_hardware">硬件与射频</string>
+    <string name="dual_wifi_diag_rom">系统环境与探测</string>
+    <string name="dual_wifi_diag_overlay_mode">配置与并发模式</string>
+    <string name="dual_wifi_diag_secondary_link">副 Wi-Fi 链路</string>
+    <string name="dual_wifi_password_show">显示密码</string>
+    <string name="dual_wifi_password_hide">隐藏密码</string>
 </resources>

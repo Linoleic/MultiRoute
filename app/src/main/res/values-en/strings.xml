@@ -1468,4 +1468,16 @@
     <string name="diag_dual_wifi_slave_service_found">SlaveWifiService found</string>
     <string name="diag_dual_wifi_slave_service_missing">SlaveWifiService missing</string>
     <string name="diag_dual_wifi_res_none">None</string>
+    <string name="dual_wifi_filter_all">All</string>
+    <string name="dual_wifi_filter_saved">Saved</string>
+    <string name="dual_wifi_filter_no_conflict">No conflict</string>
+    <string name="dual_wifi_filter_empty">No networks match the current filter</string>
+    <string name="dual_wifi_support_summary">Scheme: %1$s · %2$s</string>
+    <string name="dual_wifi_diag_section">Hardware &amp; Runtime Diagnostics</string>
+    <string name="dual_wifi_diag_hardware">Hardware &amp; RF</string>
+    <string name="dual_wifi_diag_rom">ROM &amp; Runtime Probe</string>
+    <string name="dual_wifi_diag_overlay_mode">Overlay &amp; Concurrency</string>
+    <string name="dual_wifi_diag_secondary_link">Secondary Link</string>
+    <string name="dual_wifi_password_show">Show password</string>
+    <string name="dual_wifi_password_hide">Hide password</string>
 </resources>

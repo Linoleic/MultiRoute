@@ -1,7 +1,10 @@
 package com.multiroute.wifi
 
 import com.multiroute.R
+import com.multiroute.ui.wifi.DualWifiScanFilter
+import com.multiroute.ui.wifi.filterWifiScanResults
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertFalse
 import org.junit.Test
@@ -595,5 +598,28 @@ class DualWifiSchemeDetectionTest {
         assertFalse(fallbackScript.contains("cmd overlay enable com.android.shell:DualWifi"))
         assertTrue(fallbackScript.contains("cmd wifi force-overlay-config-value bool config_wifiMultiStaMultiInternetConcurrencyEnabled enabled true"))
         assertTrue(fallbackScript.contains("cmd wifi set-multi-internet-mode 2"))
+    }
+
+    @Test
+    fun testFilterWifiScanResultsAndResolveErrorMessage() {
+        val items = listOf(
+            WifiScanItem("Primary5G", "aa:bb:cc:dd:ee:01", 5745, -45, "[WPA2-PSK]", isSaved = true, isPrimary = true),
+            WifiScanItem("SameBand5G", "aa:bb:cc:dd:ee:02", 5765, -55, "[WPA2-PSK]", isSaved = false),
+            WifiScanItem("Saved24G", "aa:bb:cc:dd:ee:03", 2437, -50, "[WPA2-PSK]", isSaved = true),
+            WifiScanItem("Unsaved24G", "aa:bb:cc:dd:ee:04", 2412, -60, "[WPA2-PSK]", isSaved = false)
+        )
+
+        assertEquals(4, filterWifiScanResults(items, DualWifiScanFilter.ALL, primaryFreq = 5745, allowDual5gHbs = false).size)
+        assertEquals(
+            listOf("Primary5G", "Saved24G"),
+            filterWifiScanResults(items, DualWifiScanFilter.SAVED, primaryFreq = 5745, allowDual5gHbs = false).map { it.ssid }
+        )
+        assertEquals(
+            listOf("Primary5G", "Saved24G", "Unsaved24G"),
+            filterWifiScanResults(items, DualWifiScanFilter.NO_CONFLICT, primaryFreq = 5745, allowDual5gHbs = false).map { it.ssid }
+        )
+
+        assertNull(DualWifiManager.resolveErrorMessage("timeout", secondaryConnected = true))
+        assertEquals("timeout", DualWifiManager.resolveErrorMessage("timeout", secondaryConnected = false))
     }
 }
