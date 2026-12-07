@@ -1,0 +1,26 @@
+name: "💡 Feature Request"
+description: "Suggest a new feature, device/ROM adaptation, or UI/UX improvement"
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: use_case
+    attributes:
+      label: Use Case & Problem
+      description: Describe the scenario and limitation you want to solve
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: Describe the behavior or UI/UX you would expect
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Additional Context
+      description: Optional references, system constraints, or screenshots

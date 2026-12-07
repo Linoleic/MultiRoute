@@ -1,0 +1,82 @@
+name: "🐛 Bug Report"
+description: "Report a reproducible bug, crash, routing issue, or Dual Wi-Fi / VPN compatibility problem"
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Please attach logs from **Module Status → Logs** or a screenshot of **Dual Wi-Fi → Support Details** when possible.
+        > ⚠️ Remove any Wi-Fi passphrases, VPN secrets, or proxy subscription URLs before submitting.
+
+  - type: dropdown
+    id: module
+    attributes:
+      label: Affected Module
+      description: Select the component primarily affected by this issue
+      options:
+        - Routing & Channels
+        - Dual Wi-Fi (STA+STA)
+        - VPN Management (Multi-VPN / CIDR / Hide)
+        - Hotspot & Tethering
+        - IPv6 & DNS
+        - Transparent Proxy & Wireless ADB
+        - UI & Other
+    validations:
+      required: true
+
+  - type: input
+    id: app_version
+    attributes:
+      label: MultiRoute Version
+      description: Check Settings or the installed APK filename
+      placeholder: "e.g. v1.15.1-beta.1 (10334)"
+    validations:
+      required: true
+
+  - type: input
+    id: device_rom
+    attributes:
+      label: Device Model & Running ROM
+      description: Distinguish stock OEM firmware from AOSP/custom ROMs (e.g. Xiaomi hardware running LineageOS)
+      placeholder: "e.g. Redmi K60 Pro / LineageOS 22 (Android 15)"
+    validations:
+      required: true
+
+  - type: input
+    id: root_xposed
+    attributes:
+      label: Root & LSPosed Environment
+      placeholder: "e.g. KernelSU 3.0 + LSPosed 1.9.3"
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Description & Steps to Reproduce
+      description: Describe expected behavior, actual result, and reproduction steps
+      placeholder: |
+        1. Open ...
+        2. Enable / tap ...
+        3. Expected: ...
+        4. Actual: ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Diagnostic Logs & Screenshots
+      description: Paste exported logs from Module Status → Logs or drag screenshots here
+      render: text
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Pre-submission Checklist
+      options:
+        - label: I confirmed the required LSPosed scope (e.g. System Framework) is enabled and rebooted
+          required: true
+        - label: I removed Wi-Fi passphrases, VPN secrets, and private credentials from logs and screenshots
+          required: true
