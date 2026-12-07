@@ -55,7 +55,9 @@ internal class ConnectivityRoutingHookHandler(
     @Volatile private var lastPrefCacheTime: Long = 0L
     @Volatile private var cachedUidRoutes: Map<Int, String> = emptyMap()
     @Volatile private var cachedCellularUids: Set<Int> = emptySet()
+    @Volatile private var cachedPhysicalPinnedUids: Set<Int> = emptySet()
     @Volatile private var suspendedSimUids: Set<Int> = emptySet()
+    @Volatile private var isPhysicalPinningHooked: Boolean = false
 
     private val networkAgentRegistry = NetworkAgentRegistry()
     private val linkPropertiesFieldCache = ConcurrentHashMap<Class<*>, List<Field>>()
@@ -127,8 +129,9 @@ internal class ConnectivityRoutingHookHandler(
             xposed.log(Log.INFO, HOOK_TAG, "Installing dynamic multi-route hooks on ${csClass.name}...")
 
             var hookedCount = 0
+            isPhysicalPinningHooked = hookCellularDefaultRequests(csClass)
+            if (isPhysicalPinningHooked) hookedCount++
             if (hookGetMobileDataPreferredUids(csClass)) hookedCount++
-            if (hookCellularDefaultRequests(csClass)) hookedCount++
             if (hookGetDefaultNetworkForUid(csClass)) hookedCount++
             if (hookGetActiveNetworkForUidInternal(csClass)) hookedCount++
 
@@ -155,9 +158,9 @@ internal class ConnectivityRoutingHookHandler(
                 @Suppress("UNCHECKED_CAST")
                 val originalSet = (chain.proceed() as? Set<Int>)?.toMutableSet() ?: mutableSetOf()
 
-                val cellularUids = getCellularConfiguredUids()
-                if (cellularUids.isNotEmpty()) {
-                    originalSet.addAll(cellularUids)
+                val preferredUids = getPreferredDefaultUids()
+                if (preferredUids.isNotEmpty()) {
+                    originalSet.addAll(preferredUids)
                 }
 
                 originalSet
@@ -210,36 +213,51 @@ internal class ConnectivityRoutingHookHandler(
                 connectivityService = chain.thisObject
                 reloadPreferencesCacheIfNeeded()
                 @Suppress("UNCHECKED_CAST")
-                val allUids = (chain.getArg(0) as Set<Int>) - suspendedSimUids
+                val platformUids = chain.getArg(0) as Set<Int>
+                val routesSnapshot = HashMap(cachedUidRoutes)
+                val physicalPinnedUids = routesSnapshot.filterValues {
+                    CellularDefaultNetworkPolicy.isPhysicalPinEligible(it)
+                }.keys
+                val allUids = CellularDefaultNetworkPolicy.mergePreferredUids(
+                    platformUids = platformUids,
+                    physicalPinnedUids = physicalPinnedUids,
+                    suspendedSimUids = suspendedSimUids
+                )
+                val nonCellularUids = CellularDefaultNetworkPolicy.nonCellularPinnedUids(routesSnapshot)
                 val pinned = mutableSetOf<Int>()
                 val result = ArraySet<Any>()
                 try {
-                    val groups = CellularDefaultNetworkPolicy.groups(allUids, HashMap(cachedUidRoutes))
+                    val groups = CellularDefaultNetworkPolicy.physicalGroups(allUids, routesSnapshot)
                     for ((iface, uids) in groups) {
+                        val transport = CellularDefaultNetworkPolicy.transportForInterface(iface) ?: continue
                         val agent = findNetworkAgentForChannel(chain.thisObject, iface) ?: continue
                         val targetNetwork = findNetworkField(agent.javaClass)?.apply { isAccessible = true }
                             ?.get(agent) as? Network ?: continue
                         val nc = findNetworkCapabilitiesField(agent.javaClass)?.apply { isAccessible = true }
                             ?.get(agent) as? NetworkCapabilities ?: continue
-                        if (!nc.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
+                        if (!nc.hasTransport(transport) ||
                             !nc.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                         ) continue
-                        val specifier = NetworkCapabilities::class.java.getMethod("getNetworkSpecifier")
-                            .invoke(nc) as? TelephonyNetworkSpecifier ?: continue
                         val selected = createRequest.invoke(
                             chain.thisObject,
-                            NetworkCapabilities.TRANSPORT_CELLULAR,
+                            transport,
                             requestType
                         )
-                        val capabilities = selected.javaClass.getField("networkCapabilities")
-                            .get(selected) as NetworkCapabilities
-                        NetworkCapabilities::class.java.getMethod(
-                            "setNetworkSpecifier",
-                            NetworkSpecifier::class.java
-                        ).invoke(capabilities, specifier)
+                        if (transport == NetworkCapabilities.TRANSPORT_CELLULAR) {
+                            val specifier = NetworkCapabilities::class.java.getMethod("getNetworkSpecifier")
+                                .invoke(nc) as? TelephonyNetworkSpecifier ?: continue
+                            val capabilities = selected.javaClass.getField("networkCapabilities")
+                                .get(selected) as NetworkCapabilities
+                            NetworkCapabilities::class.java.getMethod(
+                                "setNetworkSpecifier",
+                                NetworkSpecifier::class.java
+                            ).invoke(capabilities, specifier)
+                        }
                         // Mode 2 may expose a restricted Internet bearer. This is a system-owned
                         // per-UID request, not an unprivileged app request for restricted access.
                         if (!nc.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)) {
+                            val capabilities = selected.javaClass.getField("networkCapabilities")
+                                .get(selected) as NetworkCapabilities
                             NetworkCapabilities::class.java.getMethod("removeCapability", Int::class.javaPrimitiveType)
                                 .invoke(capabilities, NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)
                         }
@@ -250,16 +268,25 @@ internal class ConnectivityRoutingHookHandler(
                         cellularRequestNetworks[selected as NetworkRequest] = targetNetwork
                         result.addAll(nris)
                         pinned.addAll(uids)
-                        xposed.log(Log.INFO, HOOK_TAG, "[CellularDefault] $uids -> $iface ($specifier)")
+                        xposed.log(Log.INFO, HOOK_TAG, "[PhysicalDefault] $uids -> $iface (transport=$transport, net=$targetNetwork)")
                     }
                 } catch (t: Throwable) {
-                    xposed.log(Log.ERROR, HOOK_TAG, "[CellularDefault] Could not pin subscription; using platform preference", t)
+                    xposed.log(Log.ERROR, HOOK_TAG, "[PhysicalDefault] Could not pin physical channel; using platform preference", t)
                     result.clear()
                     pinned.clear()
                 }
                 // Call the original exactly once, including on unsupported ROMs.
+                // Never let non-cellular (Wi-Fi/Ethernet) UIDs fall back into stock mobile-data-preferred.
                 @Suppress("UNCHECKED_CAST")
-                val unchanged = chain.proceed(arrayOf<Any>(allUids - pinned)) as Set<Any>
+                val unchanged = chain.proceed(
+                    arrayOf<Any>(
+                        CellularDefaultNetworkPolicy.remainingForPlatformMobileFallback(
+                            allUids = allUids,
+                            pinnedUids = pinned,
+                            nonCellularPinnedUids = nonCellularUids
+                        )
+                    )
+                ) as Set<Any>
                 result.addAll(unchanged)
                 result
             }
@@ -271,15 +298,42 @@ internal class ConnectivityRoutingHookHandler(
         }
     }
 
+    private fun resolveConnectivityServiceInstance(): Any? {
+        connectivityService?.let { return it }
+        return try {
+            val smClass = Class.forName("android.os.ServiceManager")
+            val getService = smClass.getMethod("getService", String::class.java)
+            val binder = getService.invoke(null, "connectivity")
+            if (binder != null &&
+                !binder.javaClass.name.contains("BinderProxy") &&
+                binder.javaClass.name.contains("ConnectivityService")
+            ) {
+                connectivityService = binder
+                binder
+            } else {
+                null
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     fun refreshCellularDefaults() {
-        val service = connectivityService ?: return
+        val service = resolveConnectivityServiceInstance()
+        if (service == null) {
+            xposed.log(Log.WARN, HOOK_TAG, "[PhysicalDefault] Refresh skipped: ConnectivityService instance unavailable")
+            return
+        }
         val handler = getAllFields(service.javaClass).firstOrNull { it.name == "mHandler" }
             ?.apply { isAccessible = true }?.get(service) as? Handler ?: return
         handler.post {
             try {
                 lastPrefCacheTime = 0L
                 reloadPreferencesCacheIfNeeded()
-                val routes = cachedUidRoutes.filterValues { CellularDefaultNetworkPolicy.isCellular(it) }
+                val routes = cachedUidRoutes.filterValues {
+                    if (isPhysicalPinningHooked) CellularDefaultNetworkPolicy.isPhysicalPinEligible(it)
+                    else CellularDefaultNetworkPolicy.isCellular(it)
+                }
                 val fingerprint = routes.toSortedMap().map { (uid, iface) ->
                     val agent = findNetworkAgentForChannel(service, iface)
                     val nc = agent?.let {
@@ -294,12 +348,13 @@ internal class ConnectivityRoutingHookHandler(
                     "$uid:$iface:$network:$specifier:${nc?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)}"
                 }.joinToString(";")
                 if (fingerprint != cellularPreferenceFingerprint) {
+                    xposed.log(Log.INFO, HOOK_TAG, "[PhysicalDefault] Triggering ConnectivityService preference refresh (routes=${routes.size})")
                     // Already on ConnectivityService's Handler, including for the private handler path.
                     CellularFrameworkCompat.refresh(service)
                     cellularPreferenceFingerprint = fingerprint
                 }
             } catch (t: Throwable) {
-                xposed.log(Log.WARN, HOOK_TAG, "[CellularDefault] Refresh failed", t)
+                xposed.log(Log.WARN, HOOK_TAG, "[PhysicalDefault] Refresh failed", t)
             }
         }
     }
@@ -343,6 +398,7 @@ internal class ConnectivityRoutingHookHandler(
             method.isAccessible = true
             xposed.deoptimize(method)
             xposed.hook(method).intercept { chain ->
+                connectivityService = chain.thisObject
                 val uid = chain.getArg(0) as Int
                 connectivityService = chain.thisObject
                 val targetChannel = getTargetChannelForUid(uid)
@@ -377,6 +433,7 @@ internal class ConnectivityRoutingHookHandler(
             method.isAccessible = true
             xposed.deoptimize(method)
             xposed.hook(method).intercept { chain ->
+                connectivityService = chain.thisObject
                 val uid = chain.getArg(0) as Int
                 val targetChannel = getTargetChannelForUid(uid)
 
@@ -491,6 +548,7 @@ internal class ConnectivityRoutingHookHandler(
                 cachedUidRoutes = routes
                 suspendedSimUids = EffectiveRouteSnapshot.suspendedSimUids(published, bootCount)
                 cachedCellularUids = routes.filterValues { CellularDefaultNetworkPolicy.isCellular(it) }.keys.toSet()
+                cachedPhysicalPinnedUids = routes.filterValues { CellularDefaultNetworkPolicy.isPhysicalPinEligible(it) }.keys.toSet()
                 lastPrefCacheTime = lockedNow
             } catch (t: Throwable) {
                 lastPrefCacheTime = lockedNow
@@ -504,8 +562,8 @@ internal class ConnectivityRoutingHookHandler(
         return cachedUidRoutes[uid]
     }
 
-    private fun getCellularConfiguredUids(): Set<Int> {
+    private fun getPreferredDefaultUids(): Set<Int> {
         reloadPreferencesCacheIfNeeded()
-        return cachedCellularUids
+        return if (isPhysicalPinningHooked) cachedPhysicalPinnedUids else cachedCellularUids
     }
 }
