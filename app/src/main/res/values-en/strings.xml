@@ -1,6 +1,6 @@
 <resources>
     <string name="app_name">MultiRoute</string>
-    <string name="module_description">Assign each app its own network channel: primary Wi-Fi, secondary Wi-Fi or cellular.</string>
+    <string name="module_description">Per-app policy routing (dual Wi-Fi / cellular / Ethernet / multi-VPN) and hotspot upstream control.</string>
     <string name="settings_appearance_language">Appearance &amp; language</string>
     <string name="settings_theme">Theme</string>
     <string name="settings_follow_system">Follow system</string>
@@ -32,7 +32,6 @@
     <string name="settings_root_env">Root environment</string>
     <string name="settings_kernel_rules">Kernel policy routing</string>
     <string name="settings_cellular_uids">Preferred cellular UIDs</string>
-    <string name="settings_i18n_note">Note: Localization is in progress; language applies to translated items.</string>
     <string name="tab_routing">App routing</string>
     <string name="tab_channels">Channels</string>
     <string name="tab_settings">Settings</string>
@@ -328,8 +327,8 @@
     <string name="proxy_gateway_app_collapsed_hint">Set a proxy egress for this app</string>
     <string name="proxy_gateway_app_collapsed_unsupported_vpn">Not supported by regular VPNs; for Root transparent proxies or compatible clients</string>
     <string name="proxy_gateway_app_collapsed_no_proxy">For Root transparent proxies (sing-box / Mihomo) or compatible VPN clients</string>
-    <string name="proxy_gateway_notice_unsupported_vpn">The active Android VPN does not support per-app physical egress inside the proxy. To change the VPN\'s egress, set its upstream in Network Channels; to send an app directly over a physical link, pick a physical channel above (auto-bypassed from VPN). Root transparent proxies can still be configured and exported below.</string>
-    <string name="proxy_gateway_notice_no_proxy">No transparent proxy or compatible VPN client was detected. These rules are only for exporting to Root transparent proxies (sing-box / Mihomo via eBPF / TPROXY / TUN) or compatible clients; for standard app routing, assign a physical channel directly.</string>
+    <string name="proxy_gateway_notice_unsupported_vpn">Standard Android VPNs do not support per-app egress inside the proxy. Change the VPN upstream in Network Channels for the whole VPN, or pick a physical channel above to bypass the VPN. Root transparent proxies can still export rules below.</string>
+    <string name="proxy_gateway_notice_no_proxy">No compatible transparent proxy (sing-box / Mihomo) or proxy client detected. This section only exports proxy outbound rules; for normal routing, pick a physical channel directly.</string>
     <string name="proxy_gateway_outbound_pick">Choose outbound from local proxy</string>
     <string name="proxy_gateway_outbound_not_found">Outbound not found in local proxy. Check spelling or define it in your proxy config.</string>
     <string name="proxy_gateway_unverified_outbounds">These outbounds were not found in the local proxy: %1$s. Check spelling or define them in your proxy config first.</string>
@@ -485,7 +484,7 @@
     <string name="module_detail_outdated">system_server still runs an older build (loaded v%1$d/%2$s, installed v%3$d/%4$s): the system framework scope cannot hot-reload, so a soft reboot is needed</string>
     <string name="module_detail_partial">The module is loaded but the ConnectivityService hooks are not installed (cs=0): app-visible network state is not rewritten</string>
     <string name="module_detail_active">Active: %1$d ConnectivityService hooks, %2$d secondary Wi-Fi keep-alive hooks</string>
-    <string name="about_desc">An Android module for concurrent multi-network and per-app policy routing. Supports primary and secondary Wi-Fi (dual WLAN), cellular and wired Ethernet, with per-app channel assignment.</string>
+    <string name="about_desc">Android multi-network concurrency and per-app policy routing module supporting primary/secondary Wi-Fi, cellular, Ethernet, multi-VPN coexistence, and hotspot upstream control.</string>
     <string name="ui_channel_offline_short">%1$s (offline)</string>
     <string name="ui_intranet_ip">Intranet IP: %1$s</string>
     <string name="ui_no_intranet_ip">no intranet address</string>
@@ -548,7 +547,7 @@
     <string name="diag_private_dns_opportunistic">Automatic (opportunistic)</string>
     <string name="diag_private_dns_auto">Automatic (default)</string>
     <string name="diag_dns_follow_channel">• Per-app DNS follow channel: %1$s</string>
-    <string name="diag_dns_follow_on">Enabled (iptables forwards to channel DNS)</string>
+    <string name="diag_dns_follow_on">Enabled (per-channel resolver / iptables redirect)</string>
     <string name="diag_dns_follow_off">Disabled (uses system default resolver)</string>
     <string name="diag_channel_dns">• Channel DNS resolvers: %1$s -> %2$s</string>
     <string name="diag_no_channel_dns">• No active channel DNS data</string>
@@ -735,7 +734,7 @@
     <string name="config_missing_apps">Missing apps: %1$s. Base assignments will be skipped; plan entries are retained for later use.</string>
     <string name="config_offline_channels">Currently unavailable channels: %1$s. Preferences are retained; traffic uses available networks.</string>
     <string name="config_ignored_entries">%1$d invalid assignments or legacy setting entries will be skipped.</string>
-    <string name="config_scheme_fallback">The dual Wi-Fi scheme is from another manufacturer and will reset to automatic.</string>
+    <string name="config_scheme_fallback">The saved dual Wi-Fi scheme is incompatible with this system and will reset to automatic.</string>
     <string name="config_backup_saved">Backup before replacement: %1$s</string>
     <string name="config_import_failed">Import did not complete. Backup or writing failed; check the current configuration and backups in private app storage.</string>
     <string name="config_sync_failed">Configuration saved, but routing sync failed. Check root access and sync again.</string>
@@ -816,16 +815,16 @@
     <string name="dual_wifi_scheme_aosp_title">AOSP / Pixel Standard Scheme</string>
     <string name="dual_wifi_scheme_aosp_desc">Native Android 13+ AOSP Multi-Internet mode (Overlay + Multi-AP mode 2)</string>
     <string name="dual_wifi_scheme_xiaomi_title">Xiaomi / HyperOS Dedicated Scheme</string>
-    <string name="dual_wifi_scheme_xiaomi_desc">Integrates with Xiaomi Dual WLAN &amp; SlaveWifi driver with auto-disable prevention</string>
-    <string name="dual_wifi_scheme_root_title">Generic Root Force Scheme</string>
-    <string name="dual_wifi_scheme_root_desc">Direct privileged requests via SYSTEM_UID into Android 13+ multi-internet stack, bypassing OEM framework restrictions across DBS hardware (OPPO, vivo, Samsung, AOSP, etc.)</string>
+    <string name="dual_wifi_scheme_xiaomi_desc">Uses Xiaomi SlaveWifiService with a screen-off disconnect prevention hook.</string>
+    <string name="dual_wifi_scheme_root_title">Generic Root Direct Scheme</string>
+    <string name="dual_wifi_scheme_root_desc">Issues Android 13+ multi-internet requests directly via SYSTEM_UID without an Overlay; for non-Xiaomi ROMs with DBS hardware.</string>
     <string name="dual_wifi_hw_details_title">Hardware &amp; Software Parameters</string>
     <string name="dual_wifi_param_rom">System Environment</string>
     <string name="dual_wifi_param_chip">Wi-Fi Chipset</string>
     <string name="dual_wifi_param_interfaces">Network Interfaces</string>
     <string name="dual_wifi_param_overlay">Config Overlays</string>
     <string name="dual_wifi_param_mode">Concurrency Mode</string>
-    <string name="dual_wifi_param_channel">Band &amp; Channel</string>
+    <string name="dual_wifi_param_channel">Ch</string>
     <string name="dual_wifi_param_rate">Link Speed</string>
     <string name="dual_wifi_clear_blocklist">Clear Temporary Blocklist</string>
     <string name="dual_wifi_clear_blocklist_desc">Reset Android BSSID blocklist and disabled states caused by handshake/auth failures</string>
@@ -837,7 +836,7 @@
     <string name="dual_wifi_detail_security">Security Protocols</string>
     <string name="dual_wifi_detail_saved">Credentials</string>
     <string name="dual_wifi_hotspot_active_title">Personal Hotspot Active (Radio Mutex)</string>
-    <string name="dual_wifi_hotspot_active_desc">Device hotspot is currently enabled%1$s. Mobile Wi-Fi chips only have 2 physical radio chains and cannot support 3 concurrent interfaces (STA + STA + SoftAP). Secondary Wi-Fi is suspended to avoid radio contention. Please turn off hotspot to use Dual Wi-Fi.</string>
+    <string name="dual_wifi_hotspot_active_desc">Personal hotspot is active%1$s. Due to Wi-Fi radio concurrency limits, most devices cannot run STA + STA + SoftAP simultaneously. Secondary Wi-Fi is paused and will resume once the hotspot is turned off.</string>
     <string name="dual_wifi_hotspot_btn">Hotspot Settings</string>
     <string name="dual_wifi_hotspot_conflict_badge">Hotspot Mutex</string>
     <string name="dual_wifi_hotspot_conflict_desc">⚠️ Conflicts with active hotspot (%1$s) frequency band, concurrency impossible</string>
@@ -887,11 +886,10 @@
     <string name="wifi_i18n_host_disconnected">Disconnected by the peer hotspot. Check hotspot status or connected client limit.</string>
     <string name="wifi_i18n_connect_timeout">Timed out connecting to secondary Wi-Fi. Check hotspot status, password, and band compatibility (for example, 2.4 GHz + 5 GHz).</string>
     <string name="wifi_i18n_connect_failed">Could not start the connection: %1$s</string>
-    <string name="wifi_i18n_same_band_warning">Note: This hotspot uses the same hardware band as primary Wi-Fi (%1$s). Phone DBS radios usually require primary and secondary Wi-Fi to use separate bands (2.4 GHz and 5 GHz, or separate lower and upper 5 GHz bands); connecting on the same band may fail.</string>
+    <string name="wifi_i18n_same_band_warning">Note: This network shares the same band as primary Wi-Fi (%1$s). Device DBS radios usually require separate 2.4 GHz and 5 GHz bands (or split 5 GHz sub-bands); same-band concurrency may fail.</string>
     <string name="wifi_i18n_band_24">both on 2.4 GHz</string>
     <string name="wifi_i18n_band_5_same">both on the same 5 GHz sub-band/channel</string>
     <string name="wifi_i18n_support_details">Dual Wi-Fi Hardware and Software Support</string>
-    <string name="wifi_i18n_ready">Ready</string>
     <string name="wifi_i18n_needs_activation">Activation required</string>
     <string name="wifi_i18n_hardware_supported">Hardware supported</string>
     <string name="wifi_i18n_hardware_unsupported">Hardware unsupported</string>
@@ -916,7 +914,6 @@
     <string name="wifi_i18n_enabled">Enabled</string>
     <string name="wifi_i18n_disabled">Disabled</string>
     <string name="wifi_i18n_direct_channel">Direct channel: uses SYSTEM_UID privileges to bypass framework overlay limits</string>
-    <string name="wifi_i18n_direct_ready">Current state: privileged direct connection ready (generic root concurrency supported)</string>
     <string name="wifi_i18n_config_switch">Configuration: MultiStaConcurrency = %1$s</string>
     <string name="wifi_i18n_current_state">Current state: %1$s</string>
     <string name="wifi_i18n_concurrency_mode">Concurrent Operating Mode (Multi-AP)</string>
@@ -951,7 +948,7 @@
     <string name="wifi_i18n_band_5_low">5 GHz (lower band)</string>
     <string name="wifi_i18n_band_5_high">5 GHz (upper band)</string>
     <string name="wifi_i18n_band_6_label">6 GHz</string>
-    <string name="wifi_i18n_signal_excellent">Excellent (full bars)</string>
+    <string name="wifi_i18n_signal_excellent">Excellent</string>
     <string name="wifi_i18n_signal_good">Good</string>
     <string name="wifi_i18n_signal_fair">Fair</string>
     <string name="wifi_i18n_signal_weak">Weak</string>
@@ -987,8 +984,8 @@
     <string name="wifi_i18n_detail_validated">Validated by system</string>
     <string name="wifi_i18n_detail_unvalidated">Unvalidated / local network</string>
     <string name="wifi_i18n_band_enabled">Active</string>
-    <string name="wifi_i18n_same_band_warning_24">Note: This hotspot and primary Wi-Fi are both on the 2.4 GHz band. Phone DBS radios usually require primary and secondary Wi-Fi to use separate bands (2.4 GHz and 5 GHz, or separate lower and upper 5 GHz bands); connecting on the same band may fail.</string>
-    <string name="wifi_i18n_same_band_warning_5">Note: This hotspot and primary Wi-Fi are on the same 5 GHz sub-band/channel. Phone DBS radios usually require primary and secondary Wi-Fi to use separate bands (2.4 GHz and 5 GHz, or separate lower and upper 5 GHz bands); connecting on the same band may fail.</string>
+    <string name="wifi_i18n_same_band_warning_24">Note: Both this network and primary Wi-Fi use 2.4 GHz. Device DBS radios usually require separate 2.4 GHz and 5 GHz bands (or split 5 GHz sub-bands); same-band concurrency may fail.</string>
+    <string name="wifi_i18n_same_band_warning_5">Note: Both this network and primary Wi-Fi use the same 5 GHz sub-band/channel. Device DBS radios usually require separate 2.4 GHz and 5 GHz bands (or split 5 GHz sub-bands); same-band concurrency may fail.</string>
     <string name="wifi_i18n_dual_5g_unsupported_warning">This device does not support dual-5G concurrency. Choose a 2.4 GHz Wi-Fi for the secondary link.</string>
     <string name="wifi_i18n_dual_5g_hbs_supported">Dual-5G concurrency (HBS): Supported</string>
     <string name="wifi_i18n_dual_5g_hbs_unsupported">Dual-5G concurrency (HBS): Not supported (2.4 GHz + 5 GHz only)</string>
@@ -1196,7 +1193,7 @@
     <string name="traffic_apps_section">Per-app split traffic &amp; verification</string>
     <string name="traffic_no_channel_data">No recorded channel traffic yet (deltas accumulate automatically as links carry data)</string>
     <string name="traffic_no_app_data">No recorded split-app traffic yet (tracked in kernel for apps with active routing rules)</string>
-    <string name="traffic_stats_scope_note">Note: Channel totals include full RX+TX (/proc/net/dev); per-app stats measure IPv4/IPv6 egress via MULTIROUTE_STATS. History is kept locally for 30 days.</string>
+    <string name="traffic_stats_scope_note">Channel totals come from /proc/net/dev (RX+TX); per-app stats count IPv4/IPv6 egress only and keep 30 days of daily history locally.</string>
     <string name="traffic_bg_snapshot_title">Background snapshot every 30 min</string>
     <string name="traffic_bg_snapshot_desc">On by default; reads local kernel counters only with zero network activity. Works alongside rule-rebuild, foreground, and shutdown captures.</string>
     <string name="traffic_history_clear_action">Clear history</string>
@@ -1390,7 +1387,7 @@
     <string name="test_server_probe_failed">Test failed: %1$s</string>
     <string name="ui_url_error_strict">Enter a valid http:// or https:// URL without credentials</string>
     <string name="settings_multi_vpn_cidr_title">Secondary VPN Intranet Passthrough (CIDR)</string>
-    <string name="settings_multi_vpn_cidr_desc">Adds high-priority destination-prefix rules for non-global secondary VPNs (such as Tailscale or WireGuard) so all apps can reach intranet CIDRs alongside the primary VPN; auto-pauses if a global default route appears.</string>
+    <string name="settings_multi_vpn_cidr_desc">Creates destination-CIDR passthrough rules for non-global secondary VPNs (such as Tailscale or WireGuard) so they work alongside the primary VPN; auto-pauses if a global default route appears.</string>
     <string name="channel_badge_vpn_primary">Primary VPN</string>
     <string name="channel_badge_vpn_secondary">Secondary VPN</string>
     <string name="vpn_cidr_card_title">Intranet CIDR Passthrough</string>
@@ -1457,7 +1454,7 @@
     <string name="channel_dns_finding_fake_ip">Fake-IP (198.18.0.0/15) detected; proxy client intercepts DNS resolution</string>
     <string name="channel_dns_finding_egress_isolated">DNS egress resolver (%1$s) is isolated from the default channel</string>
     <string name="channel_dns_finding_egress_shared">Warning: DNS egress resolver (%1$s) matches the default channel</string>
-    <string name="dual_wifi_slave_service_missing">Xiaomi SlaveWifiService was not found. Your device appears to be running an AOSP or custom ROM — please switch the connection scheme to "AOSP Universal Overlay" in Support Details below.</string>
+    <string name="dual_wifi_slave_service_missing">Xiaomi SlaveWifiService was not found. This device may be running AOSP or a custom ROM; expand "Support Details" above and switch to the AOSP Standard or Generic Root scheme.</string>
     <string name="dual_wifi_switch_scheme">Switch Scheme</string>
     <string name="wifi_i18n_rom_custom_oem">Custom ROM (%1$s hardware)</string>
     <string name="wifi_i18n_slave_service_found">Xiaomi SlaveWifiService: available</string>

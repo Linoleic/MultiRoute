@@ -1,6 +1,6 @@
 <resources>
     <string name="app_name">MultiRoute</string>
-    <string name="module_description">按应用指定网络通道：让不同应用分别走主 Wi-Fi、副 Wi-Fi 或蜂窝。</string>
+    <string name="module_description">分应用策略路由（双 Wi-Fi / 蜂窝 / 以太网 / 多 VPN）与热点上游管理。</string>
     <string name="settings_appearance_language">外观与语言</string>
     <string name="settings_theme">主题</string>
     <string name="settings_follow_system">跟随系统</string>
@@ -32,7 +32,6 @@
     <string name="settings_root_env">Root 运行环境</string>
     <string name="settings_kernel_rules">内核策略路由规则</string>
     <string name="settings_cellular_uids">蜂窝首选 UID 集合</string>
-    <string name="settings_i18n_note">提示：英文界面仍在推进中，切换仅影响已本地化条目。</string>
     <string name="tab_routing">分流规则</string>
     <string name="tab_channels">网络通道</string>
     <string name="tab_settings">设置</string>
@@ -328,8 +327,8 @@
     <string name="proxy_gateway_app_collapsed_hint">为此应用配置代理出口</string>
     <string name="proxy_gateway_app_collapsed_unsupported_vpn">常规 VPN 不支持，仅适用于 Root 透明代理或兼容客户端</string>
     <string name="proxy_gateway_app_collapsed_no_proxy">仅适用于 Root 透明代理（sing-box / Mihomo）或兼容客户端</string>
-    <string name="proxy_gateway_notice_unsupported_vpn">当前活跃的是常规 Android VPN，暂不支持在代理内按应用切换物理出口。如需整条 VPN 换出口，请在网络通道更改 VPN 上游；如需此应用不走 VPN，直接选择上方物理通道即可（已自动绕过 VPN）。如使用 Root 透明代理，仍可继续配置并导出规则。</string>
-    <string name="proxy_gateway_notice_no_proxy">未检测到透明代理或兼容 VPN 客户端。此配置仅用于向 Root 透明代理（sing-box / Mihomo，含 eBPF / TPROXY / TUN）或兼容客户端导出规则；常规应用分流直接选择物理通道即可。</string>
+    <string name="proxy_gateway_notice_unsupported_vpn">常规 Android VPN 暂不支持在代理内按应用指定出口；整条 VPN 换出口请改「VPN 上游」，不走 VPN 直接选上方物理通道即可。使用 Root 透明代理仍可配置导出。</string>
+    <string name="proxy_gateway_notice_no_proxy">未检测到兼容的透明代理（sing-box / Mihomo）或代理客户端。本项仅用于导出代理出站规则，普通分流直接选物理通道即可。</string>
     <string name="proxy_gateway_outbound_pick">从本机代理选择出站</string>
     <string name="proxy_gateway_outbound_not_found">本机代理中未找到此出站名，请核对拼写或先在代理配置中定义</string>
     <string name="proxy_gateway_unverified_outbounds">本机代理中未找到以下出站名：%1$s。请核对拼写或在代理配置中先定义对应出站。</string>
@@ -482,7 +481,7 @@
     <string name="module_detail_outdated">system_server 仍运行旧版本（已加载 v%1$d/%2$s，当前已安装 v%3$d/%4$s）：系统框架作用域无法热重载，需软重启后生效</string>
     <string name="module_detail_partial">模块已加载但 ConnectivityService hook 未安装（cs=0）：应用可见的网络状态不会被改写</string>
     <string name="module_detail_active">已激活：ConnectivityService hook %1$d 个，副 Wi-Fi 保活 hook %2$d 个</string>
-    <string name="about_desc">Android 多网络并发与分应用策略路由管理模块。支持主/副 Wi-Fi (双 WLAN)、移动蜂窝与有线以太网的多网并发与分应用策略分流。</string>
+    <string name="about_desc">Android 多网络并发与分应用策略路由模块，支持主/副 Wi-Fi、移动蜂窝、以太网、多 VPN 共存与热点上游控制。</string>
     <string name="ui_channel_offline_short">%1$s (离线)</string>
     <string name="ui_intranet_ip">内网 IP: %1$s</string>
     <string name="ui_no_intranet_ip">无内网地址</string>
@@ -545,7 +544,7 @@
     <string name="diag_private_dns_opportunistic">自动 / 机会性 (opportunistic)</string>
     <string name="diag_private_dns_auto">自动 (默认)</string>
     <string name="diag_dns_follow_channel">• 分应用 DNS 随通道归属: %1$s</string>
-    <string name="diag_dns_follow_on">已开启 (iptables 转发至通道 DNS)</string>
+    <string name="diag_dns_follow_on">已开启 (按通道解析 / iptables 转发)</string>
     <string name="diag_dns_follow_off">未开启 (跟随系统默认解析)</string>
     <string name="diag_channel_dns">• 通道 DNS 解析器: %1$s -> %2$s</string>
     <string name="diag_no_channel_dns">• 暂无活跃通道 DNS 数据</string>
@@ -730,7 +729,7 @@
     <string name="config_missing_apps">找不到的应用：%1$s。基础指派将跳过，场景中的条目保留供以后使用。</string>
     <string name="config_offline_channels">当前不可用的通道：%1$s。保留配置，当前流量使用可用网络。</string>
     <string name="config_ignored_entries">将跳过 %1$d 个无效指派或旧版设置条目。</string>
-    <string name="config_scheme_fallback">双 Wi-Fi 方案来自不同厂商设备，将恢复为自动选择。</string>
+    <string name="config_scheme_fallback">配置中的双 Wi-Fi 方案与当前系统不兼容，将恢复为自动选择。</string>
     <string name="config_backup_saved">替换前备份：%1$s</string>
     <string name="config_import_failed">导入未完成。备份或写入失败；请检查当前配置及应用私有目录中的备份。</string>
     <string name="config_sync_failed">配置已保存，但路由同步失败，请检查 Root 后重新同步。</string>
@@ -789,7 +788,7 @@
     <string name="dual_wifi_no_scan_results">未扫描到 Wi-Fi，请点击右上角重新扫描</string>
     <string name="dual_wifi_saved_badge">已保存密码</string>
     <string name="dual_wifi_connect_btn">连接此 Wi-Fi</string>
-    <string name="dual_wifi_quick_connect">一键连接</string>
+    <string name="dual_wifi_quick_connect">快速连接</string>
     <string name="dual_wifi_connecting">正在连接 %1$s...</string>
     <string name="dual_wifi_dialog_title">连接副 Wi-Fi</string>
     <string name="dual_wifi_dialog_password_hint">Wi-Fi 密码</string>
@@ -811,16 +810,16 @@
     <string name="dual_wifi_scheme_aosp_title">AOSP / Pixel 标准多互联网方案</string>
     <string name="dual_wifi_scheme_aosp_desc">基于 Android 13+ AOSP 原生 Multi-Internet 模式 (Overlay + Multi-AP 模式 2)</string>
     <string name="dual_wifi_scheme_xiaomi_title">小米 / HyperOS 专用方案</string>
-    <string name="dual_wifi_scheme_xiaomi_desc">协同小米系统双 WLAN 与 SlaveWifi 驱动，注入防休眠自动断开守护</string>
-    <string name="dual_wifi_scheme_root_title">通用 Root 强制直连方案</string>
-    <string name="dual_wifi_scheme_root_desc">基于 Android 13+ 底层特权通道直连，借助 SYSTEM_UID 穿透第三方 ROM 限制，适用于具备双频并发 (DBS) 芯片的各品牌机型（如 OPPO、vivo、三星、类原生等），无需挂载 Overlay</string>
+    <string name="dual_wifi_scheme_xiaomi_desc">调用小米系统 SlaveWifiService，并配合息屏防断联 Hook。</string>
+    <string name="dual_wifi_scheme_root_title">通用 Root 直连方案</string>
+    <string name="dual_wifi_scheme_root_desc">通过 SYSTEM_UID 直接发起 Android 13+ 多互联网请求，无需 Overlay，适用于支持双频并发 (DBS) 的非小米 ROM。</string>
     <string name="dual_wifi_hw_details_title">软硬件支持与底层参数</string>
     <string name="dual_wifi_param_rom">系统环境</string>
     <string name="dual_wifi_param_chip">Wi-Fi 射频芯片</string>
     <string name="dual_wifi_param_interfaces">网卡接口</string>
     <string name="dual_wifi_param_overlay">系统配置 Overlay</string>
     <string name="dual_wifi_param_mode">并发工作模式</string>
-    <string name="dual_wifi_param_channel">频段与信道参数</string>
+    <string name="dual_wifi_param_channel">信道</string>
     <string name="dual_wifi_param_rate">链路协商速率</string>
     <string name="dual_wifi_clear_blocklist">清理网络临时限制</string>
     <string name="dual_wifi_clear_blocklist_desc">一键重置系统 BSSID 黑名单与网络禁用状态，清除因密码错误或握手失败导致的临时禁连惩罚</string>
@@ -832,7 +831,7 @@
     <string name="dual_wifi_detail_security">加密与认证协议</string>
     <string name="dual_wifi_detail_saved">系统凭据</string>
     <string name="dual_wifi_hotspot_active_title">个人热点运行中 (射频互斥)</string>
-    <string name="dual_wifi_hotspot_active_desc">系统已开启个人热点%1$s。手机 Wi-Fi 芯片仅具备 2 条物理射频链，硬件不支持 STA + STA + SoftAP 三链路并发。副 Wi-Fi 已主动避让暂停，关闭热点后即可恢复双 Wi-Fi。</string>
+    <string name="dual_wifi_hotspot_active_desc">已开启个人热点%1$s。受 Wi-Fi 射频并发能力限制，多数设备不支持 STA + STA + SoftAP 三链路并发，副 Wi-Fi 已暂停，关闭热点后可恢复。</string>
     <string name="dual_wifi_hotspot_btn">热点设置</string>
     <string name="dual_wifi_hotspot_conflict_badge">热点互斥</string>
     <string name="dual_wifi_hotspot_conflict_desc">⚠️ 与当前运行的个人热点（%1$s）处于相同物理射频频段，硬件无法并发</string>
@@ -882,11 +881,10 @@
     <string name="wifi_i18n_host_disconnected">连接被对端热点主动断开，请检查热点状态或并发设备数限制</string>
     <string name="wifi_i18n_connect_timeout">连接副 Wi-Fi 超时：请检查热点是否开启、密码是否正确，且副 Wi-Fi 频段建议与主 Wi-Fi 互补（如 2.4G + 5G）</string>
     <string name="wifi_i18n_connect_failed">发起连接失败: %1$s</string>
-    <string name="wifi_i18n_same_band_warning">提示：此热点与主 Wi-Fi 处于相同硬件频段（%1$s）。手机 DBS 射频通常要求一主一副分别工作在 2.4G 与 5G（或高低 5G 分离），同时连接同频可能失败。</string>
+    <string name="wifi_i18n_same_band_warning">提示：此热点与主 Wi-Fi 处于相同硬件频段（%1$s）。设备 DBS 射频通常要求主副通道分处 2.4G 与 5G（或高低 5G 分离），同频并发可能失败。</string>
     <string name="wifi_i18n_band_24">均为 2.4GHz</string>
     <string name="wifi_i18n_band_5_same">均为 5GHz 同子频段/信道</string>
     <string name="wifi_i18n_support_details">双 Wi-Fi 软硬件支持</string>
-    <string name="wifi_i18n_ready">完全就绪</string>
     <string name="wifi_i18n_needs_activation">需要激活</string>
     <string name="wifi_i18n_hardware_supported">硬件支持</string>
     <string name="wifi_i18n_hardware_unsupported">硬件不支持</string>
@@ -911,7 +909,6 @@
     <string name="wifi_i18n_enabled">已开启</string>
     <string name="wifi_i18n_disabled">未开启</string>
     <string name="wifi_i18n_direct_channel">直连通道: 借助 SYSTEM_UID 特权绕过 Framework Overlay 限制</string>
-    <string name="wifi_i18n_direct_ready">当前状态: 特权直通就绪 (支持通用 Root 并发)</string>
     <string name="wifi_i18n_config_switch">配置开关: MultiStaConcurrency = %1$s</string>
     <string name="wifi_i18n_current_state">当前状态: %1$s</string>
     <string name="wifi_i18n_concurrency_mode">并发运行工作模式 (Multi-AP 并发)</string>
@@ -940,13 +937,13 @@
     <string name="wifi_i18n_channel_unknown">未知</string>
     <string name="wifi_i18n_unknown_band">未知频段</string>
     <string name="wifi_i18n_hotspot_running_connect_later">热点运行中 (关闭热点后可连)</string>
-    <string name="wifi_i18n_connect_one_tap_secondary">一键连接为副 Wi-Fi</string>
+    <string name="wifi_i18n_connect_one_tap_secondary">连接为副 Wi-Fi</string>
     <string name="wifi_i18n_connect_as_secondary">连接为副 Wi-Fi</string>
     <string name="wifi_i18n_band_24_label">2.4 GHz</string>
     <string name="wifi_i18n_band_5_low">5 GHz (低频)</string>
     <string name="wifi_i18n_band_5_high">5 GHz (高频)</string>
     <string name="wifi_i18n_band_6_label">6 GHz</string>
-    <string name="wifi_i18n_signal_excellent">极佳 (满格)</string>
+    <string name="wifi_i18n_signal_excellent">极佳</string>
     <string name="wifi_i18n_signal_good">良好</string>
     <string name="wifi_i18n_signal_fair">一般</string>
     <string name="wifi_i18n_signal_weak">较弱</string>
@@ -982,8 +979,8 @@
     <string name="wifi_i18n_detail_validated">已通过系统校验</string>
     <string name="wifi_i18n_detail_unvalidated">未校验/局域网</string>
     <string name="wifi_i18n_band_enabled">已开启</string>
-    <string name="wifi_i18n_same_band_warning_24">提示：此热点与主 Wi-Fi 均处于 2.4GHz 硬件频段。手机 DBS 射频通常要求一主一副分别工作在 2.4G 与 5G（或高低 5G 分离），同时连接同频可能失败。</string>
-    <string name="wifi_i18n_same_band_warning_5">提示：此热点与主 Wi-Fi 处于相同 5GHz 子频段/信道。手机 DBS 射频通常要求一主一副分别工作在 2.4G 与 5G（或高低 5G 分离），同时连接同频可能失败。</string>
+    <string name="wifi_i18n_same_band_warning_24">提示：此热点与主 Wi-Fi 均处于 2.4 GHz 频段。设备 DBS 射频通常要求主副通道分处 2.4G 与 5G（或高低 5G 分离），同频并发可能失败。</string>
+    <string name="wifi_i18n_same_band_warning_5">提示：此热点与主 Wi-Fi 处于相同 5 GHz 子频段/信道。设备 DBS 射频通常要求主副通道分处 2.4G 与 5G（或高低 5G 分离），同频并发可能失败。</string>
     <string name="wifi_i18n_dual_5g_unsupported_warning">当前设备不支持双 5G 并发，请选择 2.4G Wi-Fi 作为副通道。</string>
     <string name="wifi_i18n_dual_5g_hbs_supported">双 5G 并发 (HBS)：支持</string>
     <string name="wifi_i18n_dual_5g_hbs_unsupported">双 5G 并发 (HBS)：不支持（仅 2.4G + 5G）</string>
@@ -1191,7 +1188,7 @@
     <string name="traffic_apps_section">应用分流统计与核验</string>
     <string name="traffic_no_channel_data">暂无已记录的通道流量（切换网络或浏览后将自动累计增量）</string>
     <string name="traffic_no_app_data">暂无已记录的应用分流流量（仅对已配置分流规则的应用进行内核级统计）</string>
-    <string name="traffic_stats_scope_note">注：网络通道统计包含完整下载与上传（/proc/net/dev）；应用分流统计基于 MULTIROUTE_STATS 记录 IPv4/IPv6 出站网卡流量，历史按天本地保留 30 天。</string>
+    <string name="traffic_stats_scope_note">通道统计取自 /proc/net/dev（含上下行）；应用分流统计仅记录 IPv4/IPv6 出站流量，按天本地保留 30 天。</string>
     <string name="traffic_bg_snapshot_title">后台定时记录快照（每 30 分钟）</string>
     <string name="traffic_bg_snapshot_desc">默认开启；仅在本地读取内核流量计数并落盘，零网络请求。配合切网、重建规则前及关机自动采集，防止重启或断连丢数据。</string>
     <string name="traffic_history_clear_action">清空历史统计</string>
@@ -1385,7 +1382,7 @@
     <string name="test_server_probe_failed">试测失败：%1$s</string>
     <string name="ui_url_error_strict">请输入有效的 http:// 或 https:// 地址（不含用户名密码）</string>
     <string name="settings_multi_vpn_cidr_title">副 VPN 内网网段全局穿透（CIDR）</string>
-    <string name="settings_multi_vpn_cidr_desc">为无默认路由的副槽位 VPN（如 Tailscale / WireGuard）按目标网段生成高优先级穿透规则，所有应用可同时使用主 VPN 与内网隧道；检测到全局默认路由时自动暂停。</string>
+    <string name="settings_multi_vpn_cidr_desc">为无默认路由的副槽位 VPN（如 Tailscale / WireGuard）生成目标网段直通规则，使其与主 VPN 同时可用；存在全局默认路由时自动暂停。</string>
     <string name="channel_badge_vpn_primary">主槽位 VPN</string>
     <string name="channel_badge_vpn_secondary">副槽位 VPN</string>
     <string name="vpn_cidr_card_title">内网网段全局穿透（CIDR）</string>
@@ -1452,7 +1449,7 @@
     <string name="channel_dns_finding_fake_ip">检测到 Fake-IP（198.18.0.0/15），代理客户端接管了域名解析</string>
     <string name="channel_dns_finding_egress_isolated">DNS 出口解析器（%1$s）与默认通道已隔离</string>
     <string name="channel_dns_finding_egress_shared">告警：DNS 出口解析器（%1$s）与默认通道相同，请核对上游/分流配置</string>
-    <string name="dual_wifi_slave_service_missing">未检测到小米副 Wi-Fi 系统服务 (SlaveWifiService)，当前系统可能为类原生或第三方 ROM，请在下方“支持详情”中切换为“AOSP 通用覆盖”方案。</string>
+    <string name="dual_wifi_slave_service_missing">未检测到小米副 Wi-Fi 系统服务 (SlaveWifiService)，当前系统可能为类原生或第三方 ROM；请展开上方“支持详情”，切换为 AOSP 标准方案或通用 Root 方案。</string>
     <string name="dual_wifi_switch_scheme">切换连接方案</string>
     <string name="wifi_i18n_rom_custom_oem">第三方 ROM (%1$s 硬件)</string>
     <string name="wifi_i18n_slave_service_found">小米副 Wi-Fi 服务：已就绪 (SlaveWifiService)</string>
