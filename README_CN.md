@@ -102,7 +102,7 @@ MultiRoute 是一个 Android LSPosed 模块，提供分应用策略路由（含�
 ### 3. 工具（Tools）
 - **热点与共享管理**：在应用内启停 Wi-Fi 热点与 USB 共享、编辑 SoftAP 参数（SSID / 加密 / 频段 / 最大连接数 / 自定义 1–1440 分钟空闲自动关闭超时 / 保存后立即重启）并本地生成扫码二维码；实时查看已连设备与分设备流量，支持备注名、按 MAC 禁网、单设备物理/VPN 独立分流与离线策略管理；支持整网共享任意已注册的系统 VPN（自动转发 IPv4 DNS 与拦截 IPv6 DNS 泄漏，并提供可选「VPN 断开时阻断热点联网」防泄漏开关）、AP 客户端隔离与内核门控的固定转发 TTL。
 - **双 Wi-Fi 管理**：
-  - 连接方案默认为**自动 (`AUTO`)**：小米 / HyperOS 设备使用 `SlaveWifiService` 协同与保活 hook；Android 13+ AOSP/其他 ROM 提供 Overlay 与 Root 路径。
+  - 连接方案默认为**自动 (`AUTO`)**：运行时自动探测 `SlaveWifiService`、ROM 属性与 Wi-Fi 资源包（`com.google.android.wifi.resources` / `com.android.wifi.resources`），小米 / HyperOS 原厂系统使用 `SlaveWifiService` 协同与保活 hook，而刷入类原生或第三方 ROM 的 OEM 硬件会自动回退到 Overlay / Root 路径。
   - 系统 Multi-Internet 方案仅连接已在系统 Wi-Fi 设置中保存的网络，MultiRoute 不在这些请求中发送密码。同名 SSID 会按 BSSID 与频段分条显示，并自动检测双 5G (HBS) 并发能力，在不支持双 5G 的机型上提示仅支持 2.4G + 5G 并发。
 - **VPN 管理**：集中管理 **同用户多 VPN 共存**（勾选副槽位 `VpnService` 应用使其在独立通道运行而不抢占主 VPN，自动排除活跃副 VPN 所有者及分身 UID，系统开启「始终开启 / 锁死 VPN」时自动停用）、**副 VPN 内网网段全局穿透（CIDR）**（按目标网段生成高优先级穿透规则，支持全局默认路由自动暂停、本地 LAN 冲突避让、自定义网段覆盖、热点客户端穿透及一键复制 Clash/sing-box 内网 DNS 配置片段）以及 **隐藏运行中的 VPN**（在 `system_server` 内零注入为指定应用遮蔽 VPN 特征与本地代理）。
 - **透明代理上游（实验性）**：配置 Clash 兼容本机控制器实时切换上游，或为应用配置、校验并导出 sing-box / Mihomo 代理出口规则及绑定参考片段（详见下方 FAQ）。
@@ -153,7 +153,7 @@ MultiRoute 是一个 Android LSPosed 模块，提供分应用策略路由（含�
 <details>
 <summary><strong>DNS 行为不符合预期或受 VPN 影响</strong></summary>
 
-MultiRoute 仅重定向 **IPv4 UDP/TCP 53 端口** 请求到所选通道的 DNS；**IPv6 DNS**、**Private DNS（DoT，853 端口）** 与 **DoH** 不作改写。存在活跃 VPN（`tun0`）时：
+MultiRoute 会将 **IPv4 UDP/TCP 53 端口** 重定向到所选通道的 DNS，并依据内核能力探测结果（`ip -6 rule`、`ip6tables -t filter`、`ip6tables -t nat`）提供三级 IPv6 DNS 治理（`ip6tables -t nat` DNAT / `filter` REJECT / `ip -6 rule` 阻断）与可选分应用禁用 IPv6，同时支持每通道 DNS 出口与泄漏诊断；**Private DNS（DoT，853 端口）** 与 **DoH** 不作改写。存在活跃 VPN（`tun0`）时：
 - **VPN 访问控制 / 分流规则**：启用 LSPosed 模块后，已显式指定到物理通道的应用会自动从非锁定 `VpnService` 的接管 UID 范围中排除，其效果与在 VPN 客户端内将对应应用加入分流排除列表一致，可避免被 VPN 劫持 DNS/Fake-IP 导致断网（模块未激活或系统开启 VPN 锁定时界面会给出对应提示）。若在 VPN 客户端内将主力应用排除在 VPN 之外，请勿在 MultiRoute 中再将其指定为 `tun0`；同时应用内选择器会限制 VPN 所属 UID 及常见 VPN 客户端选入 VPN 通道，以降低回环风险。
 - **本地 HTTP 代理与 Fake-IP 热切换**：部分 VPN（如 Clash/FlClash 类应用）会向系统下发本地 HTTP 代理（如 `127.0.0.1:7890`）。已打开的浏览器或应用热切换到物理通道后，可能因仍复用原本地代理连接或缓存了 VPN 的 Fake-IP（`198.18.0.0/16`）而短暂走 VPN 或首连失败；若出现该情况，强行停止应用后重开即可恢复直连物理通道（界面在检测到活跃 VPN 附带本地 HTTP 代理时也会给出提示）。
 
