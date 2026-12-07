@@ -2,6 +2,7 @@ package com.multiroute.ui.wifi
 
 import androidx.annotation.DrawableRes
 import com.multiroute.theme.AppMotion
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -246,6 +247,13 @@ fun DualWifiScreen(
 
     }
     val scanContent: LazyListScope.() -> Unit = {
+        val allowDual5gHbs = status.capability.dual5gHbsSupported != false
+        val filteredResults = filterWifiScanResults(
+            items = status.scanResults,
+            filter = scanFilter,
+            primaryFreq = status.primaryFreq,
+            allowDual5gHbs = allowDual5gHbs
+        )
         // 3. 附近可用 Wi-Fi 列表标题与扫描按钮
         stickyHeader(key = "scan-header") {
             Surface(color = MaterialTheme.colorScheme.background) {
@@ -272,12 +280,18 @@ fun DualWifiScreen(
                                 shape = RoundedCornerShape(50),
                                 color = MaterialTheme.colorScheme.surfaceContainerHigh
                             ) {
-                                Text(
-                                    text = "${status.scanResults.size}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                )
+                                AnimatedContent(
+                                    targetState = filteredResults.size,
+                                    transitionSpec = { AppMotion.content() },
+                                    label = "scan-count"
+                                ) { count ->
+                                    Text(
+                                        text = "$count",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -294,8 +308,6 @@ fun DualWifiScreen(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(stringResource(R.string.dual_wifi_scanning), fontSize = 13.sp)
                         } else {
-                            Icon(painterResource(R.drawable.ic_symbol_wifi), contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
                             Text(stringResource(R.string.dual_wifi_scan_btn), fontSize = 13.sp)
                         }
                     }
@@ -328,17 +340,16 @@ fun DualWifiScreen(
         }
 
         // 4. Wi-Fi 扫描结果列表
-        val allowDual5gHbs = status.capability.dual5gHbsSupported != false
-        val filteredResults = filterWifiScanResults(
-            items = status.scanResults,
-            filter = scanFilter,
-            primaryFreq = status.primaryFreq,
-            allowDual5gHbs = allowDual5gHbs
-        )
         if (filteredResults.isEmpty()) {
-            item {
+            item(key = "scan-empty") {
                 Card(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .animateItem(
+                            fadeInSpec = AppMotion.itemFade(),
+                            fadeOutSpec = AppMotion.itemFade(),
+                            placementSpec = AppMotion.itemPlacement()
+                        ),
                     shape = MaterialTheme.shapes.large,
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerLow
@@ -372,6 +383,11 @@ fun DualWifiScreen(
                     isConnecting = status.isConnecting && (status.connectingBssid == item.bssid || (status.connectingBssid == null && status.connectingSsid == item.ssid)),
                     isHotspotEnabled = status.isHotspotEnabled,
                     hotspotFreq = status.hotspotFreq,
+                    modifier = Modifier.animateItem(
+                        fadeInSpec = AppMotion.itemFade(),
+                        fadeOutSpec = AppMotion.itemFade(),
+                        placementSpec = AppMotion.itemPlacement()
+                    ),
                     onCardClick = { selectedDetailItem = item },
                     onConnectClick = { viewModel.onSelectScanItem(item) }
                 )
@@ -1098,11 +1114,12 @@ private fun WifiScanRow(
     isConnecting: Boolean,
     isHotspotEnabled: Boolean = false,
     hotspotFreq: Int = 0,
+    modifier: Modifier = Modifier,
     onCardClick: () -> Unit,
     onConnectClick: () -> Unit
 ) {
     Card(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = onCardClick),
         shape = RoundedCornerShape(14.dp),

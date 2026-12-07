@@ -329,9 +329,9 @@ class DualWifiScanParsingTest {
             isSecondaryConnected = true
         )
 
-        assertEquals(listOf("merciful", "F5G", "R3G"), updated.map { it.ssid })
-        assertTrue(updated[0].isSecondary)
-        assertTrue(updated[1].isPrimary)
+        assertEquals(listOf("F5G", "merciful", "R3G"), updated.map { it.ssid })
+        assertTrue(updated[0].isPrimary)
+        assertTrue(updated[1].isSecondary)
         assertEquals(false, updated[2].isSecondary)
     }
 }

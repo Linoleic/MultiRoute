@@ -307,11 +307,11 @@ object DualWifiScanParser {
         return itemsMap.values.toList()
     }
 
-    /** Sorts scanned networks with active secondary/primary first, then complementary saved networks. */
+    /** Sorts scanned networks with active primary/secondary first, then complementary saved networks. */
     fun sortScanResults(items: List<WifiScanItem>, primaryFreq: Int): List<WifiScanItem> =
         items.sortedWith(
-            compareByDescending<WifiScanItem> { it.isSecondary }
-                .thenByDescending { it.isPrimary }
+            compareByDescending<WifiScanItem> { it.isPrimary }
+                .thenByDescending { it.isSecondary }
                 .thenByDescending { DualWifiBandHelper.isBandRecommended(it.frequencyMhz, primaryFreq) && it.isSaved }
                 .thenByDescending { DualWifiBandHelper.isBandRecommended(it.frequencyMhz, primaryFreq) }
                 .thenByDescending { it.isSaved }
