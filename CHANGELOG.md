@@ -5,6 +5,40 @@ Release notes are generated from the matching `## vX.Y.Z` section, verbatim. Kee
 bilingual, Chinese first: the release page is what most users read.
 -->
 
+## v1.15.1-beta.1 - 2026-12-07
+
+**中文**
+
+### 新增
+
+- **IPv6 内核能力探测、分应用禁用 IPv6 与三级 IPv6 DNS 回落**：启动及通道同步时探测设备 `ip -6 rule`、`ip6tables -t filter` 与 `ip6tables -t nat` 能力，支持在规则详情中按应用禁用 IPv6（`unreachable` 策略路由），并在缺少 `ip6tables -t nat` 的内核上自动通过 L2 `filter REJECT` 回落或 L3 `ip -6 rule` 阻断 IPv6 DNS。
+- **每通道 DNS 出口与泄漏诊断**：支持按通道核验 DNS 出口并检测潜在 DNS 泄漏，详情同步展示于「模块运行状态」及诊断导出日志。
+
+### 优化
+
+- **双 Wi-Fi 管理界面 UI/UX 重构**：合并顶部卡片为统一的 Material 3 `surfaceContainerLow`/`surfaceContainerHigh` 总控卡片；附近可用 Wi-Fi 列表新增「全部 / 已保存 / 无频段冲突」筛选与 M3 Expressive 切换动效，已连接主 Wi-Fi 排在副 Wi-Fi 上方，密码弹窗支持显示/隐藏密码，并简化扫描按钮与展开后的诊断排版。
+- **VPN Hook 状态收口至「模块运行状态」**：移除 VPN 管理页面常态下的「Hook 就绪」徽章及冗余前缀，改为仅在未就绪时提示「需重启」，并在「模块运行状态 → 展开诊断详情」中集中展示 `多 VPN 共存` 与 `VPN 隐藏` Hook 状态。
+
+### 修复
+
+- **修复第三方 / 类原生 ROM 硬件双 Wi-Fi 激活错误（Issue #10）**：解耦硬件品牌（`Build.MANUFACTURER` / `Build.BRAND`）与运行系统框架，改为运行时批量探测 `SlaveWifiService`、ROM 属性与实际安装的 Wi-Fi 资源包（兼容 `com.google.android.wifi.resources` 与 `com.android.wifi.resources`）；刷入 AOSP / LineageOS 等第三方 ROM 的小米/红米/POCO/三星设备将自动回退至 `AOSP_OVERLAY`，不再误调用 `SlaveWifiBridge` 或写入 MIUI 设置；缺少 `SlaveWifiService` 时提供明确切换引导，并在副 Wi-Fi 连接成功后自动清除残留错误提示。
+
+**English**
+
+### Added
+
+- **IPv6 Kernel Capability Probing, Per-App IPv6 Disable & 3-Tier IPv6 DNS Fallback**: probes `ip -6 rule`, `ip6tables -t filter`, and `ip6tables -t nat` at runtime, adds per-app IPv6 disable (`unreachable` policy routing), and falls back cleanly via L2 `filter REJECT` or L3 `ip -6 rule` DNS blocking on kernels without `ip6tables -t nat`.
+- **Per-Channel DNS Egress & Leak Diagnostics**: verifies per-channel DNS egress and detects potential DNS leaks in Module Running Status and exported diagnostics.
+
+### Improved
+
+- **Dual Wi-Fi Management UI/UX Redesign**: unifies top cards into a Material 3 `surfaceContainerLow`/`surfaceContainerHigh` overview card, adds All / Saved / No-Conflict scan filters with M3 Expressive motion, sorts connected Primary Wi-Fi above Secondary Wi-Fi, adds a password visibility toggle, simplifies the scan button, and compacts expanded diagnostics.
+- **Consolidated VPN Hook Status in Module Running Status**: removes redundant "Hook Ready" badges from VPN Management (keeping on-demand "Reboot Needed" indicators when not ready) and displays `Multi-VPN` / `VPN Hide` hook readiness in **Module Running Status → Details**.
+
+### Fixed
+
+- **Fixed Dual Wi-Fi Activation on Custom/AOSP ROMs (Issue #10)**: decouples hardware OEM branding from the running OS framework by probing `SlaveWifiService`, ROM properties, and installed Wi-Fi resources packages (`com.google.android.wifi.resources` / `com.android.wifi.resources`) at runtime so Xiaomi/Redmi/POCO/Samsung devices on AOSP/LineageOS fall back cleanly to `AOSP_OVERLAY` without invoking `SlaveWifiBridge` or MIUI settings; adds an actionable missing-service error with a one-tap **Switch Scheme** button and clears stale error banners once secondary Wi-Fi connects.
+
 ## v1.15.0 - 2026-12-07
 
 **中文**
