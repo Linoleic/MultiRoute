@@ -183,12 +183,63 @@ class DualWifiSchemeDetectionTest {
             model = "SM-S9280",
             androidRelease = "14",
             apiLevel = 34,
-            socModelOverride = "SM8650"
+            socModelOverride = "SM8650",
+            oneUiPropOverride = "60100"
         )
         val scheme = DualWifiManager.getEffectiveScheme(DualWifiScheme.AUTO, rom)
 
         assertEquals(RomType.SAMSUNG_ONEUI, rom.romType)
         assertEquals(DualWifiScheme.ROOT_DIRECT, scheme)
+        assertFalse(rom.isCustomRomOnOemHardware)
+    }
+
+    @Test
+    fun testXiaomiHardwareRunningCustomRomFallsBackToAospOverlay() {
+        // Redmi K60 Pro running LineageOS / AOSP custom ROM (Issue #10)
+        val rom = DualWifiManager.detectRomType(
+            manufacturer = "Xiaomi",
+            brand = "Redmi",
+            model = "23013RK75C",
+            androidRelease = "15",
+            apiLevel = 35,
+            socModelOverride = "SM8550",
+            miuiPropOverride = "",
+            oplusPropOverride = "",
+            vivoPropOverride = "",
+            oneUiPropOverride = "",
+            hasSlaveWifiServiceOverride = false,
+            wifiResourcesPackageOverride = "com.android.wifi.resources"
+        )
+        val scheme = DualWifiManager.getEffectiveScheme(DualWifiScheme.AUTO, rom)
+
+        assertEquals(RomType.GENERIC_OEM, rom.romType)
+        assertTrue(rom.isCustomRomOnOemHardware)
+        assertFalse(rom.hasSlaveWifiService)
+        assertEquals("com.android.wifi.resources", rom.wifiResourcesPackage)
+        assertEquals(DualWifiScheme.AOSP_OVERLAY, scheme)
+    }
+
+    @Test
+    fun testSamsungHardwareRunningLineageOsFallsBackToAospOverlay() {
+        val rom = DualWifiManager.detectRomType(
+            manufacturer = "samsung",
+            brand = "samsung",
+            model = "SM-S9280",
+            androidRelease = "15",
+            apiLevel = 35,
+            socModelOverride = "SM8650",
+            miuiPropOverride = "",
+            oplusPropOverride = "",
+            vivoPropOverride = "",
+            oneUiPropOverride = "",
+            hasSlaveWifiServiceOverride = false,
+            wifiResourcesPackageOverride = "com.android.wifi.resources"
+        )
+        val scheme = DualWifiManager.getEffectiveScheme(DualWifiScheme.AUTO, rom)
+
+        assertEquals(RomType.GENERIC_OEM, rom.romType)
+        assertTrue(rom.isCustomRomOnOemHardware)
+        assertEquals(DualWifiScheme.AOSP_OVERLAY, scheme)
     }
 
     @Test
@@ -505,5 +556,44 @@ class DualWifiSchemeDetectionTest {
         assertEquals(R.string.dual_wifi_scheme_auto_title, DualWifiScheme.AUTO.labelRes)
         assertEquals(R.string.dual_wifi_scheme_xiaomi_title, DualWifiScheme.XIAOMI_SLAVE.labelRes)
         assertEquals(R.string.wifi_i18n_rom_xiaomi, RomType.XIAOMI_HYPEROS.labelRes)
+    }
+
+    @Test
+    fun testParseSlaveWifiServiceCheckAndWifiResourcesPackage() {
+        assertTrue(DeviceCapabilityDetector.parseSlaveWifiServiceCheck(listOf("Service SlaveWifiService: found")))
+        assertFalse(DeviceCapabilityDetector.parseSlaveWifiServiceCheck(listOf("Service SlaveWifiService: not found")))
+        assertFalse(DeviceCapabilityDetector.parseSlaveWifiServiceCheck(emptyList()))
+
+        assertEquals(
+            "com.google.android.wifi.resources",
+            DeviceCapabilityDetector.parseWifiResourcesPackage(listOf("com.google.android.wifi.resources"))
+        )
+        assertEquals(
+            "com.android.wifi.resources",
+            DeviceCapabilityDetector.parseWifiResourcesPackage(listOf("com.android.wifi.resources"))
+        )
+        assertEquals(
+            null,
+            DeviceCapabilityDetector.parseWifiResourcesPackage(listOf("unexpected.package"))
+        )
+    }
+
+    @Test
+    fun testAospDriverBuildActivateScriptHandlesBothResourcesAndFallback() {
+        val googleScript = AospDualWifiDriver.buildActivateScript("com.google.android.wifi.resources")
+        assertTrue(googleScript.contains("--target com.google.android.wifi.resources"))
+        assertTrue(googleScript.contains("cmd overlay enable com.android.shell:DualWifi"))
+        assertTrue(googleScript.contains("cmd wifi force-overlay-config-value bool config_wifiMultiStaMultiInternetConcurrencyEnabled enabled true"))
+
+        val aospScript = AospDualWifiDriver.buildActivateScript("com.android.wifi.resources")
+        assertTrue(aospScript.contains("--target com.android.wifi.resources"))
+        assertTrue(aospScript.contains("com.android.wifi.resources:bool/config_wifiAllowMultiInternetConnectDual5GFrequency"))
+        assertTrue(aospScript.contains("cmd wifi set-multi-internet-mode 2"))
+
+        val fallbackScript = AospDualWifiDriver.buildActivateScript(null)
+        assertFalse(fallbackScript.contains("cmd overlay fabricate"))
+        assertFalse(fallbackScript.contains("cmd overlay enable com.android.shell:DualWifi"))
+        assertTrue(fallbackScript.contains("cmd wifi force-overlay-config-value bool config_wifiMultiStaMultiInternetConcurrencyEnabled enabled true"))
+        assertTrue(fallbackScript.contains("cmd wifi set-multi-internet-mode 2"))
     }
 }

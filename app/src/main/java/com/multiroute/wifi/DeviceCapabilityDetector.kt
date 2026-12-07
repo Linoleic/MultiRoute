@@ -28,7 +28,10 @@ object DeviceCapabilityDetector {
         socModelOverride: String? = null,
         miuiPropOverride: String? = null,
         oplusPropOverride: String? = null,
-        vivoPropOverride: String? = null
+        vivoPropOverride: String? = null,
+        oneUiPropOverride: String? = null,
+        hasSlaveWifiServiceOverride: Boolean? = null,
+        wifiResourcesPackageOverride: String? = null
     ): DeviceRomInfo {
         val manu = (manufacturer ?: runCatching { Build.MANUFACTURER }.getOrNull()).orEmpty()
         val b = (brand ?: runCatching { Build.BRAND }.getOrNull()).orEmpty()
@@ -36,32 +39,42 @@ object DeviceCapabilityDetector {
         val rel = (androidRelease ?: runCatching { Build.VERSION.RELEASE }.getOrNull()).orEmpty()
         val api = apiLevel ?: runCatching { Build.VERSION.SDK_INT }.getOrDefault(0)
 
-        val soc = socModelOverride ?: runCatching {
-            SuHelper.executeShellWithOutput("getprop ro.soc.model 2>/dev/null", timeoutSeconds = 2).firstOrNull().orEmpty()
-                .ifEmpty { SuHelper.executeShellWithOutput("getprop ro.board.platform 2>/dev/null", timeoutSeconds = 2).firstOrNull().orEmpty() }
-        }.getOrDefault("")
+        val needsShellProbe = socModelOverride == null ||
+            miuiPropOverride == null ||
+            oplusPropOverride == null ||
+            vivoPropOverride == null ||
+            oneUiPropOverride == null ||
+            wifiResourcesPackageOverride == null
 
-        val miuiProp = miuiPropOverride ?: runCatching {
-            SuHelper.executeShellWithOutput("getprop ro.miui.ui.version.name 2>/dev/null", timeoutSeconds = 2).firstOrNull().orEmpty()
-        }.getOrDefault("")
-        val oplusProp = oplusPropOverride ?: runCatching {
-            SuHelper.executeShellWithOutput("getprop ro.build.version.oplusrom 2>/dev/null", timeoutSeconds = 2).firstOrNull().orEmpty()
-        }.getOrDefault("")
-        val vivoProp = vivoPropOverride ?: runCatching {
-            SuHelper.executeShellWithOutput("getprop ro.vivo.os.version 2>/dev/null", timeoutSeconds = 2).firstOrNull().orEmpty()
-        }.getOrDefault("")
+        val probed = if (needsShellProbe) probeRuntimeRomProperties() else emptyMap()
+
+        val soc = socModelOverride ?: probed["SOC"].orEmpty().ifEmpty { probed["PLAT"].orEmpty() }
+        val miuiProp = miuiPropOverride ?: probed["MIUI"].orEmpty().ifEmpty { probed["MIOS"].orEmpty() }
+        val oplusProp = oplusPropOverride ?: probed["OPLUS"].orEmpty()
+        val vivoProp = vivoPropOverride ?: probed["VIVO"].orEmpty()
+        val oneUiProp = oneUiPropOverride ?: probed["ONEUI"].orEmpty()
+        val hasSlaveWifi = hasSlaveWifiServiceOverride
+            ?: if (miuiPropOverride != null) miuiProp.isNotEmpty()
+            else parseSlaveWifiServiceCheck(listOf(probed["SLAVE"].orEmpty()))
+        val wifiResPkg = wifiResourcesPackageOverride ?: probed["WIFIRES"]?.ifEmpty { null }
 
         val manuLower = manu.lowercase()
         val bLower = b.lowercase()
 
         val romType = when {
-            manuLower.contains("xiaomi") || manuLower.contains("redmi") || bLower.contains("poco") || miuiProp.isNotEmpty() -> RomType.XIAOMI_HYPEROS
-            manuLower.contains("oppo") || manuLower.contains("oneplus") || bLower.contains("realme") || oplusProp.isNotEmpty() -> RomType.COLOROS_OPPO
-            manuLower.contains("vivo") || bLower.contains("iqoo") || vivoProp.isNotEmpty() -> RomType.ORIGINOS_VIVO
-            manuLower.contains("samsung") -> RomType.SAMSUNG_ONEUI
+            hasSlaveWifi || miuiProp.isNotEmpty() -> RomType.XIAOMI_HYPEROS
+            oplusProp.isNotEmpty() -> RomType.COLOROS_OPPO
+            vivoProp.isNotEmpty() -> RomType.ORIGINOS_VIVO
+            oneUiProp.isNotEmpty() -> RomType.SAMSUNG_ONEUI
             manuLower.contains("google") || bLower.contains("google") -> RomType.AOSP_PIXEL
             else -> RomType.GENERIC_OEM
         }
+
+        val isOemHardware = manuLower.contains("xiaomi") || manuLower.contains("redmi") || bLower.contains("poco") ||
+            manuLower.contains("oppo") || manuLower.contains("oneplus") || bLower.contains("realme") ||
+            manuLower.contains("vivo") || manuLower.contains("iqoo") ||
+            manuLower.contains("samsung")
+        val isCustomRomOnOemHardware = isOemHardware && romType == RomType.GENERIC_OEM
 
         return DeviceRomInfo(
             romType = romType,
@@ -69,8 +82,58 @@ object DeviceCapabilityDetector {
             manufacturer = manu,
             androidVersion = rel,
             apiLevel = api,
-            socModel = soc
+            socModel = soc,
+            hasSlaveWifiService = hasSlaveWifi,
+            wifiResourcesPackage = wifiResPkg,
+            isCustomRomOnOemHardware = isCustomRomOnOemHardware
         )
+    }
+
+    private fun probeRuntimeRomProperties(): Map<String, String> {
+        val cmd = """
+            echo "SOC=$(getprop ro.soc.model 2>/dev/null)"
+            echo "PLAT=$(getprop ro.board.platform 2>/dev/null)"
+            echo "MIUI=$(getprop ro.miui.ui.version.name 2>/dev/null)"
+            echo "MIOS=$(getprop ro.mi.os.version.name 2>/dev/null)"
+            echo "OPLUS=$(getprop ro.build.version.oplusrom 2>/dev/null)"
+            echo "VIVO=$(getprop ro.vivo.os.version 2>/dev/null)"
+            echo "ONEUI=$(getprop ro.build.version.oneui 2>/dev/null)"
+            echo "SLAVE=$(service check SlaveWifiService 2>/dev/null)"
+            if pm path com.google.android.wifi.resources >/dev/null 2>&1; then echo "WIFIRES=com.google.android.wifi.resources"; elif pm path com.android.wifi.resources >/dev/null 2>&1; then echo "WIFIRES=com.android.wifi.resources"; fi
+        """.trimIndent()
+        val lines = runCatching {
+            SuHelper.executeShellWithOutput(cmd, timeoutSeconds = 3)
+        }.getOrDefault(emptyList())
+        return lines.mapNotNull { line ->
+            val idx = line.indexOf('=')
+            if (idx > 0) line.substring(0, idx) to line.substring(idx + 1).trim() else null
+        }.toMap()
+    }
+
+    internal fun parseSlaveWifiServiceCheck(output: List<String>): Boolean =
+        output.any { line ->
+            val lower = line.lowercase()
+            lower.contains("found") && !lower.contains("not found")
+        }
+
+    fun isSlaveWifiServiceAvailable(): Boolean {
+        val output = runCatching {
+            SuHelper.executeShellWithOutput("service check SlaveWifiService 2>/dev/null", timeoutSeconds = 2)
+        }.getOrDefault(emptyList())
+        return parseSlaveWifiServiceCheck(output)
+    }
+
+    internal fun parseWifiResourcesPackage(output: List<String>): String? =
+        output.asSequence()
+            .map { it.trim() }
+            .firstOrNull { it == "com.google.android.wifi.resources" || it == "com.android.wifi.resources" }
+
+    fun detectWifiResourcesPackage(): String? {
+        val cmd = "if pm path com.google.android.wifi.resources >/dev/null 2>&1; then echo com.google.android.wifi.resources; elif pm path com.android.wifi.resources >/dev/null 2>&1; then echo com.android.wifi.resources; fi"
+        val output = runCatching {
+            SuHelper.executeShellWithOutput(cmd, timeoutSeconds = 2)
+        }.getOrDefault(emptyList())
+        return parseWifiResourcesPackage(output)
     }
 
     /**
@@ -80,12 +143,10 @@ object DeviceCapabilityDetector {
         return if (configured != DualWifiScheme.AUTO) {
             configured
         } else {
-            when (rom.romType) {
-                RomType.XIAOMI_HYPEROS -> DualWifiScheme.XIAOMI_SLAVE
-                RomType.AOSP_PIXEL -> DualWifiScheme.AOSP_OVERLAY
-                RomType.COLOROS_OPPO, RomType.ORIGINOS_VIVO -> DualWifiScheme.AOSP_OVERLAY
-                RomType.SAMSUNG_ONEUI -> DualWifiScheme.ROOT_DIRECT
-                RomType.GENERIC_OEM -> DualWifiScheme.AOSP_OVERLAY
+            when {
+                rom.hasSlaveWifiService -> DualWifiScheme.XIAOMI_SLAVE
+                rom.romType == RomType.SAMSUNG_ONEUI -> DualWifiScheme.ROOT_DIRECT
+                else -> DualWifiScheme.AOSP_OVERLAY
             }
         }
     }
@@ -304,7 +365,8 @@ object DeviceCapabilityDetector {
 
         // Keep Xiaomi's slave radio awake only while multi-internet mode is active. Remember
         // the previous user value so the explicit stop action can restore it.
-        if (modeActive && (effectiveScheme == DualWifiScheme.XIAOMI_SLAVE || romInfo.romType == RomType.XIAOMI_HYPEROS)) {
+        if (modeActive && romInfo.hasSlaveWifiService &&
+            (effectiveScheme == DualWifiScheme.XIAOMI_SLAVE || romInfo.romType == RomType.XIAOMI_HYPEROS)) {
             if (!com.multiroute.data.RouteConfigProvider.isKeepSlaveWifiScreenOff(context)) {
                 com.multiroute.data.RouteConfigProvider.recordKeepSlaveWifiScreenOffBeforeDualWifi(context)
                 SuHelper.setKeepSlaveWifiScreenOff(context, true)

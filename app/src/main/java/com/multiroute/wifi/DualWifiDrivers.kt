@@ -45,27 +45,50 @@ object AospDualWifiDriver : DualWifiDriver {
     override val maxPollAttempts: Int = 20
 
     override suspend fun activate(context: Context): Boolean {
-        val script = """
-            cmd overlay fabricate --target-name WifiCustomization --target com.google.android.wifi.resources --name DualWifi com.google.android.wifi.resources:bool/config_wifiMultiStaMultiInternetConcurrencyEnabled 0x12 1
-            cmd overlay enable com.android.shell:DualWifi
-            cmd overlay fabricate --target-name WifiCustomization --target com.google.android.wifi.resources --name Dual5G com.google.android.wifi.resources:bool/config_wifiAllowMultiInternetConnectDual5GFrequency 0x12 1
-            cmd overlay enable com.android.shell:Dual5G
-            cmd wifi force-overlay-config-value bool config_wifiMultiStaMultiInternetConcurrencyEnabled enabled true
-            cmd wifi force-overlay-config-value bool config_wifiAllowMultiInternetConnectDual5GFrequency enabled true
-            cmd wifi set-multi-internet-mode 2
-            
-            mkdir -p /data/adb/service.d
-            cat << 'DUALWIFI_EOF' > /data/adb/service.d/01-multiroute-dualwifi.sh
-#!/system/bin/sh
-cmd overlay enable com.android.shell:DualWifi
-cmd overlay enable com.android.shell:Dual5G
-cmd wifi force-overlay-config-value bool config_wifiMultiStaMultiInternetConcurrencyEnabled enabled true
-cmd wifi force-overlay-config-value bool config_wifiAllowMultiInternetConnectDual5GFrequency enabled true
-cmd wifi set-multi-internet-mode 2
-DUALWIFI_EOF
-            chmod 755 /data/adb/service.d/01-multiroute-dualwifi.sh
-        """.trimIndent()
+        val wifiResPackage = DeviceCapabilityDetector.detectWifiResourcesPackage()
+        val script = buildActivateScript(wifiResPackage)
         return SuHelper.executeCommand(script, timeoutSeconds = 10)
+    }
+
+    internal fun buildActivateScript(wifiResPackage: String?): String {
+        val overlayCommands = if (wifiResPackage != null) {
+            """
+            cmd overlay fabricate --target-name WifiCustomization --target $wifiResPackage --name DualWifi $wifiResPackage:bool/config_wifiMultiStaMultiInternetConcurrencyEnabled 0x12 1
+            cmd overlay enable com.android.shell:DualWifi
+            cmd overlay fabricate --target-name WifiCustomization --target $wifiResPackage --name Dual5G $wifiResPackage:bool/config_wifiAllowMultiInternetConnectDual5GFrequency 0x12 1
+            cmd overlay enable com.android.shell:Dual5G
+            """.trimIndent()
+        } else {
+            ""
+        }
+        val serviceOverlayCommands = if (wifiResPackage != null) {
+            """
+            cmd overlay enable com.android.shell:DualWifi
+            cmd overlay enable com.android.shell:Dual5G
+            """.trimIndent()
+        } else {
+            ""
+        }
+        return buildString {
+            if (overlayCommands.isNotEmpty()) {
+                appendLine(overlayCommands)
+            }
+            appendLine("cmd wifi force-overlay-config-value bool config_wifiMultiStaMultiInternetConcurrencyEnabled enabled true")
+            appendLine("cmd wifi force-overlay-config-value bool config_wifiAllowMultiInternetConnectDual5GFrequency enabled true")
+            appendLine("cmd wifi set-multi-internet-mode 2")
+            appendLine()
+            appendLine("mkdir -p /data/adb/service.d")
+            appendLine("cat << 'DUALWIFI_EOF' > /data/adb/service.d/01-multiroute-dualwifi.sh")
+            appendLine("#!/system/bin/sh")
+            if (serviceOverlayCommands.isNotEmpty()) {
+                appendLine(serviceOverlayCommands)
+            }
+            appendLine("cmd wifi force-overlay-config-value bool config_wifiMultiStaMultiInternetConcurrencyEnabled enabled true")
+            appendLine("cmd wifi force-overlay-config-value bool config_wifiAllowMultiInternetConnectDual5GFrequency enabled true")
+            appendLine("cmd wifi set-multi-internet-mode 2")
+            appendLine("DUALWIFI_EOF")
+            append("chmod 755 /data/adb/service.d/01-multiroute-dualwifi.sh")
+        }
     }
 
     override suspend fun prepareConnect(context: Context): Boolean {
@@ -133,6 +156,10 @@ object XiaomiSlaveDriver : DualWifiDriver {
     override val maxPollAttempts: Int = 22
 
     override suspend fun activate(context: Context): Boolean {
+        if (!DeviceCapabilityDetector.isSlaveWifiServiceAvailable()) {
+            Log.w(TAG, "SlaveWifiService not found; skipping XiaomiSlaveDriver activation")
+            return false
+        }
         RouteConfigProvider.recordKeepSlaveWifiScreenOffBeforeDualWifi(context)
         val keepAwake = SuHelper.setKeepSlaveWifiScreenOff(context, true)
         val script = "cmd wifi set-multi-internet-mode 2 2>/dev/null"
@@ -171,6 +198,9 @@ object XiaomiSlaveDriver : DualWifiDriver {
         val netId = DualWifiScanParser.getNetworkIdForSsid(ssid)
         checkNotNull(netId) { context.getString(R.string.dual_wifi_saved_network_required) }
         onIntentCheck()
+        check(DeviceCapabilityDetector.isSlaveWifiServiceAvailable()) {
+            context.getString(R.string.dual_wifi_slave_service_missing)
+        }
         Log.i(TAG, "Connecting secondary Wi-Fi via Xiaomi SlaveWifiService: netId=$netId bssid=$bssid")
         val bridgeCmd = WifiShellCommands.slaveConnect(context.applicationInfo.sourceDir, netId, bssid)
         check(SuHelper.executeCommand(bridgeCmd, timeoutSeconds = 5)) {

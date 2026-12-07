@@ -1456,4 +1456,15 @@
     <string name="channel_dns_finding_fake_ip">Fake-IP (198.18.0.0/15) detected; proxy client intercepts DNS resolution</string>
     <string name="channel_dns_finding_egress_isolated">DNS egress resolver (%1$s) is isolated from the default channel</string>
     <string name="channel_dns_finding_egress_shared">Warning: DNS egress resolver (%1$s) matches the default channel</string>
+    <string name="dual_wifi_slave_service_missing">Xiaomi SlaveWifiService was not found. Your device appears to be running an AOSP or custom ROM — please switch the connection scheme to "AOSP Universal Overlay" in Support Details below.</string>
+    <string name="dual_wifi_switch_scheme">Switch Scheme</string>
+    <string name="wifi_i18n_rom_custom_oem">Custom ROM (%1$s hardware)</string>
+    <string name="wifi_i18n_slave_service_found">Xiaomi SlaveWifiService: available</string>
+    <string name="wifi_i18n_slave_service_missing">Xiaomi SlaveWifiService: not registered (non-MIUI/HyperOS)</string>
+    <string name="wifi_i18n_wifi_resources_pkg">Wi-Fi resources package: %1$s</string>
+    <string name="wifi_i18n_wifi_resources_none">Wi-Fi resources package: not found (cmd wifi fallback only)</string>
+    <string name="diag_dual_wifi_runtime_env">ROM &amp; Runtime Probe: %1$s | %2$s | Resources: %3$s</string>
+    <string name="diag_dual_wifi_slave_service_found">SlaveWifiService found</string>
+    <string name="diag_dual_wifi_slave_service_missing">SlaveWifiService missing</string>
+    <string name="diag_dual_wifi_res_none">None</string>
 </resources>

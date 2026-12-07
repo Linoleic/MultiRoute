@@ -398,19 +398,29 @@ object ConfigTransfer {
         val active = NetworkUtils.getActiveChannels(context)
         val channels = active.flatMap { listOf(it.id, it.interfaceName) }.toSet()
         val wanted = doc.assignments.values + doc.profiles.flatMap { it.overrides.values } + listOfNotNull(doc.hotspot)
+        val configuredScheme = doc.rulesSettings[Section.DUAL_WIFI]?.get(RouteConfigProvider.KEY_DUAL_WIFI_SCHEME) as? String ?: "auto"
+        val destHasSlaveWifi = if (configuredScheme == "xiaomi_slave") {
+            com.multiroute.wifi.DeviceCapabilityDetector.isSlaveWifiServiceAvailable()
+        } else {
+            false
+        }
         return Preview(doc, targets, targets.filterValues { it < 10000 }.keys.sorted(),
             wanted.filter { target ->
                 val ssid = ScenarioEngine.symbolicSsidOf(target)
                 if (ssid != null) active.none { it.ssid.equals(ssid, ignoreCase = true) }
                 else target !in setOf("default", "cellular") && target !in channels
             }.distinct().sorted(),
-            !isSchemeCompatible(doc.rulesSettings[Section.DUAL_WIFI]?.get(RouteConfigProvider.KEY_DUAL_WIFI_SCHEME) as? String ?: "auto",
-                doc.wifiManufacturer, Build.MANUFACTURER))
+            !isSchemeCompatible(configuredScheme, doc.wifiManufacturer, Build.MANUFACTURER, destHasSlaveWifi))
     }
 
-    internal fun isSchemeCompatible(scheme: String, source: String?, destination: String): Boolean =
+    internal fun isSchemeCompatible(
+        scheme: String,
+        source: String?,
+        destination: String,
+        destinationHasSlaveWifi: Boolean = destination.lowercase() in setOf("xiaomi", "redmi", "poco")
+    ): Boolean =
         scheme == "auto" || (source.equals(destination, ignoreCase = true) &&
-            (scheme != "xiaomi_slave" || destination.lowercase() in setOf("xiaomi", "redmi", "poco")))
+            (scheme != "xiaomi_slave" || destinationHasSlaveWifi))
 
     /** Missing sections and concurrent unrelated keys are preserved, including during rollback. */
     suspend fun apply(context: Context, json: String, now: Long, selected: Set<Section>? = null): ImportResult? =

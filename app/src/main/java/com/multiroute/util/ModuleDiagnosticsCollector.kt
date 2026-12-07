@@ -443,6 +443,19 @@ internal class ModuleDiagnosticsCollector(
                     cap.effectiveScheme.label(context)
                 )
             )
+            val slaveServiceText = context.getString(
+                if (cap.romInfo.hasSlaveWifiService) R.string.diag_dual_wifi_slave_service_found
+                else R.string.diag_dual_wifi_slave_service_missing
+            )
+            val wifiResText = cap.romInfo.wifiResourcesPackage ?: context.getString(R.string.diag_dual_wifi_res_none)
+            sb.appendLine(
+                context.getString(
+                    R.string.diag_dual_wifi_runtime_env,
+                    cap.romInfo.romType.name,
+                    slaveServiceText,
+                    wifiResText
+                )
+            )
 
             val notConnectedText = context.getString(R.string.diag_wifi_not_connected)
             val connectedFallbackText = context.getString(R.string.diag_wifi_connected)

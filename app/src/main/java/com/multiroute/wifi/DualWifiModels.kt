@@ -39,7 +39,10 @@ data class DeviceRomInfo(
     val manufacturer: String,
     val androidVersion: String,
     val apiLevel: Int,
-    val socModel: String
+    val socModel: String,
+    val hasSlaveWifiService: Boolean = false,
+    val wifiResourcesPackage: String? = null,
+    val isCustomRomOnOemHardware: Boolean = false
 )
 
 data class DualWifiCapability(

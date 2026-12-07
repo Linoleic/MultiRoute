@@ -196,11 +196,17 @@ fun DualWifiScreen(
                                 )
                             }
                         }
-                        if (viewModel.hasSavedSecondaryWifi() && !status.isConnecting && !status.secondaryConnected) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.End
-                            ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            TextButton(onClick = { viewModel.setSupportDetailsExpanded(true) }) {
+                                Text(
+                                    text = stringResource(R.string.dual_wifi_switch_scheme),
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+                            if (viewModel.hasSavedSecondaryWifi() && !status.isConnecting && !status.secondaryConnected) {
                                 TextButton(onClick = { viewModel.retryLastSecondaryWifi() }) {
                                     Text(
                                         text = stringResource(R.string.dual_wifi_retry_connect),
@@ -581,13 +587,27 @@ private fun DualWifiSupportCard(
                         statusText = schemeBadge(capability.effectiveScheme),
                         isOk = true,
                         details = buildList {
-                            add(stringResource(R.string.wifi_i18n_system_environment, romLabel(capability.romInfo.romType), capability.romInfo.model, capability.romInfo.androidVersion))
+                            val effectiveRomLabel = if (capability.romInfo.isCustomRomOnOemHardware) {
+                                stringResource(R.string.wifi_i18n_rom_custom_oem, capability.romInfo.manufacturer)
+                            } else {
+                                romLabel(capability.romInfo.romType)
+                            }
+                            add(stringResource(R.string.wifi_i18n_system_environment, effectiveRomLabel, capability.romInfo.model, capability.romInfo.androidVersion))
                             add(when (capability.effectiveScheme) {
                                 com.multiroute.wifi.DualWifiScheme.XIAOMI_SLAVE -> stringResource(R.string.wifi_i18n_mechanism_xiaomi)
                                 com.multiroute.wifi.DualWifiScheme.AOSP_OVERLAY -> stringResource(R.string.wifi_i18n_mechanism_aosp)
                                 com.multiroute.wifi.DualWifiScheme.ROOT_DIRECT -> stringResource(R.string.wifi_i18n_mechanism_root)
                                 com.multiroute.wifi.DualWifiScheme.AUTO -> stringResource(R.string.wifi_i18n_mechanism_auto)
                             })
+                            add(stringResource(
+                                if (capability.romInfo.hasSlaveWifiService) R.string.wifi_i18n_slave_service_found
+                                else R.string.wifi_i18n_slave_service_missing
+                            ))
+                            add(
+                                capability.romInfo.wifiResourcesPackage?.let {
+                                    stringResource(R.string.wifi_i18n_wifi_resources_pkg, it)
+                                } ?: stringResource(R.string.wifi_i18n_wifi_resources_none)
+                            )
                         },
                         content = {
                             SchemeSelectorContent(

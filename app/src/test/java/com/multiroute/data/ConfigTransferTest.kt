@@ -177,6 +177,7 @@ class ConfigTransferTest {
         assertFalse(ConfigTransfer.isSchemeCompatible("xiaomi_slave", "Xiaomi", "Google"))
         assertFalse(ConfigTransfer.isSchemeCompatible("xiaomi_slave", "Google", "Google"))
         assertTrue(ConfigTransfer.isSchemeCompatible("xiaomi_slave", "Xiaomi", "Xiaomi"))
+        assertFalse(ConfigTransfer.isSchemeCompatible("xiaomi_slave", "Xiaomi", "Xiaomi", destinationHasSlaveWifi = false))
     }
 
     @Test

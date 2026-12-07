@@ -106,9 +106,14 @@ object DualWifiManager {
         socModelOverride: String? = null,
         miuiPropOverride: String? = null,
         oplusPropOverride: String? = null,
-        vivoPropOverride: String? = null
+        vivoPropOverride: String? = null,
+        oneUiPropOverride: String? = null,
+        hasSlaveWifiServiceOverride: Boolean? = null,
+        wifiResourcesPackageOverride: String? = null
     ): DeviceRomInfo = DeviceCapabilityDetector.detectRomType(
-        manufacturer, brand, model, androidRelease, apiLevel, socModelOverride, miuiPropOverride, oplusPropOverride, vivoPropOverride
+        manufacturer, brand, model, androidRelease, apiLevel, socModelOverride,
+        miuiPropOverride, oplusPropOverride, vivoPropOverride,
+        oneUiPropOverride, hasSlaveWifiServiceOverride, wifiResourcesPackageOverride
     )
 
     fun getEffectiveScheme(configured: DualWifiScheme, rom: DeviceRomInfo): DualWifiScheme =

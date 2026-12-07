@@ -1451,4 +1451,15 @@
     <string name="channel_dns_finding_fake_ip">检测到 Fake-IP（198.18.0.0/15），代理客户端接管了域名解析</string>
     <string name="channel_dns_finding_egress_isolated">DNS 出口解析器（%1$s）与默认通道已隔离</string>
     <string name="channel_dns_finding_egress_shared">告警：DNS 出口解析器（%1$s）与默认通道相同，请核对上游/分流配置</string>
+    <string name="dual_wifi_slave_service_missing">未检测到小米副 Wi-Fi 系统服务 (SlaveWifiService)，当前系统可能为类原生或第三方 ROM，请在下方“支持详情”中切换为“AOSP 通用覆盖”方案。</string>
+    <string name="dual_wifi_switch_scheme">切换连接方案</string>
+    <string name="wifi_i18n_rom_custom_oem">第三方 ROM (%1$s 硬件)</string>
+    <string name="wifi_i18n_slave_service_found">小米副 Wi-Fi 服务：已就绪 (SlaveWifiService)</string>
+    <string name="wifi_i18n_slave_service_missing">小米副 Wi-Fi 服务：未注册（非 MIUI/HyperOS 框架）</string>
+    <string name="wifi_i18n_wifi_resources_pkg">Wi-Fi 资源包：%1$s</string>
+    <string name="wifi_i18n_wifi_resources_none">Wi-Fi 资源包：未检测到（将仅使用 cmd wifi 覆盖）</string>
+    <string name="diag_dual_wifi_runtime_env">ROM 与运行时探测：%1$s | %2$s | 资源包: %3$s</string>
+    <string name="diag_dual_wifi_slave_service_found">SlaveWifiService 已注册</string>
+    <string name="diag_dual_wifi_slave_service_missing">SlaveWifiService 未注册</string>
+    <string name="diag_dual_wifi_res_none">无</string>
 </resources>
