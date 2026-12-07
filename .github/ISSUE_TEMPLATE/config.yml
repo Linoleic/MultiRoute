@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 📖 使用文档与说明 / Documentation (README)
+    url: https://github.com/Linoleic/MultiRoute#readme
+    about: 查看功能说明、LSPosed 作用域要求与常见问题 / View setup guide, LSPosed scope requirements, and FAQ
+  - name: 📦 最新版本与预发布 / Releases
+    url: https://github.com/Linoleic/MultiRoute/releases
+    about: 下载最新正式版或预发布测试版 APK / Download the latest stable or pre-release APK
