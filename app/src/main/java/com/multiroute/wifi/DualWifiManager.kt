@@ -195,10 +195,11 @@ object DualWifiManager {
         secondaryFreq: Int = 0,
         isSecConnected: Boolean = false,
         frameworkScanResults: List<android.net.wifi.ScanResult>? = null,
-        savedNetworkSsids: Set<String> = savedPasswords.keys
+        savedNetworkSsids: Set<String> = savedPasswords.keys,
+        savedDiagnostics: Map<String, SavedWifiDiagnostics> = emptyMap()
     ): List<WifiScanItem> = DualWifiScanParser.parseScanResultLines(
         lines, savedPasswords, connectedDetails, primarySsid, primaryBssid, primaryFreq,
-        secondarySsid, secondaryBssid, secondaryFreq, isSecConnected, frameworkScanResults, savedNetworkSsids
+        secondarySsid, secondaryBssid, secondaryFreq, isSecConnected, frameworkScanResults, savedNetworkSsids, savedDiagnostics
     )
 
     fun ensureHotspotReceiverRegistered(context: Context) {
@@ -348,6 +349,7 @@ object DualWifiManager {
 
             val lines = SuHelper.executeShellWithOutput("cmd wifi list-scan-results 2>/dev/null", timeoutSeconds = 5)
             val savedNetworks = DualWifiScanParser.getSavedNetworkIds()
+            val savedDiagnostics = DualWifiScanParser.getSavedWifiDiagnostics()
             val savedPasswords = if (connectionScheme(context) == DualWifiScheme.XIAOMI_SLAVE) DualWifiScanParser.getSavedWifiPasswords() else emptyMap()
             val detailsMap = NetworkUtils.getConnectedWifiDetails()
             val primDetails = detailsMap.values.firstOrNull { it.isPrimary }
@@ -391,7 +393,8 @@ object DualWifiManager {
                 secondaryFreq = secondaryFreq,
                 isSecConnected = isSecConnected,
                 frameworkScanResults = frameworkScanResults,
-                savedNetworkSsids = savedNetworks.keys
+                savedNetworkSsids = savedNetworks.keys,
+                savedDiagnostics = savedDiagnostics
             ).toMutableList()
 
             val sortedItems = DualWifiScanParser.sortScanResults(items, primaryFreq)

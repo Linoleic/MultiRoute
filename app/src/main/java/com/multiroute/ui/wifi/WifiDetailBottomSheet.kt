@@ -1,6 +1,7 @@
 package com.multiroute.ui.wifi
 
 import androidx.annotation.DrawableRes
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -9,6 +10,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -17,8 +19,10 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.multiroute.R
 import com.multiroute.wifi.WifiScanItem
+import com.multiroute.wifi.WifiSelectionState
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -141,6 +145,81 @@ fun WifiDetailBottomSheet(
                     value = stringResource(if (item.isSaved) R.string.dual_wifi_saved_configuration else R.string.dual_wifi_unsaved_configuration)
                 )
 
+                val diag = item.systemDiagnostics
+                if (diag != null && diag.hasAnyTag) {
+                    @OptIn(ExperimentalLayoutApi::class)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = stringResource(R.string.dual_wifi_detail_system_tags),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.outline
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            when (diag.allowAutojoin) {
+                                true -> WifiDiagTag(
+                                    text = stringResource(R.string.dual_wifi_tag_autojoin_on),
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                false -> WifiDiagTag(
+                                    text = stringResource(R.string.dual_wifi_tag_autojoin_off),
+                                    containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer
+                                )
+                                null -> Unit
+                            }
+                            when (diag.isMetered) {
+                                true -> WifiDiagTag(
+                                    text = stringResource(R.string.dual_wifi_tag_metered),
+                                    containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer
+                                )
+                                false -> WifiDiagTag(
+                                    text = stringResource(R.string.dual_wifi_tag_unmetered),
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                null -> Unit
+                            }
+                            if (diag.isUserSelected == true) {
+                                WifiDiagTag(
+                                    text = stringResource(R.string.dual_wifi_tag_user_selected),
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                            when (diag.selectionState) {
+                                WifiSelectionState.ENABLED -> WifiDiagTag(
+                                    text = stringResource(R.string.dual_wifi_tag_selection_enabled),
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                WifiSelectionState.TEMPORARILY_DISABLED -> WifiDiagTag(
+                                    text = stringResource(R.string.dual_wifi_tag_selection_temp_disabled),
+                                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                                    contentColor = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                                WifiSelectionState.PERMANENTLY_DISABLED -> WifiDiagTag(
+                                    text = stringResource(R.string.dual_wifi_tag_selection_perm_disabled),
+                                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                                    contentColor = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                                null -> Unit
+                            }
+                            if (diag.noInternetExpected == true) {
+                                WifiDiagTag(
+                                    text = stringResource(R.string.dual_wifi_tag_no_internet),
+                                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                                    contentColor = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                            }
+                        }
+                    }
+                }
+
                 if (isHotspotEnabled) {
                     DetailInfoRow(
                         icon = R.drawable.ic_symbol_wifi_tethering,
@@ -255,5 +334,26 @@ private fun DetailInfoRow(
                 color = if (isWarning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
             )
         }
+    }
+}
+
+@Composable
+private fun WifiDiagTag(
+    text: String,
+    containerColor: Color,
+    contentColor: Color
+) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = containerColor
+    ) {
+        Text(
+            text = text,
+            fontSize = 12.sp,
+            color = contentColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+        )
     }
 }

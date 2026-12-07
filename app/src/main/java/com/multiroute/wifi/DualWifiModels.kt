@@ -73,6 +73,24 @@ data class DualWifiCapability(
         get() = hardwareSupported && (configEnabled || effectiveScheme == DualWifiScheme.XIAOMI_SLAVE || effectiveScheme == DualWifiScheme.ROOT_DIRECT) && (modeActive || effectiveScheme == DualWifiScheme.XIAOMI_SLAVE || effectiveScheme == DualWifiScheme.ROOT_DIRECT)
 }
 
+enum class WifiSelectionState {
+    ENABLED,
+    TEMPORARILY_DISABLED,
+    PERMANENTLY_DISABLED
+}
+
+data class SavedWifiDiagnostics(
+    val allowAutojoin: Boolean? = null,
+    val isMetered: Boolean? = null,
+    val isUserSelected: Boolean? = null,
+    val selectionState: WifiSelectionState? = null,
+    val noInternetExpected: Boolean? = null
+) {
+    val hasAnyTag: Boolean
+        get() = allowAutojoin != null || isMetered != null || isUserSelected == true ||
+            selectionState != null || noInternetExpected == true
+}
+
 data class WifiScanItem(
     val ssid: String,
     val bssid: String,
@@ -82,7 +100,8 @@ data class WifiScanItem(
     val isSaved: Boolean = false,
     val savedPassword: String? = null,
     val isPrimary: Boolean = false,
-    val isSecondary: Boolean = false
+    val isSecondary: Boolean = false,
+    val systemDiagnostics: SavedWifiDiagnostics? = null
 ) {
     val is24GHz: Boolean get() = frequencyMhz in 2400..2500
     val is5GHz: Boolean get() = frequencyMhz in 4900..5900

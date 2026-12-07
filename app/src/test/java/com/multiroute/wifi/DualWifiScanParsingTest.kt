@@ -334,4 +334,57 @@ class DualWifiScanParsingTest {
         assertTrue(updated[1].isSecondary)
         assertEquals(false, updated[2].isSecondary)
     }
+
+    @Test
+    fun testParseSavedWifiDiagnosticsModernAndLegacyAndAttachToScanItems() {
+        val lines = listOf(
+            "mWifiInfo SSID: \"F5G\", BSSID: 40:31:3c:04:90:2e, Metered hint: false, score: 52",
+            "mWifiInfo SSID: \"rx5\", BSSID: 0a:3d:fd:ca:93:da, Metered hint: true, score: 60",
+            "* ID: 6 SSID: \"F5G\" PROVIDER-NAME: null User Selected: false",
+            " NetworkSelectionStatus NETWORK_SELECTION_ENABLED",
+            " cuid=1000 allowAutojoin=true noInternetAccessExpected=false",
+            "* ID: 52 SSID: \"rx5\" PROVIDER-NAME: null User Selected: true",
+            " NetworkSelectionStatus NETWORK_SELECTION_ENABLED",
+            " cuid=1000 allowAutojoin=true noInternetAccessExpected=false",
+            "ID: 8 SSID: \"GZHU\" PROVIDER-NAME: null User Selected: false",
+            " NetworkSelectionStatus NETWORK_SELECTION_ENABLED",
+            " cuid=1000 allowAutojoin=false noInternetAccessExpected=false",
+            "ID: 9 SSID: \"CampusTemp\" PROVIDER-NAME: null",
+            " NetworkSelectionStatus NETWORK_SELECTION_TEMPORARY_DISABLED",
+            " meteredHint=true meteredOverride=2",
+            "ID: 10 SSID: \"LegacyAndroid11\" PROVIDER-NAME: null",
+            " NetworkSelectionStatus NETWORK_SELECTION_PERMANENTLY_DISABLED"
+        )
+
+        val diag = DualWifiScanParser.parseSavedWifiDiagnostics(lines)
+        val f5g = diag["F5G"]!!
+        assertEquals(true, f5g.allowAutojoin)
+        assertEquals(false, f5g.isMetered)
+        assertEquals(false, f5g.isUserSelected)
+        assertEquals(WifiSelectionState.ENABLED, f5g.selectionState)
+
+        val rx5 = diag["rx5"]!!
+        assertEquals(true, rx5.isMetered)
+        assertEquals(true, rx5.isUserSelected)
+
+        val gzhu = diag["GZHU"]!!
+        assertEquals(false, gzhu.allowAutojoin)
+
+        val campus = diag["CampusTemp"]!!
+        assertEquals(WifiSelectionState.TEMPORARILY_DISABLED, campus.selectionState)
+        assertEquals(false, campus.isMetered) // meteredOverride=2 overrides meteredHint=true
+
+        val legacy = diag["LegacyAndroid11"]!!
+        assertEquals(WifiSelectionState.PERMANENTLY_DISABLED, legacy.selectionState)
+        assertEquals(null, legacy.allowAutojoin)
+        assertEquals(null, legacy.isUserSelected)
+
+        val parsed = DualWifiScanParser.parseScanResultLines(
+            lines = listOf("40:31:3c:04:90:2e\t5745\t-55\t[WPA2-PSK]\tF5G"),
+            savedNetworkSsids = setOf("F5G"),
+            savedDiagnostics = diag
+        )
+        assertEquals(1, parsed.size)
+        assertEquals(f5g, parsed[0].systemDiagnostics)
+    }
 }

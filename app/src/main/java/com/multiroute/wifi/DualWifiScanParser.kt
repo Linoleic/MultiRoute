@@ -50,7 +50,8 @@ object DualWifiScanParser {
         secondaryFreq: Int = 0,
         isSecConnected: Boolean = false,
         frameworkScanResults: List<android.net.wifi.ScanResult>? = null,
-        savedNetworkSsids: Set<String> = savedPasswords.keys
+        savedNetworkSsids: Set<String> = savedPasswords.keys,
+        savedDiagnostics: Map<String, SavedWifiDiagnostics> = emptyMap()
     ): List<WifiScanItem> {
         val itemsMap = mutableMapOf<String, WifiScanItem>()
 
@@ -239,7 +240,8 @@ object DualWifiScanParser {
                 isSaved = isSaved,
                 savedPassword = savedPass,
                 isPrimary = isPrimary,
-                isSecondary = isSecondary
+                isSecondary = isSecondary,
+                systemDiagnostics = savedDiagnostics[ssid]
             )
 
             val existing = itemsMap[dedupKey]
@@ -272,7 +274,8 @@ object DualWifiScanParser {
                     isSaved = true,
                     savedPassword = savedPasswords[primarySsid],
                     isPrimary = true,
-                    isSecondary = false
+                    isSecondary = false,
+                    systemDiagnostics = savedDiagnostics[primarySsid]
                 )
             }
         }
@@ -299,7 +302,8 @@ object DualWifiScanParser {
                     isSaved = true,
                     savedPassword = savedPasswords[secondarySsid],
                     isPrimary = false,
-                    isSecondary = true
+                    isSecondary = true,
+                    systemDiagnostics = savedDiagnostics[secondarySsid]
                 )
             }
         }
@@ -428,5 +432,133 @@ object DualWifiScanParser {
             }
         }
         return networks
+    }
+
+    /**
+     * Queries `dumpsys wifi` for read-only selection/metered diagnostics (never reading secrets).
+     * Gracefully omits fields unavailable on older Android versions (Android 11 / minSdk 30+).
+     */
+    suspend fun getSavedWifiDiagnostics(): Map<String, SavedWifiDiagnostics> = withContext(Dispatchers.IO) {
+        val cmd = "dumpsys wifi 2>/dev/null | grep -E '^[ *+-]*ID: [0-9]+ SSID:|NetworkSelectionStatus|allowAutojoin=|meteredOverride|meteredHint|Metered hint:|mWifiInfo SSID:|noInternetAccessExpected='"
+        val lines = runCatching {
+            SuHelper.executeShellWithOutput(cmd, timeoutSeconds = 3)
+        }.getOrDefault(emptyList())
+        parseSavedWifiDiagnostics(lines)
+    }
+
+    internal fun parseSavedWifiDiagnostics(lines: List<String>): Map<String, SavedWifiDiagnostics> {
+        val result = mutableMapOf<String, SavedWifiDiagnostics>()
+        val activeMetered = mutableMapOf<String, Boolean>()
+
+        val idHeaderRegex = Regex("""^\s*[*+\-x]?\s*ID:\s*\d+\s+SSID:\s*"([^"]+)"""")
+        val userSelectedRegex = Regex("""User Selected:\s*(true|false)""", RegexOption.IGNORE_CASE)
+        val allowAutojoinRegex = Regex("""allowAutojoin=(true|false)""", RegexOption.IGNORE_CASE)
+        val noInternetRegex = Regex("""noInternetAccessExpected=(true|false)""", RegexOption.IGNORE_CASE)
+        val meteredOverrideRegex = Regex("""meteredOverride[:=]\s*(\d+)""", RegexOption.IGNORE_CASE)
+        val meteredHintConfigRegex = Regex("""meteredHint[:=]\s*(true|false)""", RegexOption.IGNORE_CASE)
+        val wifiInfoSsidQuotedRegex = Regex("""mWifiInfo\s+SSID:\s*"([^"]+)"""")
+        val wifiInfoSsidUnquotedRegex = Regex("""mWifiInfo\s+SSID:\s*([^,\s]+)""")
+        val activeMeteredHintRegex = Regex("""Metered hint:\s*(true|false)""", RegexOption.IGNORE_CASE)
+
+        var currentSsid: String? = null
+        var allowAutojoin: Boolean? = null
+        var isMetered: Boolean? = null
+        var hasExplicitMeteredOverride = false
+        var isUserSelected: Boolean? = null
+        var selectionState: WifiSelectionState? = null
+        var noInternetExpected: Boolean? = null
+
+        fun flushCurrent() {
+            val ssid = currentSsid ?: return
+            val mergedMetered = if (hasExplicitMeteredOverride) isMetered else (isMetered ?: activeMetered[ssid])
+            val candidate = SavedWifiDiagnostics(
+                allowAutojoin = allowAutojoin,
+                isMetered = mergedMetered,
+                isUserSelected = isUserSelected,
+                selectionState = selectionState,
+                noInternetExpected = noInternetExpected
+            )
+            if (candidate.hasAnyTag) {
+                val existing = result[ssid]
+                result[ssid] = if (existing == null) candidate else SavedWifiDiagnostics(
+                    allowAutojoin = candidate.allowAutojoin ?: existing.allowAutojoin,
+                    isMetered = candidate.isMetered ?: existing.isMetered,
+                    isUserSelected = candidate.isUserSelected ?: existing.isUserSelected,
+                    selectionState = candidate.selectionState ?: existing.selectionState,
+                    noInternetExpected = candidate.noInternetExpected ?: existing.noInternetExpected
+                )
+            }
+        }
+
+        for (rawLine in lines) {
+            val line = rawLine.trim()
+            if (line.isEmpty()) continue
+
+            if (line.contains("mWifiInfo") && line.contains("SSID:")) {
+                val infoSsid = wifiInfoSsidQuotedRegex.find(line)?.groupValues?.get(1)
+                    ?: wifiInfoSsidUnquotedRegex.find(line)?.groupValues?.get(1)?.trim('"')
+                val meteredVal = activeMeteredHintRegex.find(line)?.groupValues?.get(1)?.toBooleanStrictOrNull()
+                if (!infoSsid.isNullOrEmpty() && infoSsid != "<unknown ssid>" && meteredVal != null) {
+                    activeMetered[infoSsid] = meteredVal
+                }
+                continue
+            }
+
+            val idMatch = idHeaderRegex.find(line)
+            if (idMatch != null) {
+                flushCurrent()
+                currentSsid = idMatch.groupValues[1]
+                allowAutojoin = null
+                isMetered = null
+                hasExplicitMeteredOverride = false
+                isUserSelected = userSelectedRegex.find(line)?.groupValues?.get(1)?.toBooleanStrictOrNull()
+                selectionState = null
+                noInternetExpected = null
+                continue
+            }
+
+            if (currentSsid == null) continue
+
+            when {
+                line.contains("NETWORK_SELECTION_PERMANENTLY_DISABLED") ->
+                    selectionState = WifiSelectionState.PERMANENTLY_DISABLED
+                line.contains("NETWORK_SELECTION_TEMPORARY_DISABLED") ->
+                    selectionState = WifiSelectionState.TEMPORARILY_DISABLED
+                line.contains("NETWORK_SELECTION_ENABLED") && selectionState == null ->
+                    selectionState = WifiSelectionState.ENABLED
+            }
+
+            allowAutojoinRegex.find(line)?.groupValues?.get(1)?.toBooleanStrictOrNull()?.let {
+                allowAutojoin = it
+            }
+            noInternetRegex.find(line)?.groupValues?.get(1)?.toBooleanStrictOrNull()?.let {
+                noInternetExpected = it
+            }
+            meteredOverrideRegex.find(line)?.groupValues?.get(1)?.toIntOrNull()?.let { code ->
+                if (code == 1) {
+                    isMetered = true
+                    hasExplicitMeteredOverride = true
+                } else if (code == 2) {
+                    isMetered = false
+                    hasExplicitMeteredOverride = true
+                }
+            }
+            if (!hasExplicitMeteredOverride) {
+                meteredHintConfigRegex.find(line)?.groupValues?.get(1)?.toBooleanStrictOrNull()?.let {
+                    isMetered = it
+                }
+            }
+        }
+        flushCurrent()
+
+        for ((ssid, metered) in activeMetered) {
+            val existing = result[ssid]
+            if (existing == null) {
+                result[ssid] = SavedWifiDiagnostics(isMetered = metered)
+            } else if (existing.isMetered == null) {
+                result[ssid] = existing.copy(isMetered = metered)
+            }
+        }
+        return result
     }
 }

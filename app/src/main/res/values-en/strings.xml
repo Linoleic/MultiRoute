@@ -1480,4 +1480,14 @@
     <string name="dual_wifi_diag_secondary_link">Secondary Link</string>
     <string name="dual_wifi_password_show">Show password</string>
     <string name="dual_wifi_password_hide">Hide password</string>
+    <string name="dual_wifi_detail_system_tags">System Selection Status</string>
+    <string name="dual_wifi_tag_autojoin_on">Auto-join: On</string>
+    <string name="dual_wifi_tag_autojoin_off">Auto-join: Off</string>
+    <string name="dual_wifi_tag_metered">Metered</string>
+    <string name="dual_wifi_tag_unmetered">Unmetered</string>
+    <string name="dual_wifi_tag_user_selected">User selected</string>
+    <string name="dual_wifi_tag_selection_enabled">Selection enabled</string>
+    <string name="dual_wifi_tag_selection_temp_disabled">Temporarily disabled</string>
+    <string name="dual_wifi_tag_selection_perm_disabled">Permanently disabled</string>
+    <string name="dual_wifi_tag_no_internet">No internet expected</string>
 </resources>
