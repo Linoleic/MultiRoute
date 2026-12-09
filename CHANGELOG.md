@@ -5,6 +5,34 @@ Release notes are generated from the matching `## vX.Y.Z` section, verbatim. Kee
 bilingual, Chinese first: the release page is what most users read.
 -->
 
+## v1.16.1 - 2026-12-09
+
+**中文**
+
+### 新增
+
+- **诊断日志增强与隐私脱敏导出**：新增应用内运行事件环形缓冲与扩展 Logcat 采集，补充应用版本、活动通道联网验证（`VALIDATED`）、默认数据卡、Captive Portal、容灾配置与 Hook 运行时缓存快照；日志弹窗新增默认开启的隐私脱敏开关（隐藏 SSID、公网 IPv4/IPv6、MAC、私有 DNS 与自定义探针 URL）及刷新按钮。
+- **系统联网验证展示与默认数据卡优先排序**：多卡蜂窝通道优先将默认数据卡排在前列，并在通道卡片与详情页展示系统联网验证状态。
+- **自定义 204 连通性探测地址**：支持在设置中自定义容灾 204 探针 URL（同步纳入配置导入导出），默认探测改为多端点并发竞速以降低单一端点超时误判。
+
+### 修复
+
+- **修复 VPN 虚拟网卡重编号（如 `tun1 → tun2`）后 UID 分流丢失**：规则缓存新增 `#vpnpkg:` 宿主包名映射，Hook 按 VPN 宿主包名匹配并跟随新网卡，避免 VPN 热重建导致分流失效。
+- **修复容灾联网检测与诊断日志采集问题**：204 探测忽略无 `INTERNET` 能力网络并优先使用已验证网络；修复诊断日志中离线阻断（`unreachable`）规则被误报为未生效、裸 `ip` 命令调用、策略路由截断及缺少 IPv6 / 非全局 VPN 子表路由的问题。
+
+**English**
+
+### Added
+
+- **Enhanced Diagnostics & Privacy Redaction**: adds an in-app runtime event ring buffer and expanded Logcat capture, plus app version, active channel validation (`VALIDATED`), default data SIM, Captive Portal, failover config, and hook runtime cache snapshots; adds a default-on privacy redaction toggle (hiding SSIDs, public IPv4/IPv6, MACs, private DNS host, and custom probe URL) and refresh button to the log dialog.
+- **System Validation Indicator & Default Data SIM Ordering**: sorts the default data SIM first among cellular channels and shows system `VALIDATED` status on channel cards and detail sheets.
+- **Custom 204 Connectivity Probe URL**: allows configuring a custom failover 204 probe endpoint (included in config backup/restore) and races multiple built-in endpoints concurrently to reduce false positives.
+
+### Fixed
+
+- **Fixed VPN UID Routing Loss Across `tun` Renumbering (e.g., `tun1 → tun2`)**: publishes `#vpnpkg:` owner-package mappings in the rule cache so `VpnUidRoutingHook` tracks VPN hot-swaps by owner package instead of stale interface names.
+- **Fixed Failover Probe Filtering & Diagnostics Collection Issues**: ignores non-`INTERNET` networks and prefers `VALIDATED` ones during failover checks; fixes offline-blocked (`unreachable`) rules being misreported as ineffective, bare `ip` calls, truncated policy rule dumps, and missing IPv6 / split-VPN routes in diagnostics.
+
 ## v1.16.0 - 2026-12-08
 
 **中文**
