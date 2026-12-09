@@ -1,6 +1,8 @@
 package com.multiroute.util
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
@@ -8,6 +10,8 @@ import com.multiroute.BuildConfig
 import com.multiroute.R
 import com.multiroute.data.RouteConfigProvider
 import com.multiroute.data.ScenarioStore
+import com.multiroute.hook.MultiVpnPolicy
+import com.multiroute.hook.VpnHidePolicy
 import com.multiroute.model.ScenarioResolution
 import com.multiroute.model.ScenarioTrigger
 import com.multiroute.wifi.DualWifiManager
@@ -55,6 +59,11 @@ data class DiagnosticInfo(
     val ipv6Capabilities: Ipv6KernelCapabilities = Ipv6KernelCapabilities(),
     /** UIDs currently enforced as IPv4-only (`ip -6 rule pref 12850 unreachable`). */
     val ipv6DisabledKernelUids: Set<Int> = emptySet()
+)
+
+data class DiagnosticReport(
+    val raw: String,
+    val redacted: String
 )
 
 /**
@@ -189,7 +198,8 @@ internal class ModuleDiagnosticsCollector(
 
         try {
             val lines = shell.executeShellWithOutput(
-                "id; su -v; ip rule show pref 14500; ip -6 rule show pref 14500; " +
+                "id; su -v; ${RouteRuleBuilder.IP_BIN} rule show pref ${RouteRuleBuilder.DEFAULT_RULE_PREF}; " +
+                    "${RouteRuleBuilder.IP_BIN} -6 rule show pref ${RouteRuleBuilder.DEFAULT_RULE_PREF}; " +
                     "echo __MR_IPV6_DISABLE__; ${RouteRuleBuilder.IP_BIN} -6 rule show pref ${RouteRuleBuilder.IPV6_DISABLE_PREF} 2>/dev/null; " +
                     "echo __MR_MANGLE__; /system/bin/iptables -t mangle -S OUTPUT 2>/dev/null; " +
                     Ipv6Governance.buildCapabilityProbeCommand(),
@@ -276,7 +286,7 @@ internal class ModuleDiagnosticsCollector(
             activeTables = activeTables,
             wifiSsids = wifiSsids,
             configuredUidRules = RouteConfigProvider.getUidRules(context),
-            kernelUidRules = RouteRuleBuilder.parseKernelUidRules(kernelRules),
+            kernelUidRules = RouteRuleBuilder.parseKernelUidRules(kernelRules, includeUnreachable = true),
             bootRestoreLog = readBootRestoreLog(),
             isVpnLockdownEnabled = vpnLockdown,
             vpnUidHookReady = vpnUidHookReady,
@@ -322,9 +332,14 @@ internal class ModuleDiagnosticsCollector(
         }
     }
 
-    suspend fun getDiagnosticLogs(context: Context): String = withContext(Dispatchers.IO) {
+    suspend fun getDiagnosticLogs(context: Context): String = getDiagnosticReport(context).raw
+
+    suspend fun getDiagnosticReport(context: Context): DiagnosticReport = withContext(Dispatchers.IO) {
         val timeFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
         val now = timeFormat.format(Date())
+        val collectedSsids = linkedSetOf<String>()
+        var privateDnsSpec = ""
+        val customProbeUrl = RouteConfigProvider.getFailoverProbeUrl(context).trim()
 
         val sb = StringBuilder()
         sb.appendLine(context.getString(R.string.diag_title))
@@ -333,6 +348,7 @@ internal class ModuleDiagnosticsCollector(
 
         // 1. 核心权限与系统环境
         val diag = getDiagnosticInfo(context)
+        collectedSsids.addAll(diag.wifiSsids.values)
         sb.appendLine(context.getString(R.string.diag_sec1))
         sb.appendLine(
             context.getString(
@@ -342,6 +358,14 @@ internal class ModuleDiagnosticsCollector(
                 Build.VERSION.RELEASE,
                 Build.VERSION.SDK_INT,
                 Build.DISPLAY
+            )
+        )
+        sb.appendLine(
+            context.getString(
+                R.string.diag_app_version,
+                BuildConfig.VERSION_NAME,
+                BuildConfig.VERSION_CODE,
+                BuildConfig.HOOK_BUILD_ID
             )
         )
         sb.appendLine(
@@ -462,6 +486,7 @@ internal class ModuleDiagnosticsCollector(
 
             val pIface = wifiStatus.primaryIface ?: diag.wifiSsids.keys.firstOrNull() ?: "wlan0"
             val pSsid = wifiStatus.primarySsid ?: diag.wifiSsids[pIface] ?: notConnectedText
+            wifiStatus.primarySsid?.let { collectedSsids.add(it) }
             val pFreqStr = if (wifiStatus.primaryFreq > 0) " · ${wifiStatus.primaryFreq} MHz" else ""
             val pIpStr = if (!wifiStatus.primaryIp.isNullOrEmpty()) " · ${wifiStatus.primaryIp}" else ""
             sb.appendLine(context.getString(R.string.diag_dual_wifi_primary, "$pIface -> $pSsid$pFreqStr$pIpStr"))
@@ -469,6 +494,7 @@ internal class ModuleDiagnosticsCollector(
             val sIface = wifiStatus.secondaryIface ?: "wlan1"
             val sConnected = wifiStatus.secondaryConnected
             val sSsid = wifiStatus.secondarySsid ?: if (sConnected) connectedFallbackText else notConnectedText
+            wifiStatus.secondarySsid?.let { collectedSsids.add(it) }
             val sFreqStr = if (wifiStatus.secondaryFreq > 0) " · ${wifiStatus.secondaryFreq} MHz" else ""
             val sIpStr = if (!wifiStatus.secondaryIp.isNullOrEmpty()) " · ${wifiStatus.secondaryIp}" else ""
             sb.appendLine(context.getString(R.string.diag_dual_wifi_secondary, "$sIface -> $sSsid$sFreqStr$sIpStr"))
@@ -488,11 +514,79 @@ internal class ModuleDiagnosticsCollector(
         }
         sb.appendLine()
 
+        // 2.5 活动通道、系统默认网络与联网验证
+        val activeChannels = runCatching { NetworkUtils.getActiveChannels(context) }.getOrDefault(emptyList())
+        activeChannels.mapNotNull { it.ssid }.forEach { collectedSsids.add(it) }
+        sb.appendLine(context.getString(R.string.diag_sec_channels))
+        try {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            val activeNet = cm?.activeNetwork
+            val activeCaps = activeNet?.let { cm.getNetworkCapabilities(it) }
+            val activeLp = activeNet?.let { cm.getLinkProperties(it) }
+            if (activeNet != null) {
+                val activeValidated = activeCaps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+                val activeNotMetered = activeCaps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == true
+                val transports = buildList {
+                    if (activeCaps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true) add("VPN")
+                    if (activeCaps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true) add("WIFI")
+                    if (activeCaps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true) add("CELL")
+                    if (activeCaps?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true) add("ETH")
+                }.joinToString("+").ifEmpty { "?" }
+                sb.appendLine(
+                    "• Active default network: netId=$activeNet iface=${activeLp?.interfaceName ?: "-"} " +
+                        "transports=$transports validated=$activeValidated notMetered=$activeNotMetered"
+                )
+            } else {
+                sb.appendLine("• Active default network: none")
+            }
+            val cpMode = runCatching { Settings.Global.getInt(context.contentResolver, "captive_portal_mode", 1) }.getOrDefault(1)
+            val cpHttps = runCatching { Settings.Global.getString(context.contentResolver, "captive_portal_https_url") }.getOrNull().orEmpty()
+            val cpHttp = runCatching { Settings.Global.getString(context.contentResolver, "captive_portal_http_url") }.getOrNull().orEmpty()
+            val cpFallback = runCatching { Settings.Global.getString(context.contentResolver, "captive_portal_fallback_url") }.getOrNull().orEmpty()
+            val cpParts = buildList {
+                add("mode=$cpMode")
+                if (cpHttps.isNotBlank()) add("https=$cpHttps")
+                if (cpHttp.isNotBlank()) add("http=$cpHttp")
+                if (cpFallback.isNotBlank()) add("fallback=$cpFallback")
+            }
+            sb.appendLine("• Captive portal: ${cpParts.joinToString(", ")}")
+
+            if (activeChannels.isEmpty()) {
+                sb.appendLine("• Active channels: (none)")
+            } else {
+                activeChannels.forEach { ch ->
+                    val extras = buildList {
+                        ch.ssid?.takeIf { it.isNotBlank() }?.let { add("ssid=$it") }
+                        if (ch.cellularSlot >= 0 || ch.subscriptionId >= 0) {
+                            val slotLabel = if (ch.cellularSlot >= 0) "slot${ch.cellularSlot + 1}" else "slot?"
+                            add("sim=$slotLabel(defaultData=${ch.isDefaultDataSim},subId=${ch.subscriptionId})")
+                        }
+                        if (ch.isVpn) {
+                            add("owner=${ch.vpnOwnerPackage ?: "?"}(${ch.vpnOwnerUid})")
+                            add("defaultRoute=${ch.vpnHasDefaultRoute}")
+                            add("routes=${ch.vpnRoutePrefixes.size}")
+                            add("underlying=${ch.underlyingIface ?: "-"}")
+                        }
+                        add("ip=${ch.ipAddress ?: "-"}")
+                        ch.gateway?.takeIf { it.isNotBlank() }?.let { add("gw=$it") }
+                    }
+                    sb.appendLine(
+                        "• ${ch.interfaceName} [${ch.transportType}] default=${ch.isDefault} validated=${ch.isValidated} " +
+                            extras.joinToString(" ")
+                    )
+                }
+            }
+        } catch (e: Exception) {
+            sb.appendLine("• Channel validation read failed: ${e.message ?: ""}")
+        }
+        sb.appendLine()
+
         // 3. 各通道 DNS 与私有 DNS 状态
         sb.appendLine(context.getString(R.string.diag_sec_dns))
         try {
             val pDnsMode = runCatching { Settings.Global.getString(context.contentResolver, "private_dns_mode") }.getOrNull().orEmpty()
             val pDnsSpec = runCatching { Settings.Global.getString(context.contentResolver, "private_dns_specifier") }.getOrNull().orEmpty()
+            privateDnsSpec = pDnsSpec
             val pDnsDesc = when (pDnsMode.lowercase()) {
                 "off" -> context.getString(R.string.diag_private_dns_off)
                 "hostname" -> context.getString(R.string.diag_private_dns_hostname, pDnsSpec)
@@ -540,6 +634,7 @@ internal class ModuleDiagnosticsCollector(
                 val actual = diag.kernelUidRules[uid]
                 val verdict = when {
                     actual == null -> context.getString(R.string.diag_rule_not_effective)
+                    actual == "unreachable" -> context.getString(R.string.diag_rule_offline_blocked)
                     actual == channel -> context.getString(R.string.diag_rule_effective)
                     else -> context.getString(R.string.diag_rule_effective_table, actual)
                 }
@@ -548,13 +643,72 @@ internal class ModuleDiagnosticsCollector(
         }
         sb.appendLine()
 
+        // 4.5 容灾配置与 Hook 运行时缓存
+        sb.appendLine(context.getString(R.string.diag_sec_failover_cache))
+        try {
+            val autoFailover = RouteConfigProvider.isAutoFailoverEnabled(context)
+            val holdOff = RouteConfigProvider.getFailoverHoldOffSeconds(context)
+            val probeInternet = RouteConfigProvider.isFailoverProbeInternet(context)
+            val probeLabel = customProbeUrl.ifBlank { "(default)" }
+            val backupMap = RouteConfigProvider.getChannelBackupMap(context)
+            val activeFailover = routeSync.activeFailoverMap.value
+            sb.appendLine(
+                "• Failover: enabled=$autoFailover holdOff=${holdOff}s probeInternet=$probeInternet probeUrl=$probeLabel"
+            )
+            sb.appendLine(
+                "• Backup map: ${if (backupMap.isEmpty()) "(empty)" else backupMap.entries.joinToString { "${it.key}->${it.value}" }}"
+            )
+            sb.appendLine(
+                "• Live failover active: ${if (activeFailover.isEmpty()) "(none)" else activeFailover.entries.joinToString { "${it.key}->${it.value}" }}"
+            )
+            val cacheLines = shell.executeShellWithOutput(
+                "echo __MR_CACHE__; /system/bin/head -n 60 ${RouteRuleBuilder.RULE_CACHE_PATH} 2>/dev/null; " +
+                    "echo __MR_MVPN__; /system/bin/cat ${MultiVpnPolicy.CONFIG_PATH} 2>/dev/null; " +
+                    "echo __MR_VHIDE__; /system/bin/cat ${VpnHidePolicy.CONFIG_PATH} 2>/dev/null",
+                timeoutSeconds = 3
+            )
+            val cacheIdx = cacheLines.indexOfFirst { it.trim() == "__MR_CACHE__" }
+            val mvpnIdx = cacheLines.indexOfFirst { it.trim() == "__MR_MVPN__" }
+            val vhideIdx = cacheLines.indexOfFirst { it.trim() == "__MR_VHIDE__" }
+            if (cacheIdx >= 0) {
+                val end = listOf(mvpnIdx, vhideIdx, cacheLines.size).filter { it > cacheIdx }.minOrNull() ?: cacheLines.size
+                val slice = cacheLines.subList(cacheIdx + 1, end).filter { it.isNotBlank() }
+                sb.appendLine("• rules_cache (${slice.size} lines):")
+                slice.forEach { sb.appendLine("  $it") }
+            }
+            if (mvpnIdx >= 0) {
+                val end = listOf(vhideIdx, cacheLines.size).filter { it > mvpnIdx }.minOrNull() ?: cacheLines.size
+                val slice = cacheLines.subList(mvpnIdx + 1, end).filter { it.isNotBlank() }.take(20)
+                sb.appendLine("• multi_vpn (${slice.size} lines): ${if (slice.isEmpty()) "(absent)" else slice.joinToString(" | ")}")
+            }
+            if (vhideIdx >= 0) {
+                val slice = cacheLines.subList(vhideIdx + 1, cacheLines.size).filter { it.isNotBlank() }.take(20)
+                sb.appendLine("• vpn_hide (${slice.size} lines): ${if (slice.isEmpty()) "(absent)" else slice.joinToString(" | ")}")
+            }
+        } catch (e: Exception) {
+            sb.appendLine("• Failover/cache read failed: ${e.message ?: ""}")
+        }
+        sb.appendLine()
+
         // 5. 各网卡默认网关与策略路由表
         sb.appendLine(context.getString(R.string.diag_sec_routes))
         try {
-            val routeLines = shell.executeShellWithOutput(
-                "ip route show table all 2>/dev/null | grep -E 'default via|default dev'",
-                timeoutSeconds = 3
-            )
+            val splitVpnIfaces = activeChannels
+                .filter { it.isVpn && !it.vpnHasDefaultRoute && RouteRuleBuilder.isValidInterfaceName(it.interfaceName) }
+                .map { it.interfaceName }
+                .distinct()
+            val splitVpnCmd = splitVpnIfaces.joinToString("; ") { iface ->
+                "echo '[split-vpn $iface]'; ${RouteRuleBuilder.IP_BIN} route show table $iface 2>/dev/null | /system/bin/head -n 10"
+            }
+            val routeCmd = buildString {
+                append("${RouteRuleBuilder.IP_BIN} -4 route show table all 2>/dev/null | grep -E 'default via|default dev'; ")
+                append("${RouteRuleBuilder.IP_BIN} -6 route show table all 2>/dev/null | grep -E 'default via|default dev'")
+                if (splitVpnCmd.isNotEmpty()) {
+                    append("; ")
+                    append(splitVpnCmd)
+                }
+            }
+            val routeLines = shell.executeShellWithOutput(routeCmd, timeoutSeconds = 3)
             if (routeLines.isEmpty()) {
                 sb.appendLine(context.getString(R.string.diag_no_routes))
             } else {
@@ -580,7 +734,12 @@ internal class ModuleDiagnosticsCollector(
         // 7. 当前活动的网络接口与 IP
         sb.appendLine(context.getString(R.string.diag_sec_ifaces))
         try {
-            val lines = shell.executeShellWithOutput("ip -br addr; echo '---'; ip rule show | head -n 30", timeoutSeconds = 3)
+            val lines = shell.executeShellWithOutput(
+                "${RouteRuleBuilder.IP_BIN} -br addr; " +
+                    "echo '--- ip -4 rule ---'; ${RouteRuleBuilder.IP_BIN} -4 rule show | /system/bin/head -n 120; " +
+                    "echo '--- ip -6 rule ---'; ${RouteRuleBuilder.IP_BIN} -6 rule show | /system/bin/head -n 80",
+                timeoutSeconds = 3
+            )
             lines.forEach { sb.appendLine(it) }
         } catch (e: Exception) {
             sb.appendLine(context.getString(R.string.diag_ifaces_failed, e.message ?: ""))
@@ -603,12 +762,23 @@ internal class ModuleDiagnosticsCollector(
             sb.appendLine()
         }
 
-        // 9. 最近 Logcat 相关日志
+        // 9. 应用内运行事件缓冲 + Logcat 相关日志
+        sb.appendLine(context.getString(R.string.diag_sec_events))
+        val eventLines = DiagnosticEventLog.formatRecent(60)
+        if (eventLines.isEmpty()) {
+            sb.appendLine(context.getString(R.string.diag_no_events))
+        } else {
+            eventLines.forEach { sb.appendLine("  $it") }
+        }
+        sb.appendLine()
+
         sb.appendLine(context.getString(R.string.diag_sec_logcat))
         try {
             val lines = shell.executeShellWithOutput(
-                "logcat -d -t 120 | grep -E 'MultiRoute|DualWifi|SlaveWifi|ConnectivityService|netd|wpa_supplicant' | tail -n 50",
-                timeoutSeconds = 4
+                "logcat -d -v time 2>/dev/null | grep -E 'MultiRoute|MultiRouteHook|DualWifi|SlaveWifi|VpnUidRouting|MultiVpn|VpnHide|PhysicalDefault' | /system/bin/tail -n 80; " +
+                    "echo '--- system network context ---'; " +
+                    "logcat -d -t 500 -v time 2>/dev/null | grep -E 'ConnectivityService|netd|wpa_supplicant' | /system/bin/tail -n 25",
+                timeoutSeconds = 5
             )
             if (lines.isEmpty()) {
                 sb.appendLine(context.getString(R.string.diag_no_logcat))
@@ -619,6 +789,15 @@ internal class ModuleDiagnosticsCollector(
             sb.appendLine(context.getString(R.string.diag_logcat_timeout))
         }
 
-        sb.toString()
+        val raw = sb.toString()
+        val redacted = DiagnosticLogRedactor.redact(
+            raw,
+            DiagnosticLogRedactor.RedactionContext(
+                ssids = collectedSsids,
+                privateDnsHostname = privateDnsSpec.ifBlank { null },
+                customProbeUrl = customProbeUrl.ifBlank { null }
+            )
+        )
+        DiagnosticReport(raw = raw, redacted = redacted)
     }
 }

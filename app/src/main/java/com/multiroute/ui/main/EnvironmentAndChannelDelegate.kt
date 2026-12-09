@@ -381,27 +381,37 @@ internal class EnvironmentAndChannelDelegate(
     }
 
     fun openLogsDialog() {
+        val loadingMsg = application.getString(R.string.vm_log_loading)
         uiStateFlow.update {
             it.copy(
                 navigation = it.navigation.copy(
                     showLogsDialog = true,
                     isLoadingLogs = true,
-                    logsContent = application.getString(R.string.vm_log_loading)
+                    logsContent = loadingMsg,
+                    redactedLogsContent = loadingMsg
                 )
             )
         }
         scope.launch {
             try {
-                val logs = withContext(Dispatchers.IO) { SuHelper.getDiagnosticLogs(application) }
-                uiStateFlow.update {
-                    it.copy(navigation = it.navigation.copy(isLoadingLogs = false, logsContent = logs))
-                }
-            } catch (e: Exception) {
+                val report = withContext(Dispatchers.IO) { SuHelper.getDiagnosticReport(application) }
                 uiStateFlow.update {
                     it.copy(
                         navigation = it.navigation.copy(
                             isLoadingLogs = false,
-                            logsContent = application.getString(R.string.vm_log_failed, e.message ?: "")
+                            logsContent = report.raw,
+                            redactedLogsContent = report.redacted
+                        )
+                    )
+                }
+            } catch (e: Exception) {
+                val failedMsg = application.getString(R.string.vm_log_failed, e.message ?: "")
+                uiStateFlow.update {
+                    it.copy(
+                        navigation = it.navigation.copy(
+                            isLoadingLogs = false,
+                            logsContent = failedMsg,
+                            redactedLogsContent = failedMsg
                         )
                     )
                 }

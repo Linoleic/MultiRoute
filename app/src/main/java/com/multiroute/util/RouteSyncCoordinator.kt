@@ -150,7 +150,13 @@ internal class RouteSyncCoordinator(
             }
         }.awaitAll().toMap()
 
-        results.filterValues { it }.keys
+        val onlineResult = results.filterValues { it }.keys
+        DiagnosticEventLog.record(
+            "FailoverProbe",
+            "probe(${if (customProbeUrl != null) "custom" else "default"}): " +
+                results.entries.sortedBy { it.key }.joinToString { "${it.key}=${if (it.value) "ok" else "fail"}" }
+        )
+        onlineResult
     }
 
     /**
@@ -591,6 +597,7 @@ internal class RouteSyncCoordinator(
     }
 
     private suspend fun syncAllRouteRulesInternal(context: Context): Boolean {
+        val syncStartMs = System.currentTimeMillis()
         // A reconnect may arrive within the display cache TTL. Resolve SIM targets from fresh topology.
         CellularSubscriptions.invalidate()
         val keepAliveValue = if (RouteConfigProvider.isKeepSlaveWifiScreenOff(context)) "1" else "0"
@@ -604,6 +611,9 @@ internal class RouteSyncCoordinator(
         val configuredInterfaces = collectConfiguredRouteInterfaces(context, baseUidRules, profiles, backupMap)
         writeConfiguredRouteInterfaces(configuredInterfaces)
         val scenario = resolveScenarioProfile(context, baseUidRules, profiles)
+        if (ScenarioStore.isRoutingPaused(context)) {
+            DiagnosticEventLog.record("RouteSync", "Sync skipped: global routing paused")
+        }
         val vpnChannels = runtimeChannels.filter { it.isVpn }.associateBy { it.interfaceName }
         val vpnCidrTargets = resolveVpnCidrPassthroughTargets(context, runtimeChannels, vpnChannels)
         if (vpnCidrTargets.isNotEmpty()) {
@@ -791,14 +801,16 @@ internal class RouteSyncCoordinator(
         )
         _activeFailoverMap.value = failoverResolution.fallbackRoutes
         if (failoverResolution.fallbackRoutes.isNotEmpty()) {
-            Log.i(
-                TAG,
-                "Backup failover active: " +
-                    failoverResolution.fallbackRoutes.entries.joinToString { "${it.key}->${it.value}" }
-            )
+            val failoverSummary = failoverResolution.fallbackRoutes.entries.joinToString { "${it.key}->${it.value}" }
+            Log.i(TAG, "Backup failover active: $failoverSummary")
+            DiagnosticEventLog.record("Failover", "Backup failover active: $failoverSummary")
         }
         if (failoverResolution.blockedUids.isNotEmpty()) {
             Log.i(TAG, "Offline fallback block active for ${failoverResolution.blockedUids.size} UID(s)")
+            DiagnosticEventLog.record(
+                "Failover",
+                "Offline fallback block active for ${failoverResolution.blockedUids.size} UID(s)"
+            )
         }
 
         if (failoverResolution.activeChannelMap.isEmpty() && candidateChannels.isNotEmpty() && failoverResolution.blockedUids.isEmpty()) {
@@ -806,6 +818,11 @@ internal class RouteSyncCoordinator(
                 TAG,
                 "None of $candidateChannels is currently usable (offline or unvalidated); clearing their kernel rules " +
                     "(traffic falls back to the default network in that state anyway)"
+            )
+            DiagnosticEventLog.record(
+                "RouteSync",
+                "No usable candidate channels: $candidateChannels",
+                level = "W"
             )
         }
 
@@ -842,6 +859,16 @@ internal class RouteSyncCoordinator(
             strictFailClosedUids = failoverResolution.strictFailClosedUids
         )
         val success = shell.executeCommand(script, timeoutSeconds = RULE_SCRIPT_TIMEOUT_SECONDS)
+        val elapsedMs = System.currentTimeMillis() - syncStartMs
+        DiagnosticEventLog.record(
+            "RouteSync",
+            "Sync ${if (success) "ok" else "failed"} (${elapsedMs}ms): " +
+                "active=${activeChannelMap.mapValues { it.value.size }} " +
+                "blocked=${failoverResolution.blockedUids.size} " +
+                "ipv6Off=${ipv6DisabledUids.size} " +
+                "dnsFollow=${RouteConfigProvider.isDnsFollowsChannel(context)}",
+            level = if (success) "I" else "E"
+        )
 
         // 5. Deploy / update Magisk/KernelSU boot-time service.d restore script
         if (success) {

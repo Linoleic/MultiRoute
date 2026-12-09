@@ -69,6 +69,8 @@
     <string name="ui_log_exported">Log exported to: %1$s</string>
     <string name="ui_log_export_failed">Failed to export log: %1$s</string>
     <string name="ui_share_chooser_title">Share runtime and diagnostic log</string>
+    <string name="ui_redact_sensitive_logs">Redact sensitive data (hide SSID / public IP / private DNS)</string>
+    <string name="ui_refresh_log">Refresh log</string>
     <string name="ui_close">Close</string>
     <string name="ui_target_url">Target URL</string>
     <string name="ui_target_url_desc">The endpoint must return the public IP as plain text or JSON</string>
@@ -513,12 +515,14 @@
     <string name="module_status_stale">The state record is stale</string>
     <string name="module_status_not_active">Not active (enable it in LSPosed and tick module scope)</string>
     <string name="diag_rule_not_effective">Not in effect (the kernel holds no rule for this UID)</string>
+    <string name="diag_rule_offline_blocked">Offline block active (unreachable)</string>
     <string name="diag_rule_effective">In effect</string>
     <string name="diag_rule_effective_table">In effect (kernel table %1$s)</string>
     <string name="diag_title">=== MultiRoute runtime and diagnostic log ===</string>
     <string name="diag_time">Time: %1$s</string>
     <string name="diag_sec1">[1. System Environment &amp; Root Access]</string>
     <string name="diag_device_info">• Device &amp; OS: %1$s %2$s · Android %3$s (API %4$d) · %5$s</string>
+    <string name="diag_app_version">• App version: %1$s (%2$d) · hookBuild=%3$s</string>
     <string name="diag_root_state">• Root: %1$s</string>
     <string name="diag_root_granted">granted (%1$s)</string>
     <string name="diag_module">• LSPosed module: %1$s</string>
@@ -575,7 +579,11 @@
     <string name="diag_no_boot_log">• No record yet: service.d did not run, or nothing synced since the reboot</string>
     <string name="diag_sec_wifi">[Live Wi-Fi SSID Mapping]</string>
     <string name="diag_no_wifi">• No connected Wi-Fi SSID detected</string>
-    <string name="diag_sec_logcat">[9. Recent Logcat (last 50 lines)]</string>
+    <string name="diag_sec_channels">[Active Channels &amp; System Validation]</string>
+    <string name="diag_sec_failover_cache">[Failover Config &amp; Hook Runtime Cache]</string>
+    <string name="diag_sec_events">[Recent Runtime Events (In-App Buffer)]</string>
+    <string name="diag_no_events">• No in-app runtime events recorded yet</string>
+    <string name="diag_sec_logcat">[9. Recent Logcat (relevant lines)]</string>
     <string name="diag_no_logcat">• No related log lines</string>
     <string name="diag_logcat_timeout">• Reading logcat timed out</string>
     <string name="ui_mtu_value">%1$d bytes</string>

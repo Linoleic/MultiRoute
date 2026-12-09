@@ -11,6 +11,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -29,12 +33,16 @@ import androidx.compose.ui.window.DialogProperties
  */
 @Composable
 fun DiagnosticLogsDialog(
-    logs: String,
+    rawLogs: String,
+    redactedLogs: String,
     isLoading: Boolean,
-    onCopy: () -> Unit,
+    onRefresh: () -> Unit,
+    onCopy: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    var redactEnabled by rememberSaveable { mutableStateOf(true) }
+    val activeLogs = if (redactEnabled) redactedLogs.ifEmpty { rawLogs } else rawLogs
 
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/plain")
@@ -42,7 +50,7 @@ fun DiagnosticLogsDialog(
         if (uri != null) {
             runCatching {
                 context.contentResolver.openOutputStream(uri)?.use { os ->
-                    os.write(logs.toByteArray(Charsets.UTF_8))
+                    os.write(activeLogs.toByteArray(Charsets.UTF_8))
                 }
             }.onSuccess {
                 android.widget.Toast.makeText(
@@ -61,11 +69,11 @@ fun DiagnosticLogsDialog(
     }
 
     val onShare: () -> Unit = {
-        if (logs.isNotBlank()) {
+        if (activeLogs.isNotBlank()) {
             runCatching {
                 val timestamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())
                 val cacheFile = java.io.File(context.cacheDir, "MultiRoute-diag-$timestamp.txt")
-                cacheFile.writeText(logs, Charsets.UTF_8)
+                cacheFile.writeText(activeLogs, Charsets.UTF_8)
                 val uri = androidx.core.content.FileProvider.getUriForFile(
                     context,
                     "${context.packageName}.fileprovider",
@@ -75,7 +83,7 @@ fun DiagnosticLogsDialog(
                     type = "text/plain"
                     putExtra(Intent.EXTRA_STREAM, uri)
                     putExtra(Intent.EXTRA_SUBJECT, context.getString(com.multiroute.R.string.ui_share_chooser_title))
-                    putExtra(Intent.EXTRA_TEXT, logs.take(2000))
+                    putExtra(Intent.EXTRA_TEXT, activeLogs.take(2000))
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
                 val chooser = Intent.createChooser(
@@ -134,10 +142,49 @@ fun DiagnosticLogsDialog(
                     }
                     if (isLoading) {
                         CircularProgressIndicator(modifier = Modifier.size(20.dp))
+                    } else {
+                        IconButton(
+                            onClick = onRefresh,
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_symbol_refresh),
+                                contentDescription = stringResource(R.string.ui_refresh_log),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_symbol_security),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.ui_redact_sensitive_logs),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = redactEnabled,
+                        onCheckedChange = { redactEnabled = it }
+                    )
+                }
 
                 Surface(
                     modifier = Modifier
@@ -155,7 +202,7 @@ fun DiagnosticLogsDialog(
                         val horizontalScroll = rememberScrollState()
 
                         Text(
-                            text = logs,
+                            text = activeLogs,
                             color = Color(0xFFD4D4D4),
                             fontFamily = FontFamily.Monospace,
                             fontSize = 11.sp,
@@ -203,7 +250,7 @@ fun DiagnosticLogsDialog(
                             Text(stringResource(com.multiroute.R.string.ui_share_log))
                         }
                         Button(
-                            onClick = onCopy,
+                            onClick = { onCopy(activeLogs) },
                             shape = RoundedCornerShape(10.dp),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                         ) {

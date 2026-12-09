@@ -58,7 +58,8 @@ data class NavigationUiState(
     val testServerDialogInitialVpn: Boolean = false,
     val showLogsDialog: Boolean = false,
     val isLoadingLogs: Boolean = false,
-    val logsContent: String = ""
+    val logsContent: String = "",
+    val redactedLogsContent: String = ""
 )
 
 data class AppRoutingUiState(
@@ -186,6 +187,7 @@ data class MainUiState(
     val showLogsDialog: Boolean get() = navigation.showLogsDialog
     val isLoadingLogs: Boolean get() = navigation.isLoadingLogs
     val logsContent: String get() = navigation.logsContent
+    val redactedLogsContent: String get() = navigation.redactedLogsContent
 
     // App routing & selection
     val isLoadingApps: Boolean get() = routing.isLoadingApps

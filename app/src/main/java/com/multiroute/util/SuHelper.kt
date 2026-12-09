@@ -241,6 +241,9 @@ object SuHelper {
     suspend fun getDiagnosticLogs(context: Context): String =
         diagnostics.getDiagnosticLogs(context)
 
+    suspend fun getDiagnosticReport(context: Context): DiagnosticReport =
+        diagnostics.getDiagnosticReport(context)
+
     /** Executes a root command using the pooled persistent shell. */
     fun executeCommand(cmd: String, timeoutSeconds: Long = 5, sensitive: Boolean = false): Boolean =
         shell.executeCommand(cmd, timeoutSeconds, sensitive)

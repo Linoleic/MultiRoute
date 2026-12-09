@@ -693,11 +693,13 @@ fun MainScreen(
                     // 运行与诊断日志查看对话框
                     if (uiState.showLogsDialog) {
                         DiagnosticLogsDialog(
-                            logs = uiState.logsContent,
+                            rawLogs = uiState.logsContent,
+                            redactedLogs = uiState.redactedLogsContent,
                             isLoading = uiState.isLoadingLogs,
-                            onCopy = {
+                            onRefresh = { viewModel.openLogsDialog() },
+                            onCopy = { text ->
                                 scope.launch {
-                                    clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("logs", uiState.logsContent)))
+                                    clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("logs", text)))
                                 }
                                 viewModel.closeLogsDialog()
                             },
