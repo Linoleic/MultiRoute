@@ -147,6 +147,7 @@ data class SystemEnvUiState(
     val isAutoFailoverEnabled: Boolean = true,
     val failoverHoldOffSeconds: Int = 3,
     val isFailoverProbeInternet: Boolean = true,
+    val failoverProbeUrl: String = "",
     val isChannelHealthAutoProbeEnabled: Boolean = false,
     val isTrafficBackgroundSnapshotEnabled: Boolean = true,
     val isMultiVpnEnabled: Boolean = false,
@@ -254,6 +255,7 @@ data class MainUiState(
     val isAutoFailoverEnabled: Boolean get() = env.isAutoFailoverEnabled
     val failoverHoldOffSeconds: Int get() = env.failoverHoldOffSeconds
     val isFailoverProbeInternet: Boolean get() = env.isFailoverProbeInternet
+    val failoverProbeUrl: String get() = env.failoverProbeUrl
     val isChannelHealthAutoProbeEnabled: Boolean get() = env.isChannelHealthAutoProbeEnabled
     val isTrafficBackgroundSnapshotEnabled: Boolean get() = env.isTrafficBackgroundSnapshotEnabled
     val isMultiVpnEnabled: Boolean get() = env.isMultiVpnEnabled

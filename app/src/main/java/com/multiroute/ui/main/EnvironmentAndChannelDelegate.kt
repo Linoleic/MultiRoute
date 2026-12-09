@@ -348,6 +348,7 @@ internal class EnvironmentAndChannelDelegate(
                             isAutoFailoverEnabled = RouteConfigProvider.isAutoFailoverEnabled(application),
                             failoverHoldOffSeconds = RouteConfigProvider.getFailoverHoldOffSeconds(application),
                             isFailoverProbeInternet = RouteConfigProvider.isFailoverProbeInternet(application),
+                            failoverProbeUrl = RouteConfigProvider.getFailoverProbeUrl(application),
                             isChannelHealthAutoProbeEnabled = RouteConfigProvider.isChannelHealthAutoProbeEnabled(application),
                             isMultiVpnEnabled = RouteConfigProvider.isMultiVpnEnabled(application),
                             multiVpnSecondaryPackages = RouteConfigProvider.getMultiVpnSecondaryPackages(application),
@@ -619,6 +620,19 @@ internal class EnvironmentAndChannelDelegate(
             withContext(Dispatchers.IO) { SuHelper.syncAllRouteRules(application) }
             refreshEnvironment()
         }
+    }
+
+    fun updateFailoverProbeUrl(url: String): Boolean {
+        val trimmed = url.trim()
+        if (!RouteConfigProvider.setFailoverProbeUrl(application, trimmed)) return false
+        uiStateFlow.update { it.copy(env = it.env.copy(failoverProbeUrl = trimmed)) }
+        if (uiStateFlow.value.env.isAutoFailoverEnabled && uiStateFlow.value.env.isFailoverProbeInternet) {
+            scope.launch {
+                withContext(Dispatchers.IO) { SuHelper.syncAllRouteRules(application) }
+                refreshEnvironment()
+            }
+        }
+        return true
     }
 
     fun toggleChannelHealthAutoProbe() {

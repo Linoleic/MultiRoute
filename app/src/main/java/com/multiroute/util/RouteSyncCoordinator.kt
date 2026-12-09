@@ -115,12 +115,21 @@ internal class RouteSyncCoordinator(
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
             ?: return@withContext safeIfaces
 
+        val customProbeUrl = RouteConfigProvider.getFailoverProbeUrl(context).ifBlank { null }
         val ifaceToNetworkMap = mutableMapOf<String, Network>()
         @Suppress("DEPRECATION")
         for (network in cm.allNetworks) {
-            val lp = cm.getLinkProperties(network)
-            val iface = lp?.interfaceName
-            if (iface != null && safeIfaces.contains(iface)) {
+            val caps = cm.getNetworkCapabilities(network) ?: continue
+            if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) continue
+            val lp = cm.getLinkProperties(network) ?: continue
+            val iface = lp.interfaceName ?: continue
+            if (!safeIfaces.contains(iface)) continue
+            val existing = ifaceToNetworkMap[iface]
+            val existingValidated = existing?.let {
+                cm.getNetworkCapabilities(it)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+            } == true
+            val candidateValidated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            if (existing == null || (!existingValidated && candidateValidated)) {
                 ifaceToNetworkMap[iface] = network
             }
         }
@@ -135,7 +144,7 @@ internal class RouteSyncCoordinator(
                     if (caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
                         iface to true
                     } else {
-                        iface to NetworkUtils.checkNetworkInternet(net)
+                        iface to NetworkUtils.checkNetworkInternet(net, customProbeUrl)
                     }
                 }
             }

@@ -114,6 +114,10 @@ object ConfigTransfer {
             .put("channelHealthAutoProbe", RouteConfigProvider.isChannelHealthAutoProbeEnabled(context))
             .put("multiVpnEnabled", RouteConfigProvider.isMultiVpnEnabled(context))
             .put("vpnHideEnabled", RouteConfigProvider.isVpnHideEnabled(context))
+        val probeUrl = RouteConfigProvider.getFailoverProbeUrl(context)
+        if (probeUrl.isNotEmpty()) {
+            settingsObj.put("failoverProbeUrl", probeUrl)
+        }
         if (multiVpnPackages.isNotEmpty()) {
             settingsObj.put("multiVpnSecondaryPackages", JSONArray(multiVpnPackages.sorted()))
         }
@@ -210,6 +214,11 @@ object ConfigTransfer {
             networkBooleans.forEach { (jsonKey, prefKey) -> if (s.has(jsonKey)) values[prefKey] = s.boolean(jsonKey) }
             if (s.has("failoverHoldOffSeconds")) values[RouteConfigProvider.KEY_FAILOVER_HOLD_OFF_SECONDS] =
                 s.integer("failoverHoldOffSeconds").also { require(it in 1..15) }
+            if (s.has("failoverProbeUrl")) {
+                val url = s.string("failoverProbeUrl").trim()
+                require(url.isEmpty() || com.multiroute.util.NetworkUtils.isValidProbeUrl(url))
+                values[RouteConfigProvider.KEY_FAILOVER_PROBE_URL] = url
+            }
             if (s.has("secondaryCellularPreferredMode")) values[RouteConfigProvider.KEY_SECONDARY_CELLULAR_PREFERRED_MODE] =
                 s.integer("secondaryCellularPreferredMode").also { require(it in 1..2) }
             if (s.has("channelBackups")) {

@@ -274,4 +274,49 @@ class NetworkUtilsEgressTest {
         assertEquals(1L, NetworkUtils.selectRepresentativeRtt(0L, null))
         assertEquals(1L, NetworkUtils.selectRepresentativeRtt(-10L, null))
     }
+
+    @Test
+    fun probeUrlValidationAndResolutionRespectCustomAndMultiEndpointDefaults() {
+        assertTrue(NetworkUtils.isValidProbeUrl("http://cp.cloudflare.com/generate_204"))
+        assertTrue(NetworkUtils.isValidProbeUrl(" https://example.com/204 "))
+        assertFalse(NetworkUtils.isValidProbeUrl(""))
+        assertFalse(NetworkUtils.isValidProbeUrl("   "))
+        assertFalse(NetworkUtils.isValidProbeUrl("ftp://example.com/204"))
+        assertFalse(NetworkUtils.isValidProbeUrl("http://example.com/has space"))
+        assertFalse(NetworkUtils.isValidProbeUrl("https://"))
+
+        assertEquals(
+            listOf(
+                NetworkUtils.PROBE_URL_MIUI,
+                NetworkUtils.PROBE_URL_HUAWEI,
+                NetworkUtils.PROBE_URL_CLOUDFLARE,
+                NetworkUtils.PROBE_URL_GSTATIC
+            ),
+            NetworkUtils.resolveProbeUrls(null)
+        )
+        assertEquals(
+            listOf("https://my.probe.test/204"),
+            NetworkUtils.resolveProbeUrls(" https://my.probe.test/204 ")
+        )
+        assertEquals(4, NetworkUtils.resolveProbeUrls("invalid-url").size)
+    }
+
+    @Test
+    fun raceProbesReturnsFastestSuccessAndHandlesAllFailOrTimeout() {
+        val started = System.nanoTime()
+        val won = NetworkUtils.raceProbes(
+            timeoutMs = 1500L,
+            tasks = listOf(
+                { Thread.sleep(1200L); false },
+                { true },
+                { Thread.sleep(1200L); false }
+            )
+        )
+        val elapsedMs = (System.nanoTime() - started) / 1_000_000L
+        assertTrue(won)
+        assertTrue("Expected fast winner (<600ms), took ${elapsedMs}ms", elapsedMs < 600L)
+
+        assertFalse(NetworkUtils.raceProbes(500L, listOf({ false }, { false })))
+        assertFalse(NetworkUtils.raceProbes(80L, listOf({ Thread.sleep(500L); true })))
+    }
 }

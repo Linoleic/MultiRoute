@@ -574,6 +574,7 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     fun toggleAutoFailover() = envDelegate.toggleAutoFailover()
     fun updateFailoverHoldOffSeconds(seconds: Int) = envDelegate.updateFailoverHoldOffSeconds(seconds)
     fun toggleFailoverProbeInternet() = envDelegate.toggleFailoverProbeInternet()
+    fun updateFailoverProbeUrl(url: String): Boolean = envDelegate.updateFailoverProbeUrl(url)
     fun toggleKeepSlaveWifiScreenOff() = envDelegate.toggleKeepSlaveWifiScreenOff()
     fun toggleMobileDataAlwaysOn() = envDelegate.toggleMobileDataAlwaysOn()
     fun setMultiVpnEnabled(enabled: Boolean) = envDelegate.setMultiVpnEnabled(enabled)

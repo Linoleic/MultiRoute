@@ -28,6 +28,11 @@
     <string name="settings_failover_probe_internet">外网连通性校验 (204 探测)</string>
     <string name="settings_failover_probe_internet_desc">使用轻量 204 探针识别断网 Wi-Fi 或待认证门户（纯内网分流请关闭）</string>
     <string name="settings_failover_probe_internet_note"></string>
+    <string name="settings_failover_probe_url_title">自定义 204 探测地址</string>
+    <string name="settings_failover_probe_url_default">默认多端点并发（小米 / 华为 / Cloudflare / Google）</string>
+    <string name="settings_failover_probe_url_hint">留空使用内置多端点并发探测；填写 http:// 或 https:// 204 地址后仅探测该地址</string>
+    <string name="settings_failover_probe_url_invalid">请输入有效的 http:// 或 https:// 地址</string>
+    <string name="settings_failover_probe_url_reset">恢复默认</string>
     <string name="settings_egress">公网出口测试设置</string>
     <string name="settings_root_env">Root 运行环境</string>
     <string name="settings_kernel_rules">内核策略路由规则</string>

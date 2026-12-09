@@ -346,6 +346,31 @@ class ConfigTransferTest {
             JSONObject().put("channelHealthAutoProbe", "yes")
         )
         assertNull(ConfigTransfer.parse(badAutoProbe.toString()))
+
+        assertFalse(RouteConfigProvider.isValidRuleKey(RouteConfigProvider.KEY_FAILOVER_PROBE_URL))
+        val customProbeDoc = document().put(
+            "settings",
+            JSONObject().put("failoverProbeUrl", " https://cp.cloudflare.com/generate_204 ")
+        )
+        val parsedProbe = ConfigTransfer.parse(customProbeDoc.toString())!!
+        assertEquals(
+            "https://cp.cloudflare.com/generate_204",
+            parsedProbe.rulesSettings.getValue(ConfigTransfer.Section.ROUTING)[RouteConfigProvider.KEY_FAILOVER_PROBE_URL]
+        )
+        val blankProbeDoc = document().put(
+            "settings",
+            JSONObject().put("failoverProbeUrl", "")
+        )
+        assertEquals(
+            "",
+            ConfigTransfer.parse(blankProbeDoc.toString())!!
+                .rulesSettings.getValue(ConfigTransfer.Section.ROUTING)[RouteConfigProvider.KEY_FAILOVER_PROBE_URL]
+        )
+        val invalidProbeDoc = document().put(
+            "settings",
+            JSONObject().put("failoverProbeUrl", "ftp://example.com/204")
+        )
+        assertNull(ConfigTransfer.parse(invalidProbeDoc.toString()))
     }
 
     @Test

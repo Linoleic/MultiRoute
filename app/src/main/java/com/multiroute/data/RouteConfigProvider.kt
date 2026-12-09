@@ -68,6 +68,7 @@ class RouteConfigProvider : ContentProvider() {
          * or broken WAN links) trigger failover to keep apps reachable. Default: true.
          */
         const val KEY_FAILOVER_PROBE_INTERNET = "failover_probe_internet"
+        const val KEY_FAILOVER_PROBE_URL = "failover_probe_url"
         const val KEY_DUAL_WIFI_AUTO_RECONNECT = "dual_wifi_auto_reconnect"
         private const val KEY_DUAL_WIFI_DISABLED = "dual_wifi_disabled"
         const val KEY_DUAL_WIFI_LAST_SSID = "dual_wifi_last_ssid"
@@ -483,6 +484,24 @@ class RouteConfigProvider : ContentProvider() {
         fun setFailoverProbeInternet(context: Context, enabled: Boolean) {
             context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
                 .edit().putBoolean(KEY_FAILOVER_PROBE_INTERNET, enabled).apply()
+        }
+
+        fun getFailoverProbeUrl(context: Context): String {
+            val sp = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            val raw = sp.getString(KEY_FAILOVER_PROBE_URL, null)?.trim().orEmpty()
+            return if (raw.isNotEmpty() && com.multiroute.util.NetworkUtils.isValidProbeUrl(raw)) raw else ""
+        }
+
+        fun setFailoverProbeUrl(context: Context, url: String): Boolean {
+            val trimmed = url.trim()
+            val editor = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit()
+            if (trimmed.isEmpty()) {
+                editor.remove(KEY_FAILOVER_PROBE_URL).apply()
+                return true
+            }
+            if (!com.multiroute.util.NetworkUtils.isValidProbeUrl(trimmed)) return false
+            editor.putString(KEY_FAILOVER_PROBE_URL, trimmed).apply()
+            return true
         }
 
         fun isDualWifiAutoReconnectEnabled(context: Context): Boolean {

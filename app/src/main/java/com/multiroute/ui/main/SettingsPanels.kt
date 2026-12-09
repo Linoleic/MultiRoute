@@ -538,26 +538,142 @@ internal fun NetworkSettingsPanel(uiState: MainUiState, viewModel: MainScreenVie
             }
             AnimatedVisibility(visible = uiState.isAutoFailoverEnabled,
                 enter = AppMotion.expand(), exit = AppMotion.collapse()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(com.multiroute.R.string.settings_failover_probe_internet),
-                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
-                        )
-                        Text(
-                            text = stringResource(com.multiroute.R.string.settings_failover_probe_internet_desc),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.outline
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(com.multiroute.R.string.settings_failover_probe_internet),
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
+                            )
+                            Text(
+                                text = stringResource(com.multiroute.R.string.settings_failover_probe_internet_desc),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.outline
+                            )
+                        }
+                        Switch(
+                            checked = uiState.isFailoverProbeInternet,
+                            onCheckedChange = { viewModel.toggleFailoverProbeInternet() }
                         )
                     }
-                    Switch(
-                        checked = uiState.isFailoverProbeInternet,
-                        onCheckedChange = { viewModel.toggleFailoverProbeInternet() }
-                    )
+
+                    AnimatedVisibility(
+                        visible = uiState.isFailoverProbeInternet,
+                        enter = AppMotion.expand(),
+                        exit = AppMotion.collapse()
+                    ) {
+                        var showProbeUrlDialog by remember { mutableStateOf(false) }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showProbeUrlDialog = true }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                Text(
+                                    text = stringResource(com.multiroute.R.string.settings_failover_probe_url_title),
+                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
+                                )
+                                Text(
+                                    text = uiState.failoverProbeUrl.ifBlank {
+                                        stringResource(com.multiroute.R.string.settings_failover_probe_url_default)
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.outline,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Icon(
+                                painter = painterResource(com.multiroute.R.drawable.ic_symbol_chevron_right),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.outline,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+
+                        if (showProbeUrlDialog) {
+                            var inputUrl by rememberSaveable(uiState.failoverProbeUrl) {
+                                mutableStateOf(uiState.failoverProbeUrl)
+                            }
+                            var showError by remember { mutableStateOf(false) }
+                            AlertDialog(
+                                onDismissRequest = { showProbeUrlDialog = false },
+                                title = {
+                                    Text(text = stringResource(com.multiroute.R.string.settings_failover_probe_url_title))
+                                },
+                                text = {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text(
+                                            text = stringResource(com.multiroute.R.string.settings_failover_probe_url_hint),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        OutlinedTextField(
+                                            value = inputUrl,
+                                            onValueChange = {
+                                                inputUrl = it
+                                                showError = false
+                                            },
+                                            singleLine = true,
+                                            isError = showError,
+                                            placeholder = {
+                                                Text(
+                                                    text = NetworkUtils.PROBE_URL_CLOUDFLARE,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            },
+                                            supportingText = if (showError) {
+                                                {
+                                                    Text(
+                                                        text = stringResource(com.multiroute.R.string.settings_failover_probe_url_invalid)
+                                                    )
+                                                }
+                                            } else null,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                },
+                                confirmButton = {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        if (inputUrl.isNotBlank() || uiState.failoverProbeUrl.isNotBlank()) {
+                                            TextButton(
+                                                onClick = {
+                                                    viewModel.updateFailoverProbeUrl("")
+                                                    showProbeUrlDialog = false
+                                                }
+                                            ) {
+                                                Text(stringResource(com.multiroute.R.string.settings_failover_probe_url_reset))
+                                            }
+                                        }
+                                        TextButton(
+                                            onClick = {
+                                                if (viewModel.updateFailoverProbeUrl(inputUrl)) {
+                                                    showProbeUrlDialog = false
+                                                } else {
+                                                    showError = true
+                                                }
+                                            }
+                                        ) {
+                                            Text(stringResource(com.multiroute.R.string.ui_save_apply))
+                                        }
+                                    }
+                                },
+                                dismissButton = {
+                                    TextButton(onClick = { showProbeUrlDialog = false }) {
+                                        Text(stringResource(com.multiroute.R.string.ui_cancel))
+                                    }
+                                }
+                            )
+                        }
+                    }
                 }
             }
 
