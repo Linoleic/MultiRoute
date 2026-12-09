@@ -410,6 +410,15 @@ internal fun ChannelDetailContent(
                         value = if (channel.isMetered) stringResource(com.multiroute.R.string.ui_metered_yes) else stringResource(com.multiroute.R.string.ui_metered_no)
                     )
                     if (!channel.isHotspot) {
+                        DetailPropertyRow(
+                            label = stringResource(com.multiroute.R.string.ui_system_validation),
+                            value = stringResource(
+                                if (channel.isValidated) com.multiroute.R.string.ui_system_validated
+                                else com.multiroute.R.string.ui_system_unvalidated
+                            )
+                        )
+                    }
+                    if (!channel.isHotspot) {
                         val ctx = LocalContext.current
                         val backupDisplay = when {
                             backupTarget.isNullOrBlank() -> stringResource(com.multiroute.R.string.channel_backup_default)

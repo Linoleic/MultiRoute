@@ -1553,6 +1553,21 @@ fun ChannelDetailCard(
                             )
                         }
                     }
+                    if (!channel.isHotspot && !channel.isVpn && !channel.isValidated) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHighest
+                        ) {
+                            Text(
+                                text = stringResource(R.string.channel_badge_unvalidated),
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
                     if (!channel.isHotspot && healthStatus != null) {
                         ChannelHealthBadge(status = healthStatus)
                     }

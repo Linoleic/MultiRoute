@@ -232,4 +232,55 @@ class NetworkUtilsTest {
         )
         assertEquals(true, NetworkUtils.parseWifiStatusDetails(legacy).getValue("wlan0").isPrimary)
     }
+
+    @Test
+    fun testSortChannelsOrdersDefaultDataSimAndSlotAboveInterfaceName() {
+        val secondarySim = com.multiroute.model.NetworkChannel(
+            id = "sim_2",
+            interfaceName = "rmnet_data1",
+            transportType = "cellular",
+            shortName = "rmnet_data1",
+            ipAddress = "10.0.0.2",
+            cellularSlot = 2,
+            isDefaultDataSim = false
+        )
+        val defaultDataSim = com.multiroute.model.NetworkChannel(
+            id = "sim_1",
+            interfaceName = "rmnet_data3",
+            transportType = "cellular",
+            shortName = "rmnet_data3",
+            ipAddress = "10.0.0.1",
+            cellularSlot = 1,
+            isDefaultDataSim = true
+        )
+        val wifiDefault = com.multiroute.model.NetworkChannel(
+            id = "wlan0",
+            interfaceName = "wlan0",
+            transportType = "WLAN",
+            shortName = "wlan0",
+            ipAddress = "192.168.1.2",
+            isDefault = true
+        )
+        val vpn = com.multiroute.model.NetworkChannel(
+            id = "vpn:com.tailscale.ipn",
+            interfaceName = "tun0",
+            transportType = "vpn",
+            shortName = "tun0",
+            ipAddress = "100.64.0.1",
+            isVpn = true
+        )
+
+        val sorted = NetworkUtils.sortChannels(listOf(vpn, secondarySim, defaultDataSim, wifiDefault))
+        assertEquals(
+            listOf("wlan0", "rmnet_data3", "rmnet_data1", "tun0"),
+            sorted.map { it.interfaceName }
+        )
+
+        val slot1 = defaultDataSim.copy(isDefaultDataSim = false, cellularSlot = 1)
+        val slot2 = secondarySim.copy(isDefaultDataSim = false, cellularSlot = 2)
+        assertEquals(
+            listOf("rmnet_data3", "rmnet_data1"),
+            NetworkUtils.sortChannels(listOf(slot2, slot1)).map { it.interfaceName }
+        )
+    }
 }

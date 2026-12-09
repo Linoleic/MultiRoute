@@ -36,6 +36,8 @@ data class NetworkChannel(
     val cellularLabel: String? = null,
     val subscriptionKey: String? = null,
     val subscriptionId: Int = -1,
+    val cellularSlot: Int = -1,
+    val isDefaultDataSim: Boolean = false,
     val cellularRestricted: Boolean = false
 )
 

@@ -175,6 +175,9 @@
     <string name="ui_adaptive">Adaptive</string>
     <string name="ui_metered_yes">Metered</string>
     <string name="ui_metered_no">Unmetered</string>
+    <string name="ui_system_validation">System validation</string>
+    <string name="ui_system_validated">Validated (VALIDATED)</string>
+    <string name="ui_system_unvalidated">Unvalidated</string>
     <string name="ui_not_tested">This channel has not been tested yet</string>
     <string name="ui_runtime_log">Runtime and diagnostic log</string>
     <string name="ui_custom_test_node">Custom test node</string>
@@ -198,6 +201,7 @@
     <string name="transport_other">Channel (%1$s)</string>
     <string name="channel_hotspot_short">Hotspot (%1$s)</string>
     <string name="channel_badge_hotspot">Hotspot AP</string>
+    <string name="channel_badge_unvalidated">Unvalidated</string>
     <string name="channel_hotspot_downlink_note">Hotspot LAN gateway (downlink, no public test)</string>
     <string name="channel_hotspot_routing_forbidden">Hotspot downlink channel provides gateway service to clients and cannot be used for local app routing</string>
     <string name="ui_hotspot_gateway_ip">Gateway IP: %1$s</string>

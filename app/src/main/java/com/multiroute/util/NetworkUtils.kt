@@ -461,6 +461,8 @@ object NetworkUtils {
                     cellularLabel = simLabel,
                     subscriptionKey = subscription?.key,
                     subscriptionId = subscription?.subId ?: -1,
+                    cellularSlot = subscription?.slot ?: -1,
+                    isDefaultDataSim = subscription?.isDefault == true,
                     cellularRestricted = !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED),
                     transportType = transportType,
                     shortName = shortName,
@@ -498,8 +500,12 @@ object NetworkUtils {
         }
 
         for ((key, links) in result.filter { it.subscriptionKey != null }.groupBy { it.subscriptionKey!! }) {
-            val chosen = links.sortedWith(compareByDescending<NetworkChannel> { it.isValidated }
-                .thenBy { it.cellularRestricted }.thenBy { it.interfaceName }).first()
+            val chosen = links.sortedWith(
+                compareByDescending<NetworkChannel> { it.isDefault }
+                    .thenByDescending { it.isValidated }
+                    .thenBy { it.cellularRestricted }
+                    .thenBy { it.interfaceName }
+            ).first()
             val index = result.indexOf(chosen)
             result[index] = chosen.copy(id = key)
         }
@@ -574,15 +580,19 @@ object NetworkUtils {
             syntheticHotspotChannel(context, info)
         }
 
-        // Sort: default network first, then non-hotspot uplinks, then VPN tunnels, then hotspot downlink, then by interface
-        synced.sortedWith(
+        sortChannels(synced)
+    }
+
+    internal fun sortChannels(channels: List<NetworkChannel>): List<NetworkChannel> =
+        channels.sortedWith(
             compareByDescending<NetworkChannel> { it.isDefault }
                 .thenBy { it.isHotspot }
                 .thenBy { it.isVpn }
                 .thenBy { it.transportType }
+                .thenByDescending { it.isDefaultDataSim }
+                .thenBy { if (it.cellularSlot > 0) it.cellularSlot else Int.MAX_VALUE }
                 .thenBy { it.interfaceName }
         )
-    }
 
     internal fun ensureHotspotChannel(
         channels: List<NetworkChannel>,

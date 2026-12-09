@@ -175,6 +175,9 @@
     <string name="ui_adaptive">动态自适应</string>
     <string name="ui_metered_yes">按流量计费 (Metered)</string>
     <string name="ui_metered_no">非计费网络 (Unmetered)</string>
+    <string name="ui_system_validation">系统联网验证</string>
+    <string name="ui_system_validated">已验证 (VALIDATED)</string>
+    <string name="ui_system_unvalidated">未验证 (UNVALIDATED)</string>
     <string name="ui_not_tested">尚未测试此通道的实际独立外网出口</string>
     <string name="ui_runtime_log">系统运行与诊断日志</string>
     <string name="ui_custom_test_node">自定义测试节点</string>
@@ -198,6 +201,7 @@
     <string name="transport_other">通道 (%1$s)</string>
     <string name="channel_hotspot_short">热点 (%1$s)</string>
     <string name="channel_badge_hotspot">热点局域网</string>
+    <string name="channel_badge_unvalidated">未验证</string>
     <string name="channel_hotspot_downlink_note">热点局域网网关（下行服务，不测公网）</string>
     <string name="channel_hotspot_routing_forbidden">热点下行通道为下挂设备提供网关服务，不可用于本机应用分流</string>
     <string name="ui_hotspot_gateway_ip">热点网关 IP: %1$s</string>
