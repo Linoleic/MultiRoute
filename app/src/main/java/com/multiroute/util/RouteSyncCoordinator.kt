@@ -723,7 +723,12 @@ internal class RouteSyncCoordinator(
                 timeoutSeconds = RULE_SCRIPT_TIMEOUT_SECONDS
             )
             syncStatsAccounting(context, emptyList(), emptyList())
-            if (!success || !updateRuleCache(context, emptyMap())) return false
+            val vpnPkgRoutes = if (hasAnyConfiguredTargets) {
+                collectVpnPackageRoutes(rawEffectiveRules, emptyMap(), vpnChannels)
+            } else {
+                emptyMap()
+            }
+            if (!success || !updateRuleCache(context, emptyMap(), vpnPackageRoutes = vpnPkgRoutes)) return false
             syncCellularPreferredUids(context, emptySet())
             val bootOk = if (vpnCidrTargets.isNotEmpty() || ipv6DisabledUids.isNotEmpty()) {
                 val cidrIfaces = vpnCidrTargets.map { it.interfaceName }.toSet()
@@ -856,11 +861,12 @@ internal class RouteSyncCoordinator(
             } else {
                 updateBootRestoreScript(bootScript, bootChannels.keys + cidrIfaces, splitVpnInterfaces + cidrIfaces)
             }
+            val vpnPkgRoutes = collectVpnPackageRoutes(rawEffectiveRules, activeChannelMap, vpnChannels)
             if (activeChannelMap.isEmpty()) {
-                if (!updateRuleCache(context, emptyMap())) return false
+                if (!updateRuleCache(context, emptyMap(), vpnPackageRoutes = vpnPkgRoutes)) return false
                 Log.w(TAG, "All configured channels are offline; kernel rules cleared, boot script updated with current targets")
             } else {
-                if (!updateRuleCache(context, activeChannelMap, dynamicUids)) return false
+                if (!updateRuleCache(context, activeChannelMap, dynamicUids, vpnPkgRoutes)) return false
             }
             val cellularUids = activeChannelMap.filterKeys {
                 CellularDefaultNetworkPolicy.isCellular(it)
@@ -942,15 +948,49 @@ internal class RouteSyncCoordinator(
         TileRefreshHelper.requestRoutingTileUpdate(context)
     }
 
+    private fun collectVpnPackageRoutes(
+        rawEffectiveRules: Map<Int, String>,
+        activeChannelMap: Map<String, List<Int>>,
+        vpnChannels: Map<String, com.multiroute.model.NetworkChannel>
+    ): Map<Int, String> {
+        val result = LinkedHashMap<Int, String>()
+        for ((uid, target) in rawEffectiveRules) {
+            if (!RouteRuleBuilder.isValidUid(uid)) continue
+            val pkg = VpnTargets.packageOf(target) ?: continue
+            if (com.multiroute.hook.MultiVpnPolicy.isValidPackageName(pkg)) {
+                result[uid] = pkg
+            }
+        }
+        for ((iface, uids) in activeChannelMap) {
+            val pkg = vpnChannels[iface]?.vpnOwnerPackage ?: continue
+            if (!com.multiroute.hook.MultiVpnPolicy.isValidPackageName(pkg)) continue
+            for (uid in uids) {
+                if (RouteRuleBuilder.isValidUid(uid)) {
+                    result[uid] = pkg
+                }
+            }
+        }
+        return result
+    }
+
     /** Publish only successfully applied, online assignments; an empty file is authoritative. */
     private fun updateRuleCache(
         context: Context,
         channelToUidsMap: Map<String, List<Int>>,
-        dynamicUids: Set<Int> = emptySet()
+        dynamicUids: Set<Int> = emptySet(),
+        vpnPackageRoutes: Map<Int, String> = emptyMap()
     ): Boolean {
         val routes = channelToUidsMap.flatMap { (iface, uids) -> uids.map { it to iface } }.toMap()
         val boot = Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
-        val text = "#boot:$boot\n#dynamic:${dynamicUids.sorted().joinToString(",")}\n" + RouteRuleBuilder.buildRuleCacheText(routes)
+        val vpnPkgHeader = com.multiroute.hook.EffectiveRouteSnapshot.formatVpnPackageTargetsHeader(vpnPackageRoutes)
+        val headers = buildString {
+            append("#boot:").append(boot).append('\n')
+            append("#dynamic:").append(dynamicUids.sorted().joinToString(",")).append('\n')
+            if (vpnPkgHeader.isNotEmpty()) {
+                append(vpnPkgHeader).append('\n')
+            }
+        }
+        val text = headers + RouteRuleBuilder.buildRuleCacheText(routes)
         val path = RouteRuleBuilder.RULE_CACHE_PATH
         // Root writes a sibling and renames it, so system_server cannot observe a partial snapshot.
         val command = "(cat > $path.tmp << 'MCROUTE_CACHE_EOF'\n" + text +

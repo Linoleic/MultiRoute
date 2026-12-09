@@ -163,17 +163,17 @@ internal class VpnUidRoutingHook(
         val context = api.context.get(vpn) as Context
         val boot = Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
         val allRoutes = EffectiveRouteSnapshot.resolve(published, emptyMap(), boot)
+        val vpnPackageRoutes = EffectiveRouteSnapshot.parseVpnPackageTargets(published, boot)
         val iface = api.iface.get(vpn) as? String
-        val vpnRouteUids = if (iface != null) {
-            allRoutes.filterValues { it == iface }.keys
-        } else {
-            emptySet()
-        }
-        val excludedUids = if (iface != null) {
-            allRoutes.filterValues { it != iface }.keys
-        } else {
-            allRoutes.filterValues { !RouteRuleBuilder.isTunnelInterface(it) }.keys
-        }
+        val ownerPackages = context.packageManager.getPackagesForUid(ownerUid)?.toList().orEmpty()
+        val partition = EffectiveRouteSnapshot.partitionVpnRoutes(
+            ifaceRoutes = allRoutes,
+            vpnPackageRoutes = vpnPackageRoutes,
+            vpnIface = iface,
+            vpnOwnerPackages = ownerPackages
+        )
+        val vpnRouteUids = partition.routeUids
+        val excludedUids = partition.excludedUids
         if (vpnRouteUids.isEmpty() && excludedUids.isEmpty() && !state.overridden && !secondary && otherOwners.isEmpty()) {
             return nativeRanges
         }
@@ -235,8 +235,16 @@ internal class VpnUidRoutingHook(
         val denied = api.denied.get(config) as? List<*>
         val boot = Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
         val allRoutes = EffectiveRouteSnapshot.resolve(published, emptyMap(), boot)
-        val vpnRouteUids = allRoutes.filterValues { it == iface }.keys
-        val excludedUids = allRoutes.filterValues { it != iface }.keys
+        val vpnPackageRoutes = EffectiveRouteSnapshot.parseVpnPackageTargets(published, boot)
+        val ownerPackages = context.packageManager.getPackagesForUid(ownerUid)?.toList().orEmpty()
+        val partition = EffectiveRouteSnapshot.partitionVpnRoutes(
+            ifaceRoutes = allRoutes,
+            vpnPackageRoutes = vpnPackageRoutes,
+            vpnIface = iface,
+            vpnOwnerPackages = ownerPackages
+        )
+        val vpnRouteUids = partition.routeUids
+        val excludedUids = partition.excludedUids
         val secondary = isSecondaryVpn(vpn)
         val otherOwners = otherActiveVpnOwnerUids(vpn)
         if (vpnRouteUids.isEmpty() && excludedUids.isEmpty() && !state.overridden && !secondary && otherOwners.isEmpty()) return
