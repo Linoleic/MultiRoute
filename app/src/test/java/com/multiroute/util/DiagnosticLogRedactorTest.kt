@@ -8,6 +8,20 @@ import org.junit.Test
 class DiagnosticLogRedactorTest {
 
     @Test
+    fun `replaces overlapping configured literals without rewriting placeholders`() {
+        val host = "probe.example.test"
+        val url = "https://$host/status?mode=example"
+        val ctx = DiagnosticLogRedactor.RedactionContext(
+            ssids = listOf("custom", "example"),
+            privateDnsHostname = host,
+            customProbeUrl = url
+        )
+        val out = DiagnosticLogRedactor.redact("probe=$url dns=$host wifi=custom", ctx)
+
+        assertEquals("probe=<custom-probe-url> dns=<private-dns-host> wifi=<SSID#2>", out)
+    }
+
+    @Test
     fun `redacts overlapping SSIDs longest-first with stable placeholders`() {
         val raw = "wlan0 -> HomeWifi_5G (primary), wlan1 -> HomeWifi (secondary)"
         val out = DiagnosticLogRedactor.redact(

@@ -46,7 +46,15 @@ object DiagnosticLogRedactor {
         if (raw.isEmpty()) return raw
         var out = raw
 
-        // 1. Known Wi-Fi SSIDs (longest first so prefix-sharing SSIDs don't partially match)
+        // Match literals against the original text so a hostname or SSID cannot split
+        // a full probe URL before it is redacted, and placeholders remain untouched.
+        val literalReplacements = linkedMapOf<String, String>()
+        ctx.customProbeUrl?.trim()?.takeIf { it.isNotEmpty() }?.let { url ->
+            literalReplacements[url] = "<custom-probe-url>"
+        }
+        ctx.privateDnsHostname?.trim()?.takeIf { it.isNotEmpty() }?.let { host ->
+            literalReplacements.putIfAbsent(host, "<private-dns-host>")
+        }
         val distinctSsids = ctx.ssids
             .map { it.trim() }
             .filter { it.length >= 2 && it != "<unknown ssid>" }
@@ -54,26 +62,21 @@ object DiagnosticLogRedactor {
             .sortedByDescending { it.length }
 
         distinctSsids.forEachIndexed { index, ssid ->
-            out = out.replace(ssid, "<SSID#${index + 1}>")
+            literalReplacements.putIfAbsent(ssid, "<SSID#${index + 1}>")
+        }
+        if (literalReplacements.isNotEmpty()) {
+            val literals = literalReplacements.keys.sortedByDescending { it.length }
+                .joinToString("|") { Regex.escape(it) }
+            out = Regex(literals).replace(out) { match -> literalReplacements.getValue(match.value) }
         }
 
-        // 2. Private DNS hostname
-        ctx.privateDnsHostname?.trim()?.takeIf { it.isNotEmpty() }?.let { host ->
-            out = out.replace(host, "<private-dns-host>")
-        }
-
-        // 3. Custom Probe URL
-        ctx.customProbeUrl?.trim()?.takeIf { it.isNotEmpty() }?.let { url ->
-            out = out.replace(url, "<custom-probe-url>")
-        }
-
-        // 4. MAC addresses (before IPv6 so colon-hex patterns aren't misparsed)
+        // MAC addresses (before IPv6 so colon-hex patterns aren't misparsed).
         out = MAC_REGEX.replace(out, "xx:xx:xx:xx:xx:xx")
 
-        // 5. Public IPv6 addresses, including those with a dotted IPv4 tail.
+        // Public IPv6 addresses, including those with a dotted IPv4 tail.
         out = IPV6_CANDIDATE_REGEX.replace(out) { redactIpv6Candidate(it.value) }
 
-        // 6. Public IPv4 addresses
+        // Public IPv4 addresses.
         return IPV4_REGEX.replace(out) { match ->
             val a = match.groupValues[1].toIntOrNull() ?: return@replace match.value
             val b = match.groupValues[2].toIntOrNull() ?: return@replace match.value
