@@ -940,7 +940,7 @@ object NetworkUtils {
 
                 val statusLine = socket.getInputStream().bufferedReader().readLine()
                 val code = parseHttpStatusCode(statusLine)
-                if (code == 204 || code == 200) {
+                if (InternetProbePolicy.isSuccessStatus(code)) {
                     try { socket.close() } catch (_: Exception) {}
                     socket = null
 
@@ -990,7 +990,7 @@ object NetworkUtils {
                 conn.requestMethod = "GET"
                 conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Android; Mobile)")
                 val code = conn.responseCode
-                if (code == 204 || code == 200) {
+                if (InternetProbePolicy.isSuccessStatus(code)) {
                     val elapsedMs = ((System.nanoTime() - startedNs) / 1_000_000L).coerceAtLeast(1L)
                     return InternetProbeResult(reachable = true, rttMs = elapsedMs) to false
                 }

@@ -102,8 +102,8 @@ internal class RouteSyncCoordinator(
 
     /**
      * Filters interfaces that currently have verified public Internet access.
-     * Checks Android platform validation (NET_CAPABILITY_VALIDATED) first as a zero-overhead fast-path,
-     * then uses lightweight HTTP 204 probing for unvalidated or secondary interfaces.
+     * Uses Android platform validation as a fast path only when no custom probe is configured.
+     * A custom endpoint must return HTTP 204 even on a platform-validated interface.
      */
     suspend fun filterInterfacesWithInternet(
         context: Context,
@@ -140,8 +140,9 @@ internal class RouteSyncCoordinator(
                 if (net == null) {
                     iface to false
                 } else {
-                    val caps = cm.getNetworkCapabilities(net)
-                    if (caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
+                    val platformValidated = cm.getNetworkCapabilities(net)
+                        ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+                    if (InternetProbePolicy.canUsePlatformValidation(platformValidated, customProbeUrl)) {
                         iface to true
                     } else {
                         iface to NetworkUtils.checkNetworkInternet(net, customProbeUrl)
