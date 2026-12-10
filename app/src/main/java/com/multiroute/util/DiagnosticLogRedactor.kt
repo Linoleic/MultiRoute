@@ -84,17 +84,10 @@ object DiagnosticLogRedactor {
         out = IPV6_CANDIDATE_REGEX.replace(out) { match ->
             val addr = match.groupValues[1]
             val prefix = match.groupValues[2]
-            if (!isValidIpv6Candidate(addr)) return@replace match.value
+            val leadingGroups = ipv6LeadingGroups(addr) ?: return@replace match.value
             if (isPreservedIpv6(addr)) return@replace match.value
 
-            val nonEmptyGroups = addr.split(':').filter { it.isNotEmpty() }
-            val redactedAddr = if (nonEmptyGroups.size >= 2) {
-                "${nonEmptyGroups[0]}:${nonEmptyGroups[1]}::xxxx"
-            } else if (nonEmptyGroups.size == 1) {
-                "${nonEmptyGroups[0]}::xxxx"
-            } else {
-                return@replace match.value
-            }
+            val redactedAddr = "${leadingGroups.first}:${leadingGroups.second}::xxxx"
             if (prefix.isNotEmpty()) "$redactedAddr/$prefix" else redactedAddr
         }
 
@@ -116,22 +109,20 @@ object DiagnosticLogRedactor {
         }
     }
 
-    private fun isValidIpv6Candidate(addr: String): Boolean {
-        val colonCount = addr.count { it == ':' }
-        if (colonCount < 2) return false
-        // Exclude HH:MM:SS timestamps (2 colons, no '::')
-        if (!addr.contains("::") && colonCount < 3) return false
+    private fun ipv6LeadingGroups(addr: String): Pair<String, String>? {
+        if (':' !in addr) return null
+        val halves = addr.split("::", limit = 3)
+        if (halves.size > 2) return null
 
-        val doubleColonCount = addr.split("::").size - 1
-        if (doubleColonCount > 1) return false
+        val left = if (halves[0].isEmpty()) emptyList() else halves[0].split(':')
+        val right = if (halves.size == 2 && halves[1].isNotEmpty()) halves[1].split(':') else emptyList()
+        val explicitCount = left.size + right.size
+        if (halves.size == 1 && explicitCount != 8) return null
+        if (halves.size == 2 && explicitCount >= 8) return null
+        if (left.any { it.length !in 1..4 } || right.any { it.length !in 1..4 }) return null
 
-        val groups = addr.split(':')
-        if (groups.size > 8) return false
-        if (groups.all { it.isEmpty() }) {
-            // "::" is valid IPv6 unspecified, let isPreservedIpv6 keep it
-            return addr == "::"
-        }
-        return groups.all { it.length <= 4 && (it.isEmpty() || it.all { ch -> ch in '0'..'9' || ch in 'a'..'f' || ch in 'A'..'F' }) }
+        // Keep the first 32 bits; compressed zero groups still occupy their original positions.
+        return left.getOrElse(0) { "0" } to left.getOrElse(1) { "0" }
     }
 
     private fun isPreservedIpv6(addr: String): Boolean {
