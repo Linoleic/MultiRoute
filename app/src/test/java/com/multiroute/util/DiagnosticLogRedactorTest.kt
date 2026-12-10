@@ -60,4 +60,17 @@ class DiagnosticLogRedactorTest {
         assertTrue(out.contains("lo=::1"))
         assertTrue(out.contains("dns=2001:4860:4860::8888"))
     }
+
+    @Test
+    fun `masks the suffix when compression starts inside the retained prefix`() {
+        val raw = "compressed=2001::beef/128 expanded=2001:0:0:0:0:0:0:beef/128"
+        val out = DiagnosticLogRedactor.redact(raw)
+        assertEquals("compressed=2001:0::xxxx/128 expanded=2001:0::xxxx/128", out)
+    }
+
+    @Test
+    fun `masks valid ipv6 with a trailing compressed zero group`() {
+        val raw = "global=2001:db8:a:b:c:d:e::/64"
+        assertEquals("global=2001:db8::xxxx/64", DiagnosticLogRedactor.redact(raw))
+    }
 }
