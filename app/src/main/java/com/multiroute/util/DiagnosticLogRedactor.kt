@@ -15,7 +15,10 @@ object DiagnosticLogRedactor {
 
     private val MAC_REGEX = Regex("(?<![0-9A-Fa-f:])(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}(?![0-9A-Fa-f:])")
     private val IPV4_REGEX = Regex("(?<![0-9.])(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})(?![0-9.])")
-    private val IPV6_CANDIDATE_REGEX = Regex("(?<![0-9A-Fa-f:])([0-9A-Fa-f:]+)(?:/(\\d{1,3}))?(?![0-9A-Fa-f:])")
+    // A candidate may start at the colon in a compact field such as src:2001:db8::1.
+    private val IPV6_CANDIDATE_REGEX = Regex(
+        """(?:(?<![\w:])|(?<=\w)(?=:))[0-9A-Fa-f]*+:[0-9A-Fa-f:]*+(?:\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}(?![0-9]))?"""
+    )
 
     private val PUBLIC_DNS_IPV4 = setOf(
         "8.8.8.8",
@@ -67,8 +70,11 @@ object DiagnosticLogRedactor {
         // 4. MAC addresses (before IPv6 so colon-hex patterns aren't misparsed)
         out = MAC_REGEX.replace(out, "xx:xx:xx:xx:xx:xx")
 
-        // 5. Public IPv4 addresses
-        out = IPV4_REGEX.replace(out) { match ->
+        // 5. Public IPv6 addresses, including those with a dotted IPv4 tail.
+        out = IPV6_CANDIDATE_REGEX.replace(out) { redactIpv6Candidate(it.value) }
+
+        // 6. Public IPv4 addresses
+        return IPV4_REGEX.replace(out) { match ->
             val a = match.groupValues[1].toIntOrNull() ?: return@replace match.value
             val b = match.groupValues[2].toIntOrNull() ?: return@replace match.value
             val c = match.groupValues[3].toIntOrNull() ?: return@replace match.value
@@ -79,19 +85,6 @@ object DiagnosticLogRedactor {
             val full = "$a.$b.$c.$d"
             if (isPreservedIpv4(a, b, full)) full else "$a.$b.x.x"
         }
-
-        // 6. Public IPv6 addresses
-        out = IPV6_CANDIDATE_REGEX.replace(out) { match ->
-            val addr = match.groupValues[1]
-            val prefix = match.groupValues[2]
-            val leadingGroups = ipv6LeadingGroups(addr) ?: return@replace match.value
-            if (isPreservedIpv6(addr)) return@replace match.value
-
-            val redactedAddr = "${leadingGroups.first}:${leadingGroups.second}::xxxx"
-            if (prefix.isNotEmpty()) "$redactedAddr/$prefix" else redactedAddr
-        }
-
-        return out
     }
 
     private fun isPreservedIpv4(a: Int, b: Int, full: String): Boolean {
@@ -109,9 +102,34 @@ object DiagnosticLogRedactor {
         }
     }
 
-    private fun ipv6LeadingGroups(addr: String): Pair<String, String>? {
+    private fun redactIpv6Candidate(candidate: String): String {
+        // Try the whole literal first so valid leading or trailing `::` stays part of the address.
+        redactIpv6(candidate)?.let { return it }
+        if (candidate.startsWith(':')) {
+            redactIpv6(candidate.drop(1))?.let { return ":$it" }
+        }
+        if (candidate.endsWith(':')) {
+            val withoutTrailingColon = candidate.dropLast(1)
+            redactIpv6(withoutTrailingColon)?.let { return "$it:" }
+            if (withoutTrailingColon.startsWith(':')) {
+                redactIpv6(withoutTrailingColon.drop(1))?.let { return ":$it:" }
+            }
+        }
+        return candidate
+    }
+
+    private fun redactIpv6(addr: String): String? {
         if (':' !in addr) return null
-        val halves = addr.split("::", limit = 3)
+        val hexAddress = if ('.' in addr) {
+            val tailStart = addr.lastIndexOf(':') + 1
+            val octets = addr.substring(tailStart).split('.')
+            if (octets.size != 4 || octets.any { it.length !in 1..3 || (it.toIntOrNull() ?: -1) !in 0..255 }) {
+                return null
+            }
+            // The dotted tail occupies two groups, both outside the retained prefix.
+            addr.substring(0, tailStart) + "0:0"
+        } else addr
+        val halves = hexAddress.split("::", limit = 3)
         if (halves.size > 2) return null
 
         val left = if (halves[0].isEmpty()) emptyList() else halves[0].split(':')
@@ -120,9 +138,10 @@ object DiagnosticLogRedactor {
         if (halves.size == 1 && explicitCount != 8) return null
         if (halves.size == 2 && explicitCount >= 8) return null
         if (left.any { it.length !in 1..4 } || right.any { it.length !in 1..4 }) return null
+        if (isPreservedIpv6(addr)) return addr
 
         // Keep the first 32 bits; compressed zero groups still occupy their original positions.
-        return left.getOrElse(0) { "0" } to left.getOrElse(1) { "0" }
+        return "${left.getOrElse(0) { "0" }}:${left.getOrElse(1) { "0" }}::xxxx"
     }
 
     private fun isPreservedIpv6(addr: String): Boolean {

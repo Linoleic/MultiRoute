@@ -73,4 +73,38 @@ class DiagnosticLogRedactorTest {
         val raw = "global=2001:db8:a:b:c:d:e::/64"
         assertEquals("global=2001:db8::xxxx/64", DiagnosticLogRedactor.redact(raw))
     }
+
+    @Test
+    fun `masks the complete dotted tail in expanded and compressed ipv6`() {
+        val raw = "expanded=2001:db8:1234:5678:abcd:ef01:192.0.2.45/128 " +
+            "compressed=[2001:db8:1234:5678::192.0.2.45]:443 mapped=::ffff:192.0.2.45."
+
+        assertEquals(
+            "expanded=2001:db8::xxxx/128 compressed=[2001:db8::xxxx]:443 mapped=0:0::xxxx.",
+            DiagnosticLogRedactor.redact(raw)
+        )
+    }
+
+    @Test
+    fun `preserves adjacent colon delimiters while masking ipv6`() {
+        val raw = "dst:2001:db8:1234::beef/128 src:2001:db8::beef: " +
+            "addr:2001:db8:a:b:c:d:e::: left:::beef right=2001:db8::beef%wlan0"
+
+        assertEquals(
+            "dst:2001:db8::xxxx/128 src:2001:db8::xxxx: " +
+                "addr:2001:db8::xxxx: left:0:0::xxxx right=2001:db8::xxxx%wlan0",
+            DiagnosticLogRedactor.redact(raw)
+        )
+    }
+
+    @Test
+    fun `preserves allowlisted ipv6 after a field delimiter and standalone ipv4 rules`() {
+        val raw = "loopback:::1 dns:2001:4860:4860::8888 ll:fe80::1%wlan0 " +
+            "dns=8.8.8.8 public=192.0.2.45"
+        assertEquals(
+            "loopback:::1 dns:2001:4860:4860::8888 ll:fe80::1%wlan0 " +
+                "dns=8.8.8.8 public=192.0.x.x",
+            DiagnosticLogRedactor.redact(raw)
+        )
+    }
 }
