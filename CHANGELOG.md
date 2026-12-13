@@ -5,6 +5,38 @@ Release notes are generated from the matching `## vX.Y.Z` section, verbatim. Kee
 bilingual, Chinese first: the release page is what most users read.
 -->
 
+## v1.16.2 - 2026-12-13
+
+**中文**
+
+### 新增
+
+- **关于卡片手动检查更新**：在设置「关于」卡片新增「检查更新」按钮，支持拉取最新版本清单并弹窗提示更新、跳转下载 APK 或打开 GitHub 渲染版更新日志，同时对超时、网络不可达与无效清单提供清晰的中英文错误提示。
+
+### 变更
+
+- **设置页「关于」与「配置备份」卡片视觉优化**：对齐 Material 3 按钮与徽章层级，关于卡片展示应用图标及版本 / `Android 11+` / `GPL-3.0` 徽章。
+
+### 修复
+
+- **修复容灾自定义 204 探测策略**：配置自定义 204 探测地址时不再被系统 `NET_CAPABILITY_VALIDATED` 快速短路，且严格要求返回 `HTTP 204`，避免 Captive Portal 的 `200 OK` 登录页被误判为外网畅通。
+- **修复诊断日志脱敏边界问题**：按真实位序保留压缩 IPv6 前 32 位（修复 `2001::beef/128` 暴露后缀及末尾 `::` 漏脱敏）、提前处理 IPv4 映射/混合 IPv6 并保留紧邻冒号分隔符，并将重叠的 SSID、私有 DNS 与自定义探针 URL 合并为单次原子替换以防拆分或二次改写占位符。
+
+**English**
+
+### Added
+
+- **Manual Update Checker in About Card**: adds a **Check for updates** button in Settings → About that fetches the latest manifest, shows an update dialog with APK download and rendered GitHub changelog links, and displays clear localized messages for timeout, network, HTTP, and manifest errors.
+
+### Changed
+
+- **About & Config Backup Card Visual Polish**: aligns Material 3 button and badge hierarchy across both cards and displays the app icon alongside version / `Android 11+` / `GPL-3.0` badges in About.
+
+### Fixed
+
+- **Fixed Custom Failover 204 Probe Policy**: skips the platform `NET_CAPABILITY_VALIDATED` shortcut whenever a custom probe URL is configured and strictly requires `HTTP 204` so captive-portal `200 OK` pages are not treated as online.
+- **Fixed Diagnostic Log Redaction Edge Cases**: retains compressed IPv6 prefix bits by position (fixing suffix leaks like `2001::beef/128` and trailing `::` misses), redacts IPv4-mapped/mixed IPv6 literals while preserving adjacent colon delimiters, and atomically replaces overlapping SSIDs, private DNS hosts, and custom probe URLs in a single pass.
+
 ## v1.16.1 - 2026-12-09
 
 **中文**
