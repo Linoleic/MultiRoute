@@ -1520,4 +1520,8 @@
     <string name="update_action_download">Download APK</string>
     <string name="update_action_changelog">Changelog</string>
     <string name="update_action_later">Later</string>
+    <string name="update_err_timeout">Connection timed out; check your network or proxy</string>
+    <string name="update_err_network">Unable to reach GitHub; check your network or proxy</string>
+    <string name="update_err_http">Server returned HTTP %1$s</string>
+    <string name="update_err_manifest">Invalid update manifest</string>
 </resources>

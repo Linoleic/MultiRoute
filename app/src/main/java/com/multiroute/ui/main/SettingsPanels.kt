@@ -904,8 +904,6 @@ internal fun AboutSettingsPanel(uiState: MainUiState, viewModel: MainScreenViewM
     val scope = rememberCoroutineScope()
     var checkingUpdate by remember { mutableStateOf(false) }
     var availableManifest by remember { mutableStateOf<UpdateChecker.UpdateManifest?>(null) }
-    val upToDateMsg = stringResource(com.multiroute.R.string.update_up_to_date, versionName)
-    val checkFailedFmt = stringResource(com.multiroute.R.string.update_check_failed, "__ERR__")
 
     availableManifest?.let { manifest ->
         AlertDialog(
@@ -1133,14 +1131,24 @@ internal fun AboutSettingsPanel(uiState: MainUiState, viewModel: MainScreenViewM
                             is UpdateChecker.UpdateCheckResult.UpToDate -> {
                                 Toast.makeText(
                                     context,
-                                    upToDateMsg,
+                                    context.getString(com.multiroute.R.string.update_up_to_date, versionName),
                                     Toast.LENGTH_SHORT
                                 ).show()
                             }
                             is UpdateChecker.UpdateCheckResult.Failed -> {
+                                val reasonText = when (res.reason) {
+                                    UpdateChecker.FailureReason.TIMEOUT ->
+                                        context.getString(com.multiroute.R.string.update_err_timeout)
+                                    UpdateChecker.FailureReason.NETWORK ->
+                                        context.getString(com.multiroute.R.string.update_err_network)
+                                    UpdateChecker.FailureReason.HTTP ->
+                                        context.getString(com.multiroute.R.string.update_err_http, res.detail)
+                                    UpdateChecker.FailureReason.INVALID_MANIFEST ->
+                                        context.getString(com.multiroute.R.string.update_err_manifest)
+                                }
                                 Toast.makeText(
                                     context,
-                                    checkFailedFmt.replace("__ERR__", res.message),
+                                    context.getString(com.multiroute.R.string.update_check_failed, reasonText),
                                     Toast.LENGTH_LONG
                                 ).show()
                             }

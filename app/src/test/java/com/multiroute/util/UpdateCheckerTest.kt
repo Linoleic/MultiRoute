@@ -23,7 +23,7 @@ class UpdateCheckerTest {
         assertEquals("1.16.2", manifest.version)
         assertEquals(10350, manifest.versionCode)
         assertEquals(
-            "https://raw.githubusercontent.com/Linoleic/MultiRoute/master/CHANGELOG.md",
+            "https://github.com/Linoleic/MultiRoute/blob/master/CHANGELOG.md",
             manifest.changelogUrl
         )
 
@@ -56,6 +56,23 @@ class UpdateCheckerTest {
     }
 
     @Test
+    fun toReadableChangelogUrlKeepsReleasePagesAndRewritesRawLinks() {
+        assertEquals(
+            "https://github.com/Linoleic/MultiRoute/blob/master/CHANGELOG.md",
+            UpdateChecker.toReadableChangelogUrl(
+                "https://raw.githubusercontent.com/Linoleic/MultiRoute/master/CHANGELOG.md"
+            )
+        )
+        assertEquals(
+            "https://github.com/Linoleic/MultiRoute/releases/tag/10356-1.16.2",
+            UpdateChecker.toReadableChangelogUrl(
+                "https://github.com/Linoleic/MultiRoute/releases/tag/10356-1.16.2"
+            )
+        )
+        assertEquals("", UpdateChecker.toReadableChangelogUrl("http://example.com/CHANGELOG.md"))
+    }
+
+    @Test
     fun parseAndCompareRejectsInsecureOrMalformedManifest() {
         val insecure = """
             {
@@ -71,8 +88,13 @@ class UpdateCheckerTest {
               "zipUrl": "https://example.com/app.apk"
             }
         """.trimIndent()
-        assertTrue(UpdateChecker.parseAndCompare(insecure, 10347, "1.16.1") is UpdateChecker.UpdateCheckResult.Failed)
-        assertTrue(UpdateChecker.parseAndCompare(zeroCode, 10347, "1.16.1") is UpdateChecker.UpdateCheckResult.Failed)
-        assertTrue(UpdateChecker.parseAndCompare("bad-json", 10347, "1.16.1") is UpdateChecker.UpdateCheckResult.Failed)
+        for (raw in listOf(insecure, zeroCode, "bad-json")) {
+            val res = UpdateChecker.parseAndCompare(raw, 10347, "1.16.1")
+            assertTrue(res is UpdateChecker.UpdateCheckResult.Failed)
+            assertEquals(
+                UpdateChecker.FailureReason.INVALID_MANIFEST,
+                (res as UpdateChecker.UpdateCheckResult.Failed).reason
+            )
+        }
     }
 }

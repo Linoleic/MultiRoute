@@ -1515,4 +1515,8 @@
     <string name="update_action_download">下载 APK</string>
     <string name="update_action_changelog">更新日志</string>
     <string name="update_action_later">稍后</string>
+    <string name="update_err_timeout">连接超时，请检查网络或代理</string>
+    <string name="update_err_network">无法连接 GitHub，请检查网络或代理</string>
+    <string name="update_err_http">服务器返回 HTTP %1$s</string>
+    <string name="update_err_manifest">更新信息格式无效</string>
 </resources>
