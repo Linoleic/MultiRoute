@@ -2,6 +2,7 @@ package com.multiroute.ui.main
 
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -40,6 +41,8 @@ import com.multiroute.util.ModuleStatus
 import com.multiroute.util.SocketEvidence
 import com.multiroute.util.SuHelper
 import com.multiroute.util.TransparentProxyDiagnostics
+import com.multiroute.util.UpdateChecker
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun ModuleDiagnosticsPanel(uiState: MainUiState, onProxyUpstream: () -> Unit) {
@@ -898,6 +901,60 @@ internal fun AboutSettingsPanel(uiState: MainUiState, viewModel: MainScreenViewM
     }
     val systemSupportLabel = stringResource(com.multiroute.R.string.ui_system_support)
     val licenseLabel = stringResource(com.multiroute.R.string.ui_open_source_license)
+    val scope = rememberCoroutineScope()
+    var checkingUpdate by remember { mutableStateOf(false) }
+    var availableManifest by remember { mutableStateOf<UpdateChecker.UpdateManifest?>(null) }
+    val upToDateMsg = stringResource(com.multiroute.R.string.update_up_to_date, versionName)
+    val checkFailedFmt = stringResource(com.multiroute.R.string.update_check_failed, "__ERR__")
+
+    availableManifest?.let { manifest ->
+        AlertDialog(
+            onDismissRequest = { availableManifest = null },
+            title = { Text(stringResource(com.multiroute.R.string.update_dialog_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        com.multiroute.R.string.update_dialog_body,
+                        versionName,
+                        manifest.version,
+                        manifest.versionCode
+                    )
+                )
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextButton(onClick = { availableManifest = null }) {
+                        Text(stringResource(com.multiroute.R.string.update_action_later))
+                    }
+                    if (manifest.changelogUrl.isNotEmpty()) {
+                        TextButton(
+                            onClick = {
+                                try {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(manifest.changelogUrl)))
+                                } catch (_: Exception) {
+                                }
+                            }
+                        ) {
+                            Text(stringResource(com.multiroute.R.string.update_action_changelog))
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        availableManifest = null
+                        try {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(manifest.downloadUrl)))
+                        } catch (_: Exception) {
+                        }
+                    }
+                ) {
+                    Text(stringResource(com.multiroute.R.string.update_action_download))
+                }
+            }
+        )
+    }
 
     // 关于卡片
     Card(
@@ -1056,6 +1113,58 @@ internal fun AboutSettingsPanel(uiState: MainUiState, viewModel: MainScreenViewM
                         tint = MaterialTheme.colorScheme.outline,
                         modifier = Modifier.size(18.dp)
                     )
+                }
+            }
+
+            FilledTonalButton(
+                onClick = {
+                    if (checkingUpdate) return@FilledTonalButton
+                    checkingUpdate = true
+                    scope.launch {
+                        val res = UpdateChecker.checkLatest(
+                            currentVersionCode = versionCode.toInt(),
+                            currentVersionName = versionName
+                        )
+                        checkingUpdate = false
+                        when (res) {
+                            is UpdateChecker.UpdateCheckResult.UpdateAvailable -> {
+                                availableManifest = res.manifest
+                            }
+                            is UpdateChecker.UpdateCheckResult.UpToDate -> {
+                                Toast.makeText(
+                                    context,
+                                    upToDateMsg,
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                            is UpdateChecker.UpdateCheckResult.Failed -> {
+                                Toast.makeText(
+                                    context,
+                                    checkFailedFmt.replace("__ERR__", res.message),
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        }
+                    }
+                },
+                enabled = !checkingUpdate,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                if (checkingUpdate) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp
+                    )
+                    Spacer(Modifier.size(8.dp))
+                    Text(stringResource(com.multiroute.R.string.update_checking))
+                } else {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_symbol_refresh),
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.size(8.dp))
+                    Text(stringResource(com.multiroute.R.string.action_check_update))
                 }
             }
         }

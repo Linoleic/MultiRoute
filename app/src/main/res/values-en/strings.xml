@@ -1511,4 +1511,13 @@
     <string name="dual_wifi_tag_selection_temp_disabled">Temporarily disabled</string>
     <string name="dual_wifi_tag_selection_perm_disabled">Permanently disabled</string>
     <string name="dual_wifi_tag_no_internet">No internet expected</string>
+    <string name="action_check_update">Check for Updates</string>
+    <string name="update_checking">Checking for updates…</string>
+    <string name="update_up_to_date">Already on the latest version (%1$s)</string>
+    <string name="update_check_failed">Update check failed: %1$s</string>
+    <string name="update_dialog_title">New Version Available</string>
+    <string name="update_dialog_body">Current: %1$s\nLatest: %2$s (%3$d)</string>
+    <string name="update_action_download">Download APK</string>
+    <string name="update_action_changelog">Changelog</string>
+    <string name="update_action_later">Later</string>
 </resources>
