@@ -5,6 +5,20 @@ Release notes are generated from the matching `## vX.Y.Z` section, verbatim. Kee
 bilingual, Chinese first: the release page is what most users read.
 -->
 
+## v1.16.3-beta.1 - 2026-12-14
+
+**中文**
+
+### 修复
+
+- **修复切换系统默认上网数据卡后副卡通道卡在「等待网络建立」（Issue #13）**：修复 `DualSimDaemon` 在切卡过渡期因旧主卡网络尚未拆除而误判已在线并跳过重连的问题，切卡后固定在 4 秒后触发校验兜底；新增覆盖蜂窝网络的被动拓扑监听以捕获系统默认数据卡变更与旧主网滞后拆除；同时在应用前台刷新双卡状态时增加限频自愈重连（30 秒冷却、单次离线最多 2 次，切卡或恢复在线后立即重置）。
+
+**English**
+
+### Fixed
+
+- **Fixed Secondary SIM Channel Stuck at "Waiting for Network" After Switching Default Data SIM (Issue #13)**: prevents `DualSimDaemon` from skipping recovery when an outgoing old primary network is still tearing down during a DDS handover (scheduling a 4s post-handover check), adds a passive cellular topology monitor to catch default-SIM changes and delayed teardowns, and adds rate-limited foreground recovery (30s cooldown, max 2 attempts per offline episode, reset on DDS switch or recovery).
+
 ## v1.16.2 - 2026-12-13
 
 **中文**
