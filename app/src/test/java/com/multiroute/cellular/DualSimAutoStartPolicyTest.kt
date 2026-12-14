@@ -121,4 +121,139 @@ class DualSimAutoStartPolicyTest {
             DualSimController.parseRearmOutput(listOf("Exception: connection refused"))
         )
     }
+
+    @Test
+    fun postRequestCheckUsesHandoverDelayOnDdsSwitchAndIgnoresAllNetworksFallback() {
+        assertEquals(
+            DualSimRetryPolicy.DDS_HANDOVER_CHECK_DELAY_MS,
+            DualSimRetryPolicy.postRequestCheckDelayMs(
+                defaultDataChanged = true,
+                hasCallbackNetwork = false,
+                rearmAttempt = 0
+            )
+        )
+        assertNull(
+            DualSimRetryPolicy.postRequestCheckDelayMs(
+                defaultDataChanged = true,
+                hasCallbackNetwork = true,
+                rearmAttempt = 0
+            )
+        )
+        assertEquals(
+            DualSimRetryPolicy.rearmDelayMs(2),
+            DualSimRetryPolicy.postRequestCheckDelayMs(
+                defaultDataChanged = false,
+                hasCallbackNetwork = false,
+                rearmAttempt = 2
+            )
+        )
+    }
+
+    @Test
+    fun unchangedTargetsStillScheduleRearmWhenSecondaryIsOffline() {
+        assertTrue(
+            DualSimRetryPolicy.shouldRearmWhenTargetsUnchanged(
+                secondarySubId = 2,
+                hasCallbacks = true,
+                hasSecondaryOnline = false
+            )
+        )
+        assertFalse(
+            DualSimRetryPolicy.shouldRearmWhenTargetsUnchanged(
+                secondarySubId = 2,
+                hasCallbacks = true,
+                hasSecondaryOnline = true
+            )
+        )
+        assertFalse(
+            DualSimRetryPolicy.shouldRearmWhenTargetsUnchanged(
+                secondarySubId = -1,
+                hasCallbacks = true,
+                hasSecondaryOnline = false
+            )
+        )
+        assertFalse(
+            DualSimRetryPolicy.shouldRearmWhenTargetsUnchanged(
+                secondarySubId = 2,
+                hasCallbacks = false,
+                hasSecondaryOnline = false
+            )
+        )
+    }
+
+    @Test
+    fun cellularTopologyDetectsDefaultSwitchAndOfflineNetworkLoss() {
+        assertEquals(
+            DualSimRetryPolicy.TopologyAction.REFRESH_SUBSCRIPTIONS,
+            DualSimRetryPolicy.shouldReactToCellularTopology(
+                currentDefaultSubId = 1,
+                observedDefaultSubId = 2,
+                secondarySubId = 2,
+                isNetworkLost = false,
+                hasSecondaryOnline = true
+            )
+        )
+        assertEquals(
+            DualSimRetryPolicy.TopologyAction.SCHEDULE_REARM,
+            DualSimRetryPolicy.shouldReactToCellularTopology(
+                currentDefaultSubId = 2,
+                observedDefaultSubId = 2,
+                secondarySubId = 1,
+                isNetworkLost = true,
+                hasSecondaryOnline = false
+            )
+        )
+        assertEquals(
+            DualSimRetryPolicy.TopologyAction.NONE,
+            DualSimRetryPolicy.shouldReactToCellularTopology(
+                currentDefaultSubId = 2,
+                observedDefaultSubId = 2,
+                secondarySubId = 1,
+                isNetworkLost = false,
+                hasSecondaryOnline = false
+            )
+        )
+        assertEquals(
+            DualSimRetryPolicy.TopologyAction.NONE,
+            DualSimRetryPolicy.shouldReactToCellularTopology(
+                currentDefaultSubId = 2,
+                observedDefaultSubId = 2,
+                secondarySubId = 1,
+                isNetworkLost = true,
+                hasSecondaryOnline = true
+            )
+        )
+    }
+
+    @Test
+    fun runningDaemonRecoveryGateRateLimitsAndResetsOnDdsSwitchOrRecovery() {
+        var clock = 1_000L
+        val gate = RunningDaemonRecoveryGate(
+            now = { clock },
+            cooldownMs = 30_000L,
+            maxAttemptsPerEpisode = 2
+        )
+
+        // Stopped or single-SIM never triggers
+        assertFalse(gate.shouldTrigger(runningMode = 0, defaultSubId = 1, hasSecondarySim = true, hasSecondaryOnline = false))
+        assertFalse(gate.shouldTrigger(runningMode = 2, defaultSubId = 1, hasSecondarySim = false, hasSecondaryOnline = false))
+
+        // First offline episode: triggers once, then blocked by 30s cooldown
+        assertTrue(gate.shouldTrigger(runningMode = 2, defaultSubId = 1, hasSecondarySim = true, hasSecondaryOnline = false))
+        assertFalse(gate.shouldTrigger(runningMode = 2, defaultSubId = 1, hasSecondarySim = true, hasSecondaryOnline = false))
+
+        clock += 30_000L
+        assertTrue(gate.shouldTrigger(runningMode = 2, defaultSubId = 1, hasSecondarySim = true, hasSecondaryOnline = false))
+
+        // Capped at maxAttemptsPerEpisode = 2 even after cooldown
+        clock += 60_000L
+        assertFalse(gate.shouldTrigger(runningMode = 2, defaultSubId = 1, hasSecondarySim = true, hasSecondaryOnline = false))
+
+        // Switching default SIM resets cooldown & episode cap immediately
+        assertTrue(gate.shouldTrigger(runningMode = 2, defaultSubId = 2, hasSecondarySim = true, hasSecondaryOnline = false))
+
+        // Coming back online resets episode cap for future offline events
+        assertFalse(gate.shouldTrigger(runningMode = 2, defaultSubId = 2, hasSecondarySim = true, hasSecondaryOnline = true))
+        assertTrue(gate.shouldTrigger(runningMode = 2, defaultSubId = 2, hasSecondarySim = true, hasSecondaryOnline = false))
+    }
 }

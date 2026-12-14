@@ -1,8 +1,17 @@
 package com.multiroute.cellular
 
-/** Backoff schedules and event filters for secondary SIM daemon recovery. */
+/** Backoff schedules, topology reactions, and recovery gates for secondary SIM daemon recovery. */
 internal object DualSimRetryPolicy {
     const val CARRIER_CONFIG_DEBOUNCE_MS = 1_500L
+    const val DDS_HANDOVER_CHECK_DELAY_MS = 4_000L
+    const val UI_RECOVERY_COOLDOWN_MS = 30_000L
+    const val MAX_UI_RECOVERY_ATTEMPTS = 2
+
+    enum class TopologyAction {
+        NONE,
+        REFRESH_SUBSCRIPTIONS,
+        SCHEDULE_REARM
+    }
 
     private val REFRESH_RETRY_DELAYS_MS = longArrayOf(3_000L, 5_000L, 10_000L, 20_000L, 30_000L)
     private val REARM_DELAYS_MS = longArrayOf(10_000L, 15_000L, 25_000L, 40_000L, 60_000L)
@@ -21,5 +30,88 @@ internal object DualSimRetryPolicy {
         if (secondarySubId < 0) return true
         if (hasActiveNetwork) return false
         return changedSubId < 0 || changedSubId == secondarySubId
+    }
+
+    /**
+     * Schedules a post-request verification check using only whether the current request
+     * generation has already received `onAvailable`. Ignoring `cm.getAllNetworks()` prevents
+     * an outgoing old primary network during a DDS handover from suppressing recovery.
+     */
+    fun postRequestCheckDelayMs(
+        defaultDataChanged: Boolean,
+        hasCallbackNetwork: Boolean,
+        rearmAttempt: Int
+    ): Long? {
+        if (hasCallbackNetwork) return null
+        return if (defaultDataChanged) DDS_HANDOVER_CHECK_DELAY_MS else rearmDelayMs(rearmAttempt)
+    }
+
+    fun shouldRearmWhenTargetsUnchanged(
+        secondarySubId: Int,
+        hasCallbacks: Boolean,
+        hasSecondaryOnline: Boolean
+    ): Boolean = secondarySubId >= 0 && hasCallbacks && !hasSecondaryOnline
+
+    fun shouldReactToCellularTopology(
+        currentDefaultSubId: Int,
+        observedDefaultSubId: Int,
+        secondarySubId: Int,
+        isNetworkLost: Boolean,
+        hasSecondaryOnline: Boolean
+    ): TopologyAction = when {
+        observedDefaultSubId >= 0 && observedDefaultSubId != currentDefaultSubId ->
+            TopologyAction.REFRESH_SUBSCRIPTIONS
+        isNetworkLost && secondarySubId >= 0 && !hasSecondaryOnline ->
+            TopologyAction.SCHEDULE_REARM
+        else -> TopologyAction.NONE
+    }
+}
+
+/**
+ * Rate-limits foreground/UI-triggered `rearm` calls so a running daemon with an offline
+ * secondary SIM recovers without spamming root shells, while resetting immediately when
+ * the user switches the default data SIM or the secondary network comes online.
+ */
+internal class RunningDaemonRecoveryGate(
+    private val now: () -> Long,
+    private val cooldownMs: Long = DualSimRetryPolicy.UI_RECOVERY_COOLDOWN_MS,
+    private val maxAttemptsPerEpisode: Int = DualSimRetryPolicy.MAX_UI_RECOVERY_ATTEMPTS
+) {
+    private var lastObservedDefaultSubId: Int? = null
+    private var attemptsInEpisode: Int = 0
+    private var lastAttemptAtMs: Long? = null
+
+    @Synchronized
+    fun shouldTrigger(
+        runningMode: Int,
+        defaultSubId: Int?,
+        hasSecondarySim: Boolean,
+        hasSecondaryOnline: Boolean
+    ): Boolean {
+        if (runningMode !in 1..2 || !hasSecondarySim || hasSecondaryOnline) {
+            attemptsInEpisode = 0
+            lastAttemptAtMs = null
+            lastObservedDefaultSubId = defaultSubId
+            return false
+        }
+
+        val ddsSwitched = lastObservedDefaultSubId != null &&
+            defaultSubId != null &&
+            lastObservedDefaultSubId != defaultSubId
+        lastObservedDefaultSubId = defaultSubId
+        if (ddsSwitched) {
+            attemptsInEpisode = 0
+            lastAttemptAtMs = null
+        }
+
+        if (attemptsInEpisode >= maxAttemptsPerEpisode) return false
+
+        val nowMs = now()
+        val lastMs = lastAttemptAtMs
+        if (lastMs != null && nowMs - lastMs < cooldownMs) return false
+
+        attemptsInEpisode++
+        lastAttemptAtMs = nowMs
+        return true
     }
 }

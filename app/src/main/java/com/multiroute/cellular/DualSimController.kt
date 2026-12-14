@@ -1,7 +1,9 @@
 package com.multiroute.cellular
 
 import android.content.Context
+import android.os.SystemClock
 import com.multiroute.data.RouteConfigProvider
+import com.multiroute.util.DiagnosticEventLog
 import com.multiroute.util.SuHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -13,6 +15,7 @@ import kotlinx.coroutines.withContext
 object DualSimController {
     private const val ENTRY = "com.multiroute.cellular.DualSimDaemon"
     private val mutex = Mutex()
+    private val uiRecoveryGate = RunningDaemonRecoveryGate(SystemClock::elapsedRealtime)
     private val linePattern = Regex("^\\s*(\\d+)\\s+\\S*app_process(?:32|64)?\\s+/system/bin\\s+$ENTRY\\s+([12])\\s*$")
 
     internal enum class RearmResult { REARMED, ALREADY_ONLINE, FAILED }
@@ -119,6 +122,28 @@ object DualSimController {
             }
         }
         false
+    }
+
+    suspend fun recoverRunningDaemonIfOffline(
+        context: Context,
+        currentMode: Int,
+        subscriptions: List<CellularSubscription>
+    ): Boolean = withContext(Dispatchers.IO) {
+        val defaultSubId = subscriptions.singleOrNull { it.isDefault }?.subId
+        val hasSecondarySim = subscriptions.size == 2 && subscriptions.count { !it.isDefault } == 1
+        val hasSecondaryOnline = hasSecondaryNetwork(subscriptions)
+        if (!uiRecoveryGate.shouldTrigger(currentMode, defaultSubId, hasSecondarySim, hasSecondaryOnline)) {
+            return@withContext false
+        }
+        DiagnosticEventLog.record(
+            "DualSim",
+            "Running daemon secondary offline (mode=$currentMode, defaultSub=$defaultSubId); triggering rearm"
+        )
+        val rearmed = rearm(context)
+        if (rearmed) {
+            waitForSecondaryNetwork(context, maxPolls = 2, pollDelayMs = 1200L)
+        }
+        rearmed
     }
 
     suspend fun rearm(context: Context): Boolean = withContext(Dispatchers.IO) {

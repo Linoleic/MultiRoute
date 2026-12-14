@@ -48,7 +48,8 @@ public final class DualSimDaemon {
         boolean rearmScheduled = false;
         volatile boolean closed;
         final SubscriptionManager subscriptions;
-        boolean subscriptionListenerRegistered, receiverRegistered;
+        boolean subscriptionListenerRegistered, receiverRegistered, monitorRegistered;
+        ConnectivityManager.NetworkCallback cellularMonitorCallback;
         final Runnable refreshTask = () -> refreshSubscriptions(false);
         final Runnable rearmTask = this::checkAndRearmIfOffline;
         final Runnable carrierConfigRearmTask = this::onCarrierConfigSettle;
@@ -89,6 +90,12 @@ public final class DualSimDaemon {
                 try { context.unregisterReceiver(defaultDataReceiver); }
                 catch (Exception e) { android.util.Log.w("MultiRouteDualSim", "Receiver cleanup failed", e); }
                 receiverRegistered = false;
+            }
+            if (monitorRegistered && cellularMonitorCallback != null) {
+                try { cm.unregisterNetworkCallback(cellularMonitorCallback); }
+                catch (Exception e) { android.util.Log.w("MultiRouteDualSim", "Cellular monitor cleanup failed", e); }
+                monitorRegistered = false;
+                cellularMonitorCallback = null;
             }
             releaseRequests();
         }
@@ -188,10 +195,36 @@ public final class DualSimDaemon {
             if (closed || secondary < 0 || rearmScheduled) return;
             Long delayMs = DualSimRetryPolicy.INSTANCE.rearmDelayMs(rearmAttempt);
             if (delayMs == null) return;
+            scheduleRearmWithDelay(delayMs);
+        }
+        void scheduleRearmWithDelay(long delayMs) {
+            if (closed || secondary < 0 || rearmScheduled) return;
             rearmScheduled = true;
             android.util.Log.i("MultiRouteDualSim",
                     "Scheduling offline rearm check for sub=" + secondary + " in " + delayMs + "ms");
             handler.postDelayed(rearmTask, delayMs);
+        }
+        void onCellularTopologyEvent(boolean isLost) {
+            if (closed) return;
+            int observedDefault = SubscriptionManager.getDefaultDataSubscriptionId();
+            DualSimRetryPolicy.TopologyAction action = DualSimRetryPolicy.INSTANCE.shouldReactToCellularTopology(
+                    primary,
+                    observedDefault,
+                    secondary,
+                    isLost,
+                    hasSecondaryNetworkOnline(secondary)
+            );
+            if (action == DualSimRetryPolicy.TopologyAction.REFRESH_SUBSCRIPTIONS) {
+                android.util.Log.i("MultiRouteDualSim",
+                        "Cellular topology detected default data change (" + primary + " -> " + observedDefault + "); refreshing subscriptions");
+                refreshRetryAttempt = 0;
+                rearmAttempt = 0;
+                scheduleRefresh();
+            } else if (action == DualSimRetryPolicy.TopologyAction.SCHEDULE_REARM) {
+                android.util.Log.i("MultiRouteDualSim",
+                        "Cellular network lost while secondary sub=" + secondary + " is offline; scheduling rearm");
+                scheduleRearmIfNeeded();
+            }
         }
         void start() {
             // Register before the initial read so a concurrent default-data change cannot be missed.
@@ -205,6 +238,27 @@ public final class DualSimDaemon {
                 context.registerReceiver(defaultDataReceiver, filter, null, handler);
             }
             receiverRegistered = true;
+            try {
+                NetworkRequest monitorRequest = new NetworkRequest.Builder()
+                        .addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
+                        .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                        .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)
+                        .build();
+                cellularMonitorCallback = new ConnectivityManager.NetworkCallback() {
+                    @Override public void onAvailable(Network n) {
+                        handler.post(() -> onCellularTopologyEvent(false));
+                    }
+                    @Override public void onLost(Network n) {
+                        handler.post(() -> onCellularTopologyEvent(true));
+                    }
+                };
+                cm.registerNetworkCallback(monitorRequest, cellularMonitorCallback);
+                monitorRegistered = true;
+            } catch (Exception e) {
+                android.util.Log.w("MultiRouteDualSim", "Failed to register cellular topology monitor", e);
+                cellularMonitorCallback = null;
+                monitorRegistered = false;
+            }
             scheduleRefresh();
         }
         void refreshSubscriptions(boolean forceRearm) {
@@ -221,8 +275,20 @@ public final class DualSimDaemon {
                         scheduleRefreshRetry();
                         return;
                     }
-                    if (!callbacks.isEmpty()) return;
+                    if (!callbacks.isEmpty()) {
+                        if (DualSimRetryPolicy.INSTANCE.shouldRearmWhenTargetsUnchanged(
+                                secondary, true, hasSecondaryNetworkOnline(secondary))) {
+                            android.util.Log.i("MultiRouteDualSim",
+                                    "Targets unchanged (secondary=" + secondary + ") but offline; scheduling rearm");
+                            if (!rearmScheduled) {
+                                rearmAttempt = 0;
+                            }
+                            scheduleRearmIfNeeded();
+                        }
+                        return;
+                    }
                 }
+                boolean defaultDataChanged = primary >= 0 && nextPrimary >= 0 && primary != nextPrimary;
                 releaseRequests();
                 primary = nextPrimary; secondary = nextSecondary;
                 android.util.Log.i("MultiRouteDualSim",
@@ -248,8 +314,13 @@ public final class DualSimDaemon {
                     if (!forceRearm) {
                         rearmAttempt = 0;
                     }
-                    if (!hasSecondaryNetworkOnline(secondary)) {
-                        scheduleRearmIfNeeded();
+                    Long checkDelayMs = DualSimRetryPolicy.INSTANCE.postRequestCheckDelayMs(
+                            defaultDataChanged,
+                            !availableNetworks.isEmpty(),
+                            rearmAttempt
+                    );
+                    if (checkDelayMs != null) {
+                        scheduleRearmWithDelay(checkDelayMs);
                     }
                 } else {
                     scheduleRefreshRetry();

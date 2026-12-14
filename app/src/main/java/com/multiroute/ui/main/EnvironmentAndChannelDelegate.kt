@@ -987,7 +987,11 @@ internal class EnvironmentAndChannelDelegate(
         if (cellularControlStateFlow.value.isBusy) return
         try {
             val mode = DualSimController.status()
-            val subscriptions = CellularSubscriptions.read(application)
+            var subscriptions = CellularSubscriptions.read(application)
+            if (DualSimController.recoverRunningDaemonIfOffline(application, mode, subscriptions)) {
+                CellularSubscriptions.invalidate()
+                subscriptions = CellularSubscriptions.read(application)
+            }
             val autoStart = RouteConfigProvider.isSecondaryCellularAutoStartEnabled(application)
             val savedPreferred = RouteConfigProvider.getSecondaryCellularPreferredMode(application)
             val current = cellularControlStateFlow.value
