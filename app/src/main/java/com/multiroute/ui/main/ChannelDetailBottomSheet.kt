@@ -29,6 +29,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.multiroute.R
+import com.multiroute.ui.common.AutoSizeDialogTitle
 import com.multiroute.model.AppItem
 import com.multiroute.model.NetworkChannel
 import com.multiroute.ui.wifi.hotspotBandLabel
@@ -1345,7 +1346,7 @@ internal fun VpnCidrOverrideDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
-            Text(
+            AutoSizeDialogTitle(
                 text = stringResource(R.string.vpn_cidr_override_dialog_title, appLabel),
                 style = MaterialTheme.typography.titleMedium
             )

@@ -29,6 +29,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.multiroute.R
+import com.multiroute.ui.common.AutoSizeDialogTitle
 import com.multiroute.model.AppItem
 import com.multiroute.model.CHANNEL_DEFAULT
 import com.multiroute.model.NetworkChannel
@@ -349,7 +350,7 @@ internal fun ChannelSelectBottomSheet(
     if (pendingGatewayKey != null) {
         AlertDialog(
             onDismissRequest = { if (!gatewayBusy) pendingGatewayKey = null },
-            title = { Text(stringResource(R.string.proxy_gateway_app_outbound_title)) },
+            title = { AutoSizeDialogTitle(stringResource(R.string.proxy_gateway_app_outbound_title)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(

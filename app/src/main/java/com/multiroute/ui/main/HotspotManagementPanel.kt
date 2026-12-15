@@ -1,5 +1,7 @@
 package com.multiroute.ui.main
 
+import com.multiroute.ui.common.AutoSizeDialogTitle
+
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -349,7 +351,7 @@ internal fun HotspotManagementPanel(
         }
         AlertDialog(
             onDismissRequest = { showClearPoliciesDialog = false },
-            title = { Text(stringResource(R.string.hotspot_clear_all_confirm_title)) },
+            title = { AutoSizeDialogTitle(stringResource(R.string.hotspot_clear_all_confirm_title)) },
             text = { Text(stringResource(R.string.hotspot_clear_all_confirm_msg, offlineCount)) },
             confirmButton = {
                 TextButton(
@@ -1310,7 +1312,7 @@ private fun SoftApConfigDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.hotspot_config_dialog_title)) },
+        title = { AutoSizeDialogTitle(stringResource(R.string.hotspot_config_dialog_title)) },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -1727,7 +1729,7 @@ private fun SoftApQrDialog(
     }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.hotspot_qr_dialog_title)) },
+        title = { AutoSizeDialogTitle(stringResource(R.string.hotspot_qr_dialog_title)) },
         text = {
             Column(
                 modifier = Modifier.fillMaxWidth(),

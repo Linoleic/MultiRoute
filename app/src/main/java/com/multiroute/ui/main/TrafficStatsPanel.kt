@@ -1,5 +1,7 @@
 package com.multiroute.ui.main
 
+import com.multiroute.ui.common.AutoSizeDialogTitle
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -471,7 +473,7 @@ internal fun TrafficStatsPanel(
     if (showClearConfirm) {
         AlertDialog(
             onDismissRequest = { showClearConfirm = false },
-            title = { Text(stringResource(R.string.traffic_history_clear_title)) },
+            title = { AutoSizeDialogTitle(stringResource(R.string.traffic_history_clear_title)) },
             text = { Text(stringResource(R.string.traffic_history_clear_msg)) },
             confirmButton = {
                 TextButton(onClick = {

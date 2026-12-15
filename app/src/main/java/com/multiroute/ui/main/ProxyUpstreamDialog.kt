@@ -1,5 +1,7 @@
 package com.multiroute.ui.main
 
+import com.multiroute.ui.common.AutoSizeDialogTitle
+
 import android.app.Activity
 import android.content.ClipData
 import android.content.Intent
@@ -345,7 +347,7 @@ private fun ProxyGatewayMappingDialog(
     var failed by rememberSaveable { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = { if (!state.gatewayBusy) onDismiss() },
-        title = { Text(stringResource(R.string.proxy_gateway_configure)) },
+        title = { AutoSizeDialogTitle(stringResource(R.string.proxy_gateway_configure)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(stringResource(R.string.proxy_gateway_mapping_help))
@@ -618,7 +620,7 @@ private fun ProxyGatewayPreviewDialog(
     val skipped = preview.rows.filter { it.skipReason != null && it != focusedRow }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.proxy_gateway_preview_title, formatLabel)) },
+        title = { AutoSizeDialogTitle(stringResource(R.string.proxy_gateway_preview_title, formatLabel)) },
         text = {
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (focusedApp != null) {
@@ -859,7 +861,7 @@ internal fun ProxyUpstreamDialog(
 
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
-        title = { Text(stringResource(R.string.proxy_upstream_configure)) },
+        title = { AutoSizeDialogTitle(stringResource(R.string.proxy_upstream_configure)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.proxy_upstream_setup), style = MaterialTheme.typography.bodyMedium)
@@ -939,7 +941,7 @@ internal fun ProxyUpstreamDialog(
     if (confirmRemoval) {
         AlertDialog(
             onDismissRequest = { if (!busy) confirmRemoval = false },
-            title = { Text(stringResource(R.string.proxy_upstream_remove)) },
+            title = { AutoSizeDialogTitle(stringResource(R.string.proxy_upstream_remove)) },
             text = { Text(stringResource(R.string.proxy_upstream_remove_message)) },
             dismissButton = { TextButton(onClick = { confirmRemoval = false }, enabled = !busy) { Text(stringResource(android.R.string.cancel)) } },
             confirmButton = {

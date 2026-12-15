@@ -1,5 +1,7 @@
 package com.multiroute.ui.main
 
+import com.multiroute.ui.common.AutoSizeDialogTitle
+
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
@@ -613,7 +615,7 @@ internal fun NetworkSettingsPanel(uiState: MainUiState, viewModel: MainScreenVie
                             AlertDialog(
                                 onDismissRequest = { showProbeUrlDialog = false },
                                 title = {
-                                    Text(text = stringResource(com.multiroute.R.string.settings_failover_probe_url_title))
+                                    AutoSizeDialogTitle(text = stringResource(com.multiroute.R.string.settings_failover_probe_url_title))
                                 },
                                 text = {
                                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -799,7 +801,7 @@ internal fun NetworkSettingsPanel(uiState: MainUiState, viewModel: MainScreenVie
 
                 AlertDialog(
                     onDismissRequest = { showCaptivePortalDialog = false },
-                    title = { Text(stringResource(com.multiroute.R.string.settings_captive_portal_title)) },
+                    title = { AutoSizeDialogTitle(stringResource(com.multiroute.R.string.settings_captive_portal_title)) },
                     text = {
                         Column(
                             modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -854,42 +856,43 @@ internal fun NetworkSettingsPanel(uiState: MainUiState, viewModel: MainScreenVie
                                         MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.45f)
                                     }
                                 ) {
-                                    Row(
+                                    Column(
                                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
                                     ) {
-                                        Column(
-                                            modifier = Modifier.weight(1f),
-                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
                                             Text(
                                                 text = stringResource(labelRes),
                                                 style = MaterialTheme.typography.bodyMedium.copy(
                                                     fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
-                                                )
+                                                ),
+                                                modifier = Modifier.weight(1f)
                                             )
-                                            if (subtitle.isNotBlank()) {
-                                                Text(
-                                                    text = subtitle,
-                                                    style = MaterialTheme.typography.bodySmall.copy(
-                                                        fontSize = 11.5.sp,
-                                                        lineHeight = 15.sp
-                                                    ),
-                                                    color = if (isSelected) {
-                                                        MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.78f)
-                                                    } else {
-                                                        MaterialTheme.colorScheme.outline
-                                                    }
+                                            if (isSelected) {
+                                                Icon(
+                                                    painter = painterResource(R.drawable.ic_symbol_check),
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(18.dp),
+                                                    tint = MaterialTheme.colorScheme.primary
                                                 )
                                             }
                                         }
-                                        if (isSelected) {
-                                            Icon(
-                                                painter = painterResource(R.drawable.ic_symbol_check),
-                                                contentDescription = null,
-                                                modifier = Modifier.size(18.dp),
-                                                tint = MaterialTheme.colorScheme.primary
+                                        if (subtitle.isNotBlank()) {
+                                            Text(
+                                                text = subtitle,
+                                                style = MaterialTheme.typography.bodySmall.copy(
+                                                    fontSize = 11.5.sp,
+                                                    lineHeight = 15.sp
+                                                ),
+                                                color = if (isSelected) {
+                                                    MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.78f)
+                                                } else {
+                                                    MaterialTheme.colorScheme.outline
+                                                }
                                             )
                                         }
                                     }
@@ -1177,7 +1180,7 @@ internal fun RuleActionsMenu(uiState: MainUiState, viewModel: MainScreenViewMode
         AlertDialog(
             onDismissRequest = { showClearDialog = false },
             icon = { Icon(painterResource(R.drawable.ic_symbol_warning), contentDescription = null, tint = MaterialTheme.colorScheme.error) },
-            title = { Text(stringResource(com.multiroute.R.string.ui_confirm_clear_title)) },
+            title = { AutoSizeDialogTitle(stringResource(com.multiroute.R.string.ui_confirm_clear_title)) },
             text = { Text(stringResource(com.multiroute.R.string.ui_clear_rules_desc)) },
             confirmButton = {
                 TextButton(
@@ -1230,7 +1233,7 @@ internal fun AboutSettingsPanel(uiState: MainUiState, viewModel: MainScreenViewM
     availableManifest?.let { manifest ->
         AlertDialog(
             onDismissRequest = { availableManifest = null },
-            title = { Text(stringResource(com.multiroute.R.string.update_dialog_title)) },
+            title = { AutoSizeDialogTitle(stringResource(com.multiroute.R.string.update_dialog_title)) },
             text = {
                 Text(
                     stringResource(
@@ -1648,7 +1651,7 @@ fun ConfigBackupCard(uiState: MainUiState, viewModel: MainScreenViewModel, showT
     if (uiState.showConfigImportConfirm) {
         AlertDialog(
             onDismissRequest = { if (!uiState.isConfigBusy) viewModel.cancelConfigImport() },
-            title = { Text(stringResource(com.multiroute.R.string.config_import_title)) },
+            title = { AutoSizeDialogTitle(stringResource(com.multiroute.R.string.config_import_title)) },
             text = {
                 Column(
                     Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()),

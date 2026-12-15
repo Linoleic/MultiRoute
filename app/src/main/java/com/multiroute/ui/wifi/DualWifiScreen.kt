@@ -1,5 +1,7 @@
 package com.multiroute.ui.wifi
 
+import com.multiroute.ui.common.AutoSizeDialogTitle
+
 import androidx.annotation.DrawableRes
 import com.multiroute.theme.AppMotion
 import androidx.compose.animation.AnimatedContent
@@ -485,7 +487,7 @@ fun DualWifiScreen(
                 viewModel.dismissPasswordDialog()
             },
             title = {
-                Text(
+                AutoSizeDialogTitle(
                     text = "${stringResource(R.string.dual_wifi_dialog_title)}: ${item.ssid}",
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                 )

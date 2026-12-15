@@ -1,5 +1,7 @@
 package com.multiroute.ui.main
 
+import com.multiroute.ui.common.AutoSizeDialogTitle
+
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -613,7 +615,7 @@ internal fun PreferenceChoiceRow(title: String, choices: List<Pair<String, Strin
         colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
         content = { Text(title) }
     )
-    if (show) AlertDialog(onDismissRequest = { show = false }, title = { Text(title) }, text = {
+    if (show) AlertDialog(onDismissRequest = { show = false }, title = { AutoSizeDialogTitle(title) }, text = {
         Column {
             choices.forEach { (value, label) ->
                 Row(Modifier.fillMaxWidth().selectable(selected == value, role = Role.RadioButton,

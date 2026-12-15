@@ -1,5 +1,7 @@
 package com.multiroute.ui.main
 
+import com.multiroute.ui.common.AutoSizeDialogTitle
+
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -543,7 +545,7 @@ fun ScenarioBottomSheet(
     pendingDelete?.let { target ->
         AlertDialog(
             onDismissRequest = { pendingDelete = null },
-            title = { Text(stringResource(com.multiroute.R.string.scenario_delete_confirm_title)) },
+            title = { AutoSizeDialogTitle(stringResource(com.multiroute.R.string.scenario_delete_confirm_title)) },
             text = { Text(stringResource(com.multiroute.R.string.scenario_delete_confirm_body, target.name)) },
             confirmButton = {
                 TextButton(onClick = {
@@ -599,7 +601,7 @@ internal fun computeDragTargetIndex(
 private fun ScenarioModeConfirmation(title: String, message: String, onDismiss: () -> Unit, onConfirm: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(title) },
+        title = { AutoSizeDialogTitle(title) },
         text = { Text(message, Modifier.verticalScroll(rememberScrollState())) },
         confirmButton = {
             TextButton(onClick = onConfirm) { Text(stringResource(com.multiroute.R.string.scenario_confirm_switch)) }
@@ -691,7 +693,7 @@ fun ScenarioSaveDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(titleRes)) },
+        title = { AutoSizeDialogTitle(stringResource(titleRes)) },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),

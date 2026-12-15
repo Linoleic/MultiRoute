@@ -1,5 +1,7 @@
 package com.multiroute.ui.main
 
+import com.multiroute.ui.common.AutoSizeDialogTitle
+
 import android.content.ClipData
 import android.content.Intent
 import android.provider.Settings
@@ -968,7 +970,7 @@ fun WirelessAdbCard(showTitle: Boolean = true) {
 
     if (confirmOff) AlertDialog(
         onDismissRequest = { confirmOff = false },
-        title = { Text(stringResource(R.string.adb_control_off)) },
+        title = { AutoSizeDialogTitle(stringResource(R.string.adb_control_off)) },
         text = { Text(stringResource(R.string.adb_control_off_warning)) },
         confirmButton = {
             TextButton(onClick = {
@@ -986,7 +988,7 @@ fun WirelessAdbCard(showTitle: Boolean = true) {
 
     if (showAddSsidDialog) AlertDialog(
         onDismissRequest = { showAddSsidDialog = false },
-        title = { Text(stringResource(R.string.adb_trusted_add_dialog_title)) },
+        title = { AutoSizeDialogTitle(stringResource(R.string.adb_trusted_add_dialog_title)) },
         text = {
             OutlinedTextField(
                 value = manualSsidText,

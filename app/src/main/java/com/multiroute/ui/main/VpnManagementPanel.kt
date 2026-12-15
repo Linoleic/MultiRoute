@@ -1,5 +1,7 @@
 package com.multiroute.ui.main
 
+import com.multiroute.ui.common.AutoSizeDialogTitle
+
 import android.content.Intent
 import android.content.pm.PackageManager
 import androidx.compose.animation.AnimatedVisibility
@@ -590,7 +592,7 @@ private fun VpnHideAppsPickerDialog(
     }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.settings_vpn_hide_picker_title)) },
+        title = { AutoSizeDialogTitle(stringResource(R.string.settings_vpn_hide_picker_title)) },
         text = {
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -696,7 +698,7 @@ private fun SecondaryVpnAppsPickerDialog(
     var draft by remember(selectedPackages) { mutableStateOf(selectedPackages) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.settings_multi_vpn_picker_title)) },
+        title = { AutoSizeDialogTitle(stringResource(R.string.settings_multi_vpn_picker_title)) },
         text = {
             Column(
                 modifier = Modifier
