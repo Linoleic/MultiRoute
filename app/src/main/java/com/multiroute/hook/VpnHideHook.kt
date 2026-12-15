@@ -47,11 +47,13 @@ internal class VpnHideHook(
         private set
 
     private val installLock = Any()
-    private val configLock = Any()
-    private var cachedConfig = VpnHidePolicy.VpnHideConfig()
-    private var lastConfigCheckMs = -CONFIG_CHECK_INTERVAL_MS
-    private var cachedLastModified = -1L
-    private var cachedLength = -1L
+    private val configSnapshot = CachedFileSnapshot(
+        path = VpnHidePolicy.CONFIG_PATH,
+        defaultValue = VpnHidePolicy.VpnHideConfig(),
+        minStatIntervalMs = CONFIG_CHECK_INTERVAL_MS,
+        nowMs = SystemClock::elapsedRealtime,
+        parse = { VpnHidePolicy.parseConfig(it) }
+    )
     private val uidHideCache = ConcurrentHashMap<Int, Boolean>()
 
     private val inHook = ThreadLocal<Boolean>()
@@ -65,12 +67,8 @@ internal class VpnHideHook(
     private var installedCsClass: Class<*>? = null
 
     fun reloadConfig() {
-        synchronized(configLock) {
-            lastConfigCheckMs = -CONFIG_CHECK_INTERVAL_MS
-            cachedLastModified = -1L
-            cachedLength = -1L
-            uidHideCache.clear()
-        }
+        configSnapshot.read(force = true)
+        uidHideCache.clear()
     }
 
     fun install(loader: ClassLoader) {
@@ -564,32 +562,11 @@ internal class VpnHideHook(
     }
 
     private fun loadConfigIfNeeded(): VpnHidePolicy.VpnHideConfig {
-        val now = SystemClock.elapsedRealtime()
-        if (now - lastConfigCheckMs < CONFIG_CHECK_INTERVAL_MS) {
-            return cachedConfig
+        val result = configSnapshot.read()
+        if (result.changed) {
+            uidHideCache.clear()
         }
-        synchronized(configLock) {
-            val lockedNow = SystemClock.elapsedRealtime()
-            if (lockedNow - lastConfigCheckMs < CONFIG_CHECK_INTERVAL_MS) {
-                return cachedConfig
-            }
-            lastConfigCheckMs = lockedNow
-            val file = File(VpnHidePolicy.CONFIG_PATH)
-            val mtime = if (file.exists()) file.lastModified() else -1L
-            val len = if (file.exists()) file.length() else -1L
-            if (mtime != cachedLastModified || len != cachedLength) {
-                cachedConfig = if (file.exists()) {
-                    runCatching { VpnHidePolicy.parseConfig(file.readText()) }
-                        .getOrDefault(VpnHidePolicy.VpnHideConfig())
-                } else {
-                    VpnHidePolicy.VpnHideConfig()
-                }
-                cachedLastModified = mtime
-                cachedLength = len
-                uidHideCache.clear()
-            }
-            return cachedConfig
-        }
+        return result.value
     }
 
     private fun allAgents(cs: Any): List<Any> =

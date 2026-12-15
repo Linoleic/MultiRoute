@@ -10,7 +10,6 @@ import android.util.Log
 import android.util.Range
 import com.multiroute.util.RouteRuleBuilder
 import io.github.libxposed.api.XposedModule
-import java.io.File
 import java.lang.reflect.Modifier
 import java.util.WeakHashMap
 
@@ -38,6 +37,14 @@ internal class VpnUidRoutingHook(
 
     private val active = WeakHashMap<Any, TrackedVpn>()
     private val bypassingRangesHook = ThreadLocal<Boolean>()
+    private val ruleCacheSnapshot = CachedFileSnapshot(
+        path = RouteRuleBuilder.RULE_CACHE_PATH,
+        defaultValue = "",
+        onError = { logFailure(it) },
+        parse = { it }
+    )
+    @Volatile
+    private var cachedBootCount: Int = -1
     @Volatile
     private var platform: Platform? = null
 
@@ -134,9 +141,18 @@ internal class VpnUidRoutingHook(
     }
 
     fun refresh() {
+        ruleCacheSnapshot.invalidate()
         val api = platform ?: return
         val tracked = synchronized(active) { active.toList() }
         for ((vpn, state) in tracked) schedule(vpn, state, api)
+    }
+
+    private fun resolveBootCount(context: Context): Int {
+        val existing = cachedBootCount
+        if (existing >= 0) return existing
+        val fetched = Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
+        if (fetched >= 0) cachedBootCount = fetched
+        return fetched
     }
 
     private fun refreshOthers(exceptVpn: Any) {
@@ -157,12 +173,11 @@ internal class VpnUidRoutingHook(
     private fun schedule(vpn: Any, state: TrackedVpn, api: Platform) {
         state.handler.post {
             runCatching {
-                val file = File(RouteRuleBuilder.RULE_CACHE_PATH)
                 val secondary = isSecondaryVpn(vpn)
                 val hasOtherOwners = activeVpnOwners.hasAnyOtherActive(vpn)
-                if (!file.isFile && !secondary && !hasOtherOwners && !state.overridden) return@runCatching
-                val published = if (file.isFile) file.readText() else ""
-                synchronized(vpn) { update(vpn, state, api, published, secondary) }
+                val snap = ruleCacheSnapshot.read()
+                if (!snap.exists && !secondary && !hasOtherOwners && !state.overridden) return@runCatching
+                synchronized(vpn) { update(vpn, state, api, snap.value, secondary) }
             }.onFailure { logFailure(it) }
         }
     }
@@ -183,11 +198,11 @@ internal class VpnUidRoutingHook(
         activeVpnOwners.record(vpn, userId, ownerUid, hasActiveInterface = iface != null)
         val secondary = isSecondaryVpn(vpn)
         val otherOwners = activeVpnOwners.otherActiveOwnerUids(vpn, userId)
-        val file = File(RouteRuleBuilder.RULE_CACHE_PATH)
-        if (!file.isFile && !secondary && otherOwners.isEmpty()) return nativeRanges
-        val published = if (file.isFile) file.readText() else ""
+        val snap = ruleCacheSnapshot.read()
+        if (!snap.exists && !secondary && otherOwners.isEmpty()) return nativeRanges
+        val published = snap.value
         val context = api.context.get(vpn) as Context
-        val boot = Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
+        val boot = resolveBootCount(context)
         val allRoutes = EffectiveRouteSnapshot.resolve(published, emptyMap(), boot)
         val vpnPackageRoutes = EffectiveRouteSnapshot.parseVpnPackageTargets(published, boot)
         val ownerPackages = context.packageManager.getPackagesForUid(ownerUid)?.toList().orEmpty()
@@ -259,7 +274,7 @@ internal class VpnUidRoutingHook(
         activeVpnOwners.record(vpn, userId, ownerUid, hasActiveInterface = true)
         val allowed = api.allowed.get(config) as? List<*>
         val denied = api.denied.get(config) as? List<*>
-        val boot = Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
+        val boot = resolveBootCount(context)
         val allRoutes = EffectiveRouteSnapshot.resolve(published, emptyMap(), boot)
         val vpnPackageRoutes = EffectiveRouteSnapshot.parseVpnPackageTargets(published, boot)
         val ownerPackages = context.packageManager.getPackagesForUid(ownerUid)?.toList().orEmpty()

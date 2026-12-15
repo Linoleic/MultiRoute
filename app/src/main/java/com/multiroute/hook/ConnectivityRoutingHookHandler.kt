@@ -57,7 +57,11 @@ internal class ConnectivityRoutingHookHandler(
     @Volatile private var cachedCellularUids: Set<Int> = emptySet()
     @Volatile private var cachedPhysicalPinnedUids: Set<Int> = emptySet()
     @Volatile private var suspendedSimUids: Set<Int> = emptySet()
+    @Volatile private var cachedBootCount: Int = -1
     @Volatile private var isPhysicalPinningHooked: Boolean = false
+    private var lastRuleFileExists: Boolean? = null
+    private var lastRuleFileMtime: Long = -1L
+    private var lastRuleFileLength: Long = -1L
 
     private val networkAgentRegistry = NetworkAgentRegistry()
     private val linkPropertiesFieldCache = ConcurrentHashMap<Class<*>, List<Field>>()
@@ -523,6 +527,16 @@ internal class ConnectivityRoutingHookHandler(
         return null
     }
 
+    private fun resolveBootCount(): Int {
+        val existing = cachedBootCount
+        if (existing >= 0) return existing
+        val fetched = SystemServerEnv.systemContext()?.let {
+            Settings.Global.getInt(it.contentResolver, Settings.Global.BOOT_COUNT, -1)
+        } ?: -1
+        if (fetched >= 0) cachedBootCount = fetched
+        return fetched
+    }
+
     private fun reloadPreferencesCacheIfNeeded() {
         val now = SystemClock.elapsedRealtime()
         if (now - lastPrefCacheTime < PREF_CACHE_TTL_MS) return
@@ -531,9 +545,16 @@ internal class ConnectivityRoutingHookHandler(
             if (lockedNow - lastPrefCacheTime < PREF_CACHE_TTL_MS) return
             try {
                 val file = File(RouteRuleBuilder.RULE_CACHE_PATH)
+                val exists = file.exists()
+                val mtime = if (exists) file.lastModified() else -1L
+                val len = if (exists) file.length() else -1L
+                if (exists && lastRuleFileExists == true && mtime == lastRuleFileMtime && len == lastRuleFileLength) {
+                    lastPrefCacheTime = lockedNow
+                    return
+                }
                 // Never replace an effective scenario/online snapshot with base assignments. A
                 // present but unreadable file is an error, not permission to resurrect base rules.
-                val published = if (file.exists()) file.readText() else null
+                val published = if (exists) file.readText() else null
                 val preferences = if (published == null) {
                     xposed.getRemotePreferences(PREF_NAME).all.mapNotNull { (key, value) ->
                         val uid = key.removePrefix("uid_").toIntOrNull()
@@ -541,14 +562,15 @@ internal class ConnectivityRoutingHookHandler(
                         if (uid != null && iface != null) uid to iface else null
                     }.toMap()
                 } else emptyMap()
-                val bootCount = SystemServerEnv.systemContext()?.let {
-                    Settings.Global.getInt(it.contentResolver, Settings.Global.BOOT_COUNT, -1)
-                } ?: -1
+                val bootCount = resolveBootCount()
                 val routes = EffectiveRouteSnapshot.resolve(published, preferences, bootCount)
                 cachedUidRoutes = routes
                 suspendedSimUids = EffectiveRouteSnapshot.suspendedSimUids(published, bootCount)
                 cachedCellularUids = routes.filterValues { CellularDefaultNetworkPolicy.isCellular(it) }.keys.toSet()
                 cachedPhysicalPinnedUids = routes.filterValues { CellularDefaultNetworkPolicy.isPhysicalPinEligible(it) }.keys.toSet()
+                lastRuleFileExists = exists
+                lastRuleFileMtime = mtime
+                lastRuleFileLength = len
                 lastPrefCacheTime = lockedNow
             } catch (t: Throwable) {
                 lastPrefCacheTime = lockedNow
