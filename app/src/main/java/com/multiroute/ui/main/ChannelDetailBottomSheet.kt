@@ -417,6 +417,14 @@ internal fun ChannelDetailContent(
                                 else com.multiroute.R.string.ui_system_unvalidated
                             )
                         )
+                        if (!channel.isValidated && !channel.isVpn) {
+                            Text(
+                                text = stringResource(com.multiroute.R.string.channel_unvalidated_captive_portal_hint),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 2.dp, bottom = 4.dp)
+                            )
+                        }
                     }
                     if (!channel.isHotspot) {
                         val ctx = LocalContext.current

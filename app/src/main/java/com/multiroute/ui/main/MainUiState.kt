@@ -158,6 +158,8 @@ data class SystemEnvUiState(
     val multiVpnCidrOverrides: Map<String, com.multiroute.util.VpnIntranetPassthroughPolicy.CidrOverrideConfig> = emptyMap(),
     val isVpnHideEnabled: Boolean = false,
     val vpnHidePackages: Set<String> = emptySet(),
+    val captivePortalState: com.multiroute.util.CaptivePortalPolicy.SystemCaptivePortalState =
+        com.multiroute.util.CaptivePortalPolicy.SystemCaptivePortalState(),
     val diagnosticInfo: DiagnosticInfo? = null,
     val transparentProxyDiagnostics: TransparentProxyDiagnostics? = null,
     val isEnvironmentRefreshing: Boolean = false,
@@ -268,6 +270,8 @@ data class MainUiState(
         get() = env.multiVpnCidrOverrides
     val isVpnHideEnabled: Boolean get() = env.isVpnHideEnabled
     val vpnHidePackages: Set<String> get() = env.vpnHidePackages
+    val captivePortalState: com.multiroute.util.CaptivePortalPolicy.SystemCaptivePortalState
+        get() = env.captivePortalState
     val diagnosticInfo: DiagnosticInfo? get() = env.diagnosticInfo
 
     internal fun mayBypassTransparentProxy(channel: NetworkChannel): Boolean =

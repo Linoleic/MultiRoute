@@ -357,6 +357,7 @@ internal class EnvironmentAndChannelDelegate(
                             multiVpnCidrOverrides = RouteConfigProvider.getMultiVpnCidrOverrides(application),
                             isVpnHideEnabled = RouteConfigProvider.isVpnHideEnabled(application),
                             vpnHidePackages = RouteConfigProvider.getVpnHidePackages(application),
+                            captivePortalState = readCaptivePortalState(),
                             diagnosticInfo = diag,
                             environmentRefreshFailed = false
                         )
@@ -421,6 +422,43 @@ internal class EnvironmentAndChannelDelegate(
 
     fun closeLogsDialog() {
         uiStateFlow.update { it.copy(navigation = it.navigation.copy(showLogsDialog = false)) }
+    }
+
+    private fun readCaptivePortalState(): com.multiroute.util.CaptivePortalPolicy.SystemCaptivePortalState {
+        val resolver = application.contentResolver
+        val mode = runCatching { android.provider.Settings.Global.getInt(resolver, "captive_portal_mode", 1) }.getOrDefault(1)
+        val http = runCatching { android.provider.Settings.Global.getString(resolver, "captive_portal_http_url") }.getOrNull().orEmpty()
+        val https = runCatching { android.provider.Settings.Global.getString(resolver, "captive_portal_https_url") }.getOrNull().orEmpty()
+        val fallback = runCatching { android.provider.Settings.Global.getString(resolver, "captive_portal_fallback_url") }.getOrNull().orEmpty()
+        return com.multiroute.util.CaptivePortalPolicy.SystemCaptivePortalState(
+            mode = mode,
+            httpUrl = http,
+            httpsUrl = https,
+            fallbackUrl = fallback
+        )
+    }
+
+    fun applyCaptivePortalPreset(preset: com.multiroute.util.CaptivePortalPolicy.Preset) {
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                SuHelper.executeCommand(com.multiroute.util.CaptivePortalPolicy.buildApplyCommand(preset))
+            }
+            com.multiroute.util.DiagnosticEventLog.record(
+                "CaptivePortal",
+                "Preset=${preset.id} result=${if (ok) "ok" else "failed"}",
+                level = if (ok) "I" else "W"
+            )
+            val updated = readCaptivePortalState()
+            uiStateFlow.update { state ->
+                state.copy(
+                    env = state.env.copy(captivePortalState = updated),
+                    snackBarMessage = application.getString(
+                        if (ok) R.string.settings_captive_portal_applied
+                        else R.string.settings_captive_portal_failed
+                    )
+                )
+            }
+        }
     }
 
     fun testSingleChannel(channel: NetworkChannel) {

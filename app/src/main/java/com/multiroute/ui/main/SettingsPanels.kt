@@ -709,6 +709,126 @@ internal fun NetworkSettingsPanel(uiState: MainUiState, viewModel: MainScreenVie
                     onCheckedChange = { viewModel.toggleChannelHealthAutoProbe() }
                 )
             }
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+
+            var showCaptivePortalDialog by remember { mutableStateOf(false) }
+            val cpState = uiState.captivePortalState
+            val detectedPreset = cpState.detectPreset()
+            val cpSummaryText = when (detectedPreset) {
+                com.multiroute.util.CaptivePortalPolicy.Preset.SYSTEM_DEFAULT ->
+                    stringResource(com.multiroute.R.string.settings_captive_portal_preset_default)
+                com.multiroute.util.CaptivePortalPolicy.Preset.MIUI ->
+                    stringResource(com.multiroute.R.string.settings_captive_portal_preset_miui)
+                com.multiroute.util.CaptivePortalPolicy.Preset.HUAWEI ->
+                    stringResource(com.multiroute.R.string.settings_captive_portal_preset_huawei)
+                com.multiroute.util.CaptivePortalPolicy.Preset.VIVO ->
+                    stringResource(com.multiroute.R.string.settings_captive_portal_preset_vivo)
+                com.multiroute.util.CaptivePortalPolicy.Preset.GOOGLE ->
+                    stringResource(com.multiroute.R.string.settings_captive_portal_preset_google)
+                null -> stringResource(
+                    com.multiroute.R.string.settings_captive_portal_custom,
+                    cpState.summaryUrl().ifBlank { "-" }
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = uiState.isRootGranted) { showCaptivePortalDialog = true }
+                    .padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(
+                        text = stringResource(com.multiroute.R.string.settings_captive_portal_title),
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
+                    )
+                    Text(
+                        text = cpSummaryText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Icon(
+                    painter = painterResource(R.drawable.ic_symbol_chevron_right),
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.outline
+                )
+            }
+
+            if (showCaptivePortalDialog) {
+                AlertDialog(
+                    onDismissRequest = { showCaptivePortalDialog = false },
+                    title = { Text(stringResource(com.multiroute.R.string.settings_captive_portal_title)) },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = stringResource(com.multiroute.R.string.settings_captive_portal_desc),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            com.multiroute.util.CaptivePortalPolicy.Preset.entries.forEach { preset ->
+                                val labelRes = when (preset) {
+                                    com.multiroute.util.CaptivePortalPolicy.Preset.SYSTEM_DEFAULT ->
+                                        com.multiroute.R.string.settings_captive_portal_preset_default
+                                    com.multiroute.util.CaptivePortalPolicy.Preset.MIUI ->
+                                        com.multiroute.R.string.settings_captive_portal_preset_miui
+                                    com.multiroute.util.CaptivePortalPolicy.Preset.HUAWEI ->
+                                        com.multiroute.R.string.settings_captive_portal_preset_huawei
+                                    com.multiroute.util.CaptivePortalPolicy.Preset.VIVO ->
+                                        com.multiroute.R.string.settings_captive_portal_preset_vivo
+                                    com.multiroute.util.CaptivePortalPolicy.Preset.GOOGLE ->
+                                        com.multiroute.R.string.settings_captive_portal_preset_google
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            viewModel.applyCaptivePortalPreset(preset)
+                                            showCaptivePortalDialog = false
+                                        }
+                                        .padding(vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    RadioButton(
+                                        selected = detectedPreset == preset,
+                                        onClick = {
+                                            viewModel.applyCaptivePortalPreset(preset)
+                                            showCaptivePortalDialog = false
+                                        }
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = stringResource(labelRes),
+                                            style = MaterialTheme.typography.bodyMedium
+                                        )
+                                        preset.httpsUrl?.let { url ->
+                                            Text(
+                                                text = url,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontFamily = FontFamily.Monospace,
+                                                color = MaterialTheme.colorScheme.outline,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { showCaptivePortalDialog = false }) {
+                            Text(stringResource(com.multiroute.R.string.ui_close))
+                        }
+                    }
+                )
+            }
         }
     }
 }

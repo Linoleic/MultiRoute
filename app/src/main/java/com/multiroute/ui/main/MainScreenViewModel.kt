@@ -464,6 +464,8 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
 
     fun openLogsDialog() = envDelegate.openLogsDialog()
     fun closeLogsDialog() = envDelegate.closeLogsDialog()
+    fun applyCaptivePortalPreset(preset: com.multiroute.util.CaptivePortalPolicy.Preset) =
+        envDelegate.applyCaptivePortalPreset(preset)
     fun dismissSnackBar() {
         _uiState.update { it.copy(snackBarMessage = null) }
     }
