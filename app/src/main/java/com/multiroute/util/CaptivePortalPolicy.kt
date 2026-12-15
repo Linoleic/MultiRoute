@@ -6,6 +6,24 @@ package com.multiroute.util
  */
 object CaptivePortalPolicy {
     const val SETTINGS_BIN = "/system/bin/settings"
+    const val DEVICE_CONFIG_BIN = "/system/bin/device_config"
+
+    val NETWORK_STACK_PACKAGES = listOf(
+        "com.google.android.networkstack",
+        "com.android.networkstack",
+        "com.google.android.networkstack.inprocess",
+        "com.android.networkstack.inprocess"
+    )
+    val RESOURCE_HTTPS_URL_ARRAYS = listOf("config_captive_portal_https_urls")
+    val RESOURCE_HTTP_URL_ARRAYS = listOf("config_captive_portal_http_urls")
+    val RESOURCE_HTTPS_URL_STRINGS = listOf(
+        "config_captive_portal_https_url",
+        "default_captive_portal_https_url"
+    )
+    val RESOURCE_HTTP_URL_STRINGS = listOf(
+        "config_captive_portal_http_url",
+        "default_captive_portal_http_url"
+    )
 
     enum class Preset(
         val id: String,
@@ -44,9 +62,15 @@ object CaptivePortalPolicy {
         val mode: Int = 1,
         val httpUrl: String = "",
         val httpsUrl: String = "",
-        val fallbackUrl: String = ""
+        val fallbackUrl: String = "",
+        val systemDefaultHttpUrl: String = "",
+        val systemDefaultHttpsUrl: String = ""
     ) {
         fun summaryUrl(): String = httpsUrl.ifBlank { httpUrl }.ifBlank { fallbackUrl }.trim()
+
+        fun effectiveDefaultUrl(): String = systemDefaultHttpsUrl.ifBlank { systemDefaultHttpUrl }.trim()
+
+        fun effectiveUrl(): String = summaryUrl().ifBlank { effectiveDefaultUrl() }
 
         fun detectPreset(): Preset? {
             val http = httpUrl.trim().lowercase()
@@ -66,6 +90,47 @@ object CaptivePortalPolicy {
                 (httpsMatches && noHttpConflict) || (httpMatches && noHttpsConflict)
             }
         }
+    }
+
+    fun normalizeDetectedUrl(raw: String?): String {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty() || trimmed.equals("null", ignoreCase = true)) return ""
+        val lower = trimmed.lowercase()
+        return if (lower.startsWith("http://") || lower.startsWith("https://")) trimmed else ""
+    }
+
+    fun buildReadDeviceConfigCommand(): String =
+        "echo \"https=$($DEVICE_CONFIG_BIN get connectivity captive_portal_https_url 2>/dev/null)\"; " +
+            "echo \"http=$($DEVICE_CONFIG_BIN get connectivity captive_portal_http_url 2>/dev/null)\""
+
+    fun parseDeviceConfigOutput(lines: List<String>): Pair<String, String> {
+        var http = ""
+        var https = ""
+        for (line in lines) {
+            val trimmed = line.trim()
+            when {
+                trimmed.startsWith("https=") -> {
+                    val value = normalizeDetectedUrl(trimmed.removePrefix("https="))
+                    if (value.isNotEmpty()) https = value
+                }
+                trimmed.startsWith("http=") -> {
+                    val value = normalizeDetectedUrl(trimmed.removePrefix("http="))
+                    if (value.isNotEmpty()) http = value
+                }
+            }
+        }
+        return http to https
+    }
+
+    fun resolveSystemDefaultUrls(
+        deviceConfigHttp: String,
+        deviceConfigHttps: String,
+        resourceHttp: String,
+        resourceHttps: String
+    ): Pair<String, String> {
+        val effectiveHttp = normalizeDetectedUrl(deviceConfigHttp).ifBlank { normalizeDetectedUrl(resourceHttp) }
+        val effectiveHttps = normalizeDetectedUrl(deviceConfigHttps).ifBlank { normalizeDetectedUrl(resourceHttps) }
+        return effectiveHttp to effectiveHttps
     }
 
     fun buildApplyCommand(preset: Preset): String {

@@ -59,4 +59,79 @@ class CaptivePortalPolicyTest {
         assertTrue(miuiCmd.contains("/system/bin/settings put global captive_portal_https_url 'https://connect.rom.miui.com/generate_204'"))
         assertTrue(miuiCmd.contains("/system/bin/settings put global captive_portal_fallback_url 'http://connect.rom.miui.com/generate_204'"))
     }
+
+    @Test
+    fun normalizeDetectedUrlValidatesHttpAndHttpsSchemes() {
+        assertEquals(
+            "https://connect.rom.miui.com/generate_204",
+            CaptivePortalPolicy.normalizeDetectedUrl("  https://connect.rom.miui.com/generate_204 ")
+        )
+        assertEquals(
+            "http://connect.rom.miui.com/generate_204",
+            CaptivePortalPolicy.normalizeDetectedUrl("http://connect.rom.miui.com/generate_204")
+        )
+        assertEquals("", CaptivePortalPolicy.normalizeDetectedUrl(null))
+        assertEquals("", CaptivePortalPolicy.normalizeDetectedUrl(""))
+        assertEquals("", CaptivePortalPolicy.normalizeDetectedUrl("null"))
+        assertEquals("", CaptivePortalPolicy.normalizeDetectedUrl("NULL"))
+        assertEquals("", CaptivePortalPolicy.normalizeDetectedUrl("ftp://example.com/204"))
+    }
+
+    @Test
+    fun parseDeviceConfigOutputExtractsHttpAndHttpsIgnoringNull() {
+        val parsed = CaptivePortalPolicy.parseDeviceConfigOutput(
+            listOf(
+                "https=https://connect.rom.miui.com/generate_204",
+                "http=null",
+                "noise=ignored"
+            )
+        )
+        assertEquals("" to "https://connect.rom.miui.com/generate_204", parsed)
+
+        val both = CaptivePortalPolicy.parseDeviceConfigOutput(
+            listOf(
+                "https=https://www.google.com/generate_204",
+                "http=http://connectivitycheck.gstatic.com/generate_204"
+            )
+        )
+        assertEquals(
+            "http://connectivitycheck.gstatic.com/generate_204" to "https://www.google.com/generate_204",
+            both
+        )
+    }
+
+    @Test
+    fun resolveSystemDefaultUrlsPrefersDeviceConfigOverResources() {
+        val resolved = CaptivePortalPolicy.resolveSystemDefaultUrls(
+            deviceConfigHttp = "",
+            deviceConfigHttps = "https://custom.dc/generate_204",
+            resourceHttp = "http://connect.rom.miui.com/generate_204",
+            resourceHttps = "https://connect.rom.miui.com/generate_204"
+        )
+        assertEquals(
+            "http://connect.rom.miui.com/generate_204" to "https://custom.dc/generate_204",
+            resolved
+        )
+    }
+
+    @Test
+    fun effectiveDefaultUrlAndEffectiveUrlFallBackGracefully() {
+        val defaultOnly = CaptivePortalPolicy.SystemCaptivePortalState(
+            systemDefaultHttpUrl = "http://connect.rom.miui.com/generate_204",
+            systemDefaultHttpsUrl = "https://connect.rom.miui.com/generate_204"
+        )
+        assertEquals("https://connect.rom.miui.com/generate_204", defaultOnly.effectiveDefaultUrl())
+        assertEquals("https://connect.rom.miui.com/generate_204", defaultOnly.effectiveUrl())
+
+        val httpOnlyDefault = CaptivePortalPolicy.SystemCaptivePortalState(
+            systemDefaultHttpUrl = "http://connect.rom.miui.com/generate_204"
+        )
+        assertEquals("http://connect.rom.miui.com/generate_204", httpOnlyDefault.effectiveDefaultUrl())
+
+        val overridden = defaultOnly.copy(
+            httpsUrl = "https://wifi.vivo.com.cn/generate_204"
+        )
+        assertEquals("https://connect.rom.miui.com/generate_204", overridden.effectiveDefaultUrl())
+        assertEquals("https://wifi.vivo.com.cn/generate_204", overridden.effectiveUrl())
+    }
 }

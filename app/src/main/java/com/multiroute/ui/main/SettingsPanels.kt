@@ -594,9 +594,7 @@ internal fun NetworkSettingsPanel(uiState: MainUiState, viewModel: MainScreenVie
                                         stringResource(com.multiroute.R.string.settings_failover_probe_url_default)
                                     },
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.outline,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
+                                    color = MaterialTheme.colorScheme.outline
                                 )
                             }
                             Icon(
@@ -626,17 +624,23 @@ internal fun NetworkSettingsPanel(uiState: MainUiState, viewModel: MainScreenVie
                                         )
                                         OutlinedTextField(
                                             value = inputUrl,
-                                            onValueChange = {
-                                                inputUrl = it
+                                            onValueChange = { value ->
+                                                inputUrl = value.replace("\r", "").replace("\n", "")
                                                 showError = false
                                             },
-                                            singleLine = true,
+                                            singleLine = false,
+                                            minLines = 1,
+                                            maxLines = 3,
+                                            textStyle = MaterialTheme.typography.bodySmall.copy(
+                                                fontFamily = FontFamily.Monospace
+                                            ),
                                             isError = showError,
                                             placeholder = {
                                                 Text(
                                                     text = NetworkUtils.PROBE_URL_CLOUDFLARE,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
+                                                    style = MaterialTheme.typography.bodySmall.copy(
+                                                        fontFamily = FontFamily.Monospace
+                                                    )
                                                 )
                                             },
                                             supportingText = if (showError) {
@@ -747,10 +751,17 @@ internal fun NetworkSettingsPanel(uiState: MainUiState, viewModel: MainScreenVie
                     Text(
                         text = cpSummaryText,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        color = MaterialTheme.colorScheme.primary
                     )
+                    val effectiveCpUrl = cpState.effectiveUrl()
+                    if (detectedPreset != null && effectiveCpUrl.isNotBlank()) {
+                        Text(
+                            text = effectiveCpUrl,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.outline
+                        )
+                    }
                 }
                 Icon(
                     painter = painterResource(R.drawable.ic_symbol_chevron_right),
@@ -807,15 +818,32 @@ internal fun NetworkSettingsPanel(uiState: MainUiState, viewModel: MainScreenVie
                                             text = stringResource(labelRes),
                                             style = MaterialTheme.typography.bodyMedium
                                         )
-                                        preset.httpsUrl?.let { url ->
+                                        if (preset == com.multiroute.util.CaptivePortalPolicy.Preset.SYSTEM_DEFAULT) {
+                                            val defaultUrl = cpState.effectiveDefaultUrl()
                                             Text(
-                                                text = url,
+                                                text = if (defaultUrl.isNotBlank()) {
+                                                    stringResource(
+                                                        com.multiroute.R.string.settings_captive_portal_detected_default,
+                                                        defaultUrl
+                                                    )
+                                                } else {
+                                                    stringResource(
+                                                        com.multiroute.R.string.settings_captive_portal_detected_default_unknown
+                                                    )
+                                                },
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontFamily = FontFamily.Monospace,
-                                                color = MaterialTheme.colorScheme.outline,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                                                color = MaterialTheme.colorScheme.outline
                                             )
+                                        } else {
+                                            preset.httpsUrl?.let { url ->
+                                                Text(
+                                                    text = url,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    color = MaterialTheme.colorScheme.outline
+                                                )
+                                            }
                                         }
                                     }
                                 }

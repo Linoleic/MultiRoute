@@ -323,6 +323,9 @@ internal class EnvironmentAndChannelDelegate(
                 if (diag.isRootGranted) {
                     trafficTracker.clearProcCooldown()
                 }
+                val captivePortalState = withContext(Dispatchers.IO) {
+                    readCaptivePortalState(diag.isRootGranted)
+                }
                 val (activeChannels, supportedVpn) = loadActiveChannels()
                 val migrated = withContext(Dispatchers.IO) {
                     SuHelper.migrateLegacyVpnTargets(application, activeChannels)
@@ -357,7 +360,7 @@ internal class EnvironmentAndChannelDelegate(
                             multiVpnCidrOverrides = RouteConfigProvider.getMultiVpnCidrOverrides(application),
                             isVpnHideEnabled = RouteConfigProvider.isVpnHideEnabled(application),
                             vpnHidePackages = RouteConfigProvider.getVpnHidePackages(application),
-                            captivePortalState = readCaptivePortalState(),
+                            captivePortalState = captivePortalState,
                             diagnosticInfo = diag,
                             environmentRefreshFailed = false
                         )
@@ -424,18 +427,105 @@ internal class EnvironmentAndChannelDelegate(
         uiStateFlow.update { it.copy(navigation = it.navigation.copy(showLogsDialog = false)) }
     }
 
-    private fun readCaptivePortalState(): com.multiroute.util.CaptivePortalPolicy.SystemCaptivePortalState {
+    private fun readCaptivePortalState(isRootGranted: Boolean): com.multiroute.util.CaptivePortalPolicy.SystemCaptivePortalState {
         val resolver = application.contentResolver
         val mode = runCatching { android.provider.Settings.Global.getInt(resolver, "captive_portal_mode", 1) }.getOrDefault(1)
         val http = runCatching { android.provider.Settings.Global.getString(resolver, "captive_portal_http_url") }.getOrNull().orEmpty()
         val https = runCatching { android.provider.Settings.Global.getString(resolver, "captive_portal_https_url") }.getOrNull().orEmpty()
         val fallback = runCatching { android.provider.Settings.Global.getString(resolver, "captive_portal_fallback_url") }.getOrNull().orEmpty()
+
+        val (resHttp, resHttps) = readNetworkStackDefaultUrls()
+        val (dcHttp, dcHttps) = if (isRootGranted) {
+            runCatching {
+                val lines = SuHelper.executeShellWithOutput(
+                    com.multiroute.util.CaptivePortalPolicy.buildReadDeviceConfigCommand(),
+                    timeoutSeconds = 3
+                )
+                com.multiroute.util.CaptivePortalPolicy.parseDeviceConfigOutput(lines)
+            }.getOrDefault("" to "")
+        } else {
+            "" to ""
+        }
+        val (defaultHttp, defaultHttps) = com.multiroute.util.CaptivePortalPolicy.resolveSystemDefaultUrls(
+            deviceConfigHttp = dcHttp,
+            deviceConfigHttps = dcHttps,
+            resourceHttp = resHttp,
+            resourceHttps = resHttps
+        )
+
         return com.multiroute.util.CaptivePortalPolicy.SystemCaptivePortalState(
             mode = mode,
             httpUrl = http,
             httpsUrl = https,
-            fallbackUrl = fallback
+            fallbackUrl = fallback,
+            systemDefaultHttpUrl = defaultHttp,
+            systemDefaultHttpsUrl = defaultHttps
         )
+    }
+
+    private fun readNetworkStackDefaultUrls(): Pair<String, String> {
+        val pm = application.packageManager
+        for (pkg in com.multiroute.util.CaptivePortalPolicy.NETWORK_STACK_PACKAGES) {
+            val res = runCatching { pm.getResourcesForApplication(pkg) }.getOrNull() ?: continue
+            val https = readFirstResourceUrl(
+                res = res,
+                pkg = pkg,
+                arrayNames = com.multiroute.util.CaptivePortalPolicy.RESOURCE_HTTPS_URL_ARRAYS,
+                stringNames = com.multiroute.util.CaptivePortalPolicy.RESOURCE_HTTPS_URL_STRINGS
+            )
+            val http = readFirstResourceUrl(
+                res = res,
+                pkg = pkg,
+                arrayNames = com.multiroute.util.CaptivePortalPolicy.RESOURCE_HTTP_URL_ARRAYS,
+                stringNames = com.multiroute.util.CaptivePortalPolicy.RESOURCE_HTTP_URL_STRINGS
+            )
+            if (https.isNotEmpty() || http.isNotEmpty()) {
+                return http to https
+            }
+        }
+        val sysRes = android.content.res.Resources.getSystem()
+        val sysHttps = readFirstResourceUrl(
+            res = sysRes,
+            pkg = "android",
+            arrayNames = emptyList(),
+            stringNames = com.multiroute.util.CaptivePortalPolicy.RESOURCE_HTTPS_URL_STRINGS
+        )
+        val sysHttp = readFirstResourceUrl(
+            res = sysRes,
+            pkg = "android",
+            arrayNames = emptyList(),
+            stringNames = com.multiroute.util.CaptivePortalPolicy.RESOURCE_HTTP_URL_STRINGS
+        )
+        return sysHttp to sysHttps
+    }
+
+    private fun readFirstResourceUrl(
+        res: android.content.res.Resources,
+        pkg: String,
+        arrayNames: List<String>,
+        stringNames: List<String>
+    ): String {
+        for (name in arrayNames) {
+            val id = res.getIdentifier(name, "array", pkg)
+            if (id != 0) {
+                val arr = runCatching { res.getStringArray(id) }.getOrNull()
+                if (arr != null) {
+                    for (item in arr) {
+                        val normalized = com.multiroute.util.CaptivePortalPolicy.normalizeDetectedUrl(item)
+                        if (normalized.isNotEmpty()) return normalized
+                    }
+                }
+            }
+        }
+        for (name in stringNames) {
+            val id = res.getIdentifier(name, "string", pkg)
+            if (id != 0) {
+                val raw = runCatching { res.getString(id) }.getOrNull()
+                val normalized = com.multiroute.util.CaptivePortalPolicy.normalizeDetectedUrl(raw)
+                if (normalized.isNotEmpty()) return normalized
+            }
+        }
+        return ""
     }
 
     fun applyCaptivePortalPreset(preset: com.multiroute.util.CaptivePortalPolicy.Preset) {
@@ -448,7 +538,9 @@ internal class EnvironmentAndChannelDelegate(
                 "Preset=${preset.id} result=${if (ok) "ok" else "failed"}",
                 level = if (ok) "I" else "W"
             )
-            val updated = readCaptivePortalState()
+            val updated = withContext(Dispatchers.IO) {
+                readCaptivePortalState(uiStateFlow.value.isRootGranted)
+            }
             uiStateFlow.update { state ->
                 state.copy(
                     env = state.env.copy(captivePortalState = updated),

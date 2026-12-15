@@ -1522,10 +1522,12 @@
     <string name="settings_captive_portal_title">系统联网验证地址 (Captive Portal)</string>
     <string name="settings_captive_portal_desc">修改系统全局 204 校验地址。开启双卡或双 Wi-Fi 时，若默认验证地址不可达会导致系统判定「未验证」并自动切换默认网络（需 Root）。</string>
     <string name="settings_captive_portal_preset_default">系统默认（清除覆盖）</string>
-    <string name="settings_captive_portal_preset_miui">小米 (connect.rom.miui.com)</string>
-    <string name="settings_captive_portal_preset_huawei">华为 (connectivitycheck.platform.hicloud.com)</string>
-    <string name="settings_captive_portal_preset_vivo">vivo (wifi.vivo.com.cn)</string>
-    <string name="settings_captive_portal_preset_google">Google (www.google.com)</string>
+    <string name="settings_captive_portal_preset_miui">小米</string>
+    <string name="settings_captive_portal_preset_huawei">华为</string>
+    <string name="settings_captive_portal_preset_vivo">vivo</string>
+    <string name="settings_captive_portal_preset_google">Google</string>
+    <string name="settings_captive_portal_detected_default">当前默认：%1$s</string>
+    <string name="settings_captive_portal_detected_default_unknown">未检测到系统内置默认地址</string>
     <string name="settings_captive_portal_custom">自定义：%1$s</string>
     <string name="settings_captive_portal_applied">已应用系统 Captive Portal 地址</string>
     <string name="settings_captive_portal_failed">修改系统 Captive Portal 地址失败，请检查 Root 授权</string>

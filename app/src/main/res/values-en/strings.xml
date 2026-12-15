@@ -1527,10 +1527,12 @@
     <string name="settings_captive_portal_title">System Validation URL (Captive Portal)</string>
     <string name="settings_captive_portal_desc">Changes Android\'s global 204 validation endpoints. On dual-SIM or dual-Wi-Fi setups, an unreachable default probe causes the system to mark links Unvalidated and switch the default network (requires Root).</string>
     <string name="settings_captive_portal_preset_default">System default (clear overrides)</string>
-    <string name="settings_captive_portal_preset_miui">Xiaomi (connect.rom.miui.com)</string>
-    <string name="settings_captive_portal_preset_huawei">Huawei (connectivitycheck.platform.hicloud.com)</string>
-    <string name="settings_captive_portal_preset_vivo">vivo (wifi.vivo.com.cn)</string>
-    <string name="settings_captive_portal_preset_google">Google (www.google.com)</string>
+    <string name="settings_captive_portal_preset_miui">Xiaomi</string>
+    <string name="settings_captive_portal_preset_huawei">Huawei</string>
+    <string name="settings_captive_portal_preset_vivo">vivo</string>
+    <string name="settings_captive_portal_preset_google">Google</string>
+    <string name="settings_captive_portal_detected_default">Detected default: %1$s</string>
+    <string name="settings_captive_portal_detected_default_unknown">Built-in default URL not detected</string>
     <string name="settings_captive_portal_custom">Custom: %1$s</string>
     <string name="settings_captive_portal_applied">Applied system Captive Portal URLs</string>
     <string name="settings_captive_portal_failed">Failed to update Captive Portal URLs; check Root permission</string>
