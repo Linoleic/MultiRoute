@@ -5,6 +5,22 @@ Release notes are generated from the matching `## vX.Y.Z` section, verbatim. Kee
 bilingual, Chinese first: the release page is what most users read.
 -->
 
+## v1.16.3 - 2026-12-15
+
+**中文**
+
+### 修复
+
+- **修复 VPN UID 分流 Hook 导致的 `system_server` 锁序反转死锁与 Watchdog 重启（Issue #14）**：移除 `VpnUidRoutingHook` 持 `Vpn` 锁路径下对 `VpnManagerService.mVpns` 锁的反向获取，改为独立叶锁注册表 `ActiveVpnOwnerRegistry` 跟踪活跃 VPN 宿主 UID 并在对端状态变化时异步刷新，消除频繁切换 VPN / 代理 / 私有 DNS 时触发的 `Vpn ↔ mVpns` 循环死锁，同时完整保留单副 VPN 与主/副双 VPN 共存防环路行为。
+- **修复切换系统默认上网数据卡后副卡通道卡在「等待网络建立」（Issue #13）**：修复 `DualSimDaemon` 在切卡过渡期因旧主卡网络尚未拆除而误判已在线并跳过重连的问题（切卡后 4 秒固定校验兜底），新增蜂窝网络被动拓扑监听与前台限频自愈重连。
+
+**English**
+
+### Fixed
+
+- **Fixed `system_server` Watchdog Deadlock from `Vpn` ↔ `mVpns` Lock-Order Inversion (Issue #14)**: removes `synchronized(mVpns)` lookups from `Vpn`-locked paths in `VpnUidRoutingHook` and replaces them with a dedicated leaf-lock `ActiveVpnOwnerRegistry` that tracks active VPN owner UIDs and refreshes peers asynchronously, eliminating circular deadlocks during frequent VPN / proxy / Private DNS switches while preserving standalone secondary VPN and multi-VPN anti-loop behavior.
+- **Fixed Secondary SIM Channel Stuck at "Waiting for Network" After Switching Default Data SIM (Issue #13)**: prevents `DualSimDaemon` from skipping recovery when an outgoing old primary network is still tearing down (4s post-handover check), and adds a passive cellular topology monitor plus rate-limited foreground recovery.
+
 ## v1.16.3-beta.1 - 2026-12-14
 
 **中文**
