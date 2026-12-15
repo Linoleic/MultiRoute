@@ -31,7 +31,9 @@ import androidx.compose.ui.unit.dp
 import com.multiroute.R
 import com.multiroute.ui.common.AutoSizeDialogTitle
 import com.multiroute.model.AppItem
+import com.multiroute.model.ChannelEgressDetail
 import com.multiroute.model.NetworkChannel
+import com.multiroute.ui.common.EgressDetailView
 import com.multiroute.ui.wifi.hotspotBandLabel
 import com.multiroute.util.ChannelDnsDiagnosticResult
 import com.multiroute.util.ChannelHealthStatus
@@ -57,6 +59,7 @@ internal fun ChannelDetailBottomSheet(
     scenario: ScenarioUiState,
     routedApps: List<AppItem>,
     testResult: String?,
+    egressDetail: ChannelEgressDetail? = null,
     isTestingSingle: Boolean,
     trafficFlow: StateFlow<Map<String, ChannelTrafficStats>>? = null,
     healthStatus: ChannelHealthStatus? = null,
@@ -147,6 +150,7 @@ internal fun ChannelDetailContent(
     scenario: ScenarioUiState,
     routedApps: List<AppItem>,
     testResult: String?,
+    egressDetail: ChannelEgressDetail? = null,
     isTestingSingle: Boolean,
     trafficFlow: StateFlow<Map<String, ChannelTrafficStats>>? = null,
     healthStatus: ChannelHealthStatus? = null,
@@ -845,7 +849,20 @@ internal fun ChannelDetailContent(
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
                         }
 
-                        if (testResult != null) {
+                        if (egressDetail != null && !egressDetail.isAllFailed && !egressDetail.isHotspotInfo) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = Color(0xFFE8F5E9),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                EgressDetailView(
+                                    detail = egressDetail,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    contentColor = Color(0xFF1B5E20),
+                                    secondaryColor = Color(0xFF2E7D32)
+                                )
+                            }
+                        } else if (testResult != null) {
                             val isFailed = NetworkUtils.isFailure(testResult)
                             Surface(
                                 shape = RoundedCornerShape(8.dp),

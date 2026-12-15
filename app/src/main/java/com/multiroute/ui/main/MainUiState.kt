@@ -3,6 +3,7 @@ package com.multiroute.ui.main
 import com.multiroute.cellular.CellularSubscription
 import com.multiroute.data.ConfigTransfer
 import com.multiroute.model.AppItem
+import com.multiroute.model.ChannelEgressDetail
 import com.multiroute.model.NetworkChannel
 import com.multiroute.model.ScenarioProfile
 import com.multiroute.model.ScenarioTrigger
@@ -87,6 +88,7 @@ data class ChannelProbeUiState(
     val channels: List<NetworkChannel> = emptyList(),
     val supportedAndroidVpn: NetworkChannel? = null,
     val testResults: Map<String, String> = emptyMap(),
+    val egressDetails: Map<String, ChannelEgressDetail> = emptyMap(),
     val isTesting: Boolean = false,
     val isTestingSingleChannel: Boolean = false,
     val isProbingHealth: Boolean = false,
@@ -210,6 +212,7 @@ data class MainUiState(
     val channels: List<NetworkChannel> get() = channelProbe.channels
     val supportedAndroidVpn: NetworkChannel? get() = channelProbe.supportedAndroidVpn
     val testResults: Map<String, String> get() = channelProbe.testResults
+    val egressDetails: Map<String, ChannelEgressDetail> get() = channelProbe.egressDetails
     val isTesting: Boolean get() = channelProbe.isTesting
     val isTestingSingleChannel: Boolean get() = channelProbe.isTestingSingleChannel
     val isProbingHealth: Boolean get() = channelProbe.isProbingHealth

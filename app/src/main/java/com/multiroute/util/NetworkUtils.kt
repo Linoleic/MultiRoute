@@ -9,6 +9,8 @@ import android.os.Build
 import com.multiroute.cellular.CellularSubscriptions
 import com.multiroute.cellular.subscriptionForNetwork
 import com.multiroute.data.TestServerManager
+import com.multiroute.model.ChannelEgressDetail
+import com.multiroute.model.EgressStackResult
 import com.multiroute.model.NetworkChannel
 import com.multiroute.model.TestServerConfig
 import kotlinx.coroutines.Dispatchers
@@ -638,45 +640,48 @@ object NetworkUtils {
         )
     }
 
-    /**
-     * Parses the response from public IP query servers (ipip, cip.cc, ipify, ifconfig, json, custom).
-     */
-    fun parseServerResponse(url: String, rawBody: String): String {
-        val trimmed = rawBody.trim()
-        if (trimmed.isEmpty()) return ERR_EMPTY_BODY
+    data class ParsedEgressFields(
+        val ip: String,
+        val location: String = "",
+        val asnOrg: String = ""
+    )
 
-        // 1. myip.ipip.net 格式
+    fun parseStructuredEgressResponse(url: String, rawBody: String): ParsedEgressFields? {
+        val trimmed = rawBody.trim()
+        if (trimmed.isEmpty()) return null
+
+        // 1. myip.ipip.net
         if (trimmed.contains("当前 IP：")) {
             val ip = trimmed.substringAfter("当前 IP：", "").substringBefore(" ").trim()
             val loc = trimmed.substringAfter("来自于：", "").trim()
-            return if (ip.isNotEmpty() && loc.isNotEmpty()) "$ip ($loc)" else trimmed
+            if (ip.isNotEmpty()) return ParsedEgressFields(ip = ip, location = loc)
         }
 
-        // 2. cip.cc 格式
+        // 2. cip.cc
         if (trimmed.contains("IP\t:") || trimmed.contains("IP :") || trimmed.contains("IP:")) {
             val lines = trimmed.lines()
             val ip = lines.firstOrNull { it.contains("IP") }?.substringAfter(":")?.trim()
-            val addr = lines.firstOrNull { it.contains("地址") }?.substringAfter(":")?.trim()
-            val isp = lines.firstOrNull { it.contains("数据二") }?.substringAfter(":")?.trim()
-            val loc = listOfNotNull(addr?.takeIf { it.isNotEmpty() }, isp?.takeIf { it.isNotEmpty() }).joinToString(" · ")
-            return if (!ip.isNullOrEmpty()) {
-                if (loc.isNotEmpty()) "$ip ($loc)" else ip
-            } else trimmed
-        }
-
-        // 3. JSON 格式: ip.sb / ipinfo.io / {"ip":"..."} 等
-        if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
-            val ip = extractJsonString(trimmed, "ip", "origin", "query", "client_ip")
-            if (ip != null) {
-                val country = extractJsonString(trimmed, "country", "country_code")
-                val city = extractJsonString(trimmed, "city")?.takeUnless { it.equals(country, ignoreCase = true) }
-                val org = extractJsonString(trimmed, "isp", "organization", "org")
-                val location = listOfNotNull(country, city, org).joinToString(" · ")
-                return if (location.isNotEmpty()) "$ip ($location)" else ip
+            val addr = lines.firstOrNull { it.contains("地址") }?.substringAfter(":")?.trim().orEmpty()
+            val isp = lines.firstOrNull { it.contains("数据二") }?.substringAfter(":")?.trim().orEmpty()
+            if (!ip.isNullOrEmpty()) {
+                return ParsedEgressFields(ip = ip, location = addr, asnOrg = isp)
             }
         }
 
-        // 4. Cloudflare cdn-cgi/trace 格式: key=value 按行分布
+        // 3. JSON: ipwho.is / ip.sb / ipinfo.io / generic
+        if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+            val ip = extractJsonString(trimmed, "ip", "origin", "query", "client_ip")
+            if (ip != null) {
+                val country = extractJsonString(trimmed, "country", "country_code").orEmpty()
+                val city = extractJsonString(trimmed, "city")
+                    ?.takeUnless { it.equals(country, ignoreCase = true) }.orEmpty()
+                val loc = listOf(country, city).filter { it.isNotEmpty() }.joinToString(" · ")
+                val org = extractJsonString(trimmed, "isp", "asn_organization", "organization", "org").orEmpty()
+                return ParsedEgressFields(ip = ip, location = loc, asnOrg = org)
+            }
+        }
+
+        // 4. Cloudflare cdn-cgi/trace
         if (trimmed.contains("ip=") && trimmed.contains("loc=")) {
             val traceFields = trimmed.lines().mapNotNull { line ->
                 val idx = line.indexOf('=')
@@ -684,34 +689,46 @@ object NetworkUtils {
             }.toMap()
             val ip = traceFields["ip"]?.takeIf { it.isNotEmpty() }
             if (ip != null) {
-                val loc = traceFields["loc"]?.takeIf { it.isNotEmpty() && !it.equals("XX", ignoreCase = true) }
-                return if (loc != null) "$ip ($loc)" else ip
+                val loc = traceFields["loc"]?.takeIf { it.isNotEmpty() && !it.equals("XX", ignoreCase = true) }.orEmpty()
+                val colo = traceFields["colo"]?.takeIf { it.isNotEmpty() }?.let { "CF $it" }.orEmpty()
+                return ParsedEgressFields(ip = ip, location = loc, asnOrg = colo)
             }
         }
 
-        // 4. 单行纯 IP 或简短文本
-        val lines = trimmed.lines().map { it.trim() }.filter { it.isNotEmpty() }
-        if (lines.size == 1 && lines[0].length <= 80) {
-            return lines[0]
-        }
-
-        // 5. 正则提取 IPv4 地址
         val ipRegex = Regex("""\b(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\b""")
-        val match = ipRegex.find(trimmed)
-        if (match != null) {
-            return match.value
+        val ipv4Match = ipRegex.find(trimmed)
+        if (ipv4Match != null) {
+            return ParsedEgressFields(ip = ipv4Match.value)
         }
 
-        // 5b. 正则提取 IPv6 地址（避开时间戳、MAC 等短冒号串与孤立 "::"）
         val ipv6CandidateRegex = Regex("""(?<![0-9a-fA-F:])([0-9a-fA-F:]{2,39})(?![0-9a-fA-F:])""")
         val ipv6Match = ipv6CandidateRegex.findAll(trimmed)
             .map { it.groupValues[1] }
             .firstOrNull { isValidIpv6Literal(it) }
         if (ipv6Match != null) {
-            return ipv6Match
+            return ParsedEgressFields(ip = ipv6Match)
         }
+        return null
+    }
 
-        // 6. 截取前 80 字符作为结果
+    /**
+     * Parses the response from public IP query servers (ipip, cip.cc, ipify, ifconfig, json, custom).
+     */
+    fun parseServerResponse(url: String, rawBody: String): String {
+        val trimmed = rawBody.trim()
+        if (trimmed.isEmpty()) return ERR_EMPTY_BODY
+        val structured = parseStructuredEgressResponse(url, trimmed)
+        if (structured != null) {
+            val suffix = listOf(structured.location, structured.asnOrg)
+                .filter { it.isNotEmpty() }
+                .distinct()
+                .joinToString(" · ")
+            return if (suffix.isNotEmpty()) "${structured.ip} ($suffix)" else structured.ip
+        }
+        val lines = trimmed.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        if (lines.size == 1 && lines[0].length <= 80) {
+            return lines[0]
+        }
         return trimmed.take(80)
     }
 
@@ -740,13 +757,16 @@ object NetworkUtils {
     }
 
     private fun extractJsonString(json: String, vararg keys: String): String? {
-        val pattern = keys.joinToString("|") { Regex.escape(it) }
-        val match = Regex(""""(?:$pattern)"\s*:\s*"((?:\\.|[^"\\])*)"""").find(json) ?: return null
-        return match.groupValues[1]
-            .replace("\\/", "/")
-            .replace("\\\"", "\"")
-            .trim()
-            .takeIf { it.isNotEmpty() }
+        for (key in keys) {
+            val escapedKey = Regex.escape(key)
+            val match = Regex(""""$escapedKey"\s*:\s*"((?:\\.|[^"\\])*)"""").find(json) ?: continue
+            val value = match.groupValues[1]
+                .replace("\\/", "/")
+                .replace("\\\"", "\"")
+                .trim()
+            if (value.isNotEmpty()) return value
+        }
+        return null
     }
 
     data class InternetProbeResult(
@@ -1087,6 +1107,58 @@ object NetworkUtils {
         }.awaitAll().toMap()
     }
 
+    internal fun hasGlobalIpv6Address(
+        allIpAddresses: List<String>,
+        isVpn: Boolean = false,
+        vpnHasDefaultRoute: Boolean = false
+    ): Boolean = allIpAddresses.any { raw ->
+        val ip = raw.substringBefore('%').trim().lowercase()
+        if (':' !in ip) return@any false
+        if (ip == "::" || ip == "::1") return@any false
+        if (ip.startsWith("fe8") || ip.startsWith("fe9") || ip.startsWith("fea") || ip.startsWith("feb")) {
+            return@any false
+        }
+        if ((ip.startsWith("fc") || ip.startsWith("fd")) && !(isVpn && vpnHasDefaultRoute)) {
+            return@any false
+        }
+        true
+    }
+
+    /**
+     * Tests public internet connectivity on a single specific network channel, returning structured
+     * dual-stack IPv4/IPv6 egress details.
+     */
+    @Suppress("DEPRECATION")
+    suspend fun testSingleChannelEgress(
+        context: Context,
+        channel: NetworkChannel,
+        config: TestServerConfig? = null
+    ): ChannelEgressDetail = withContext(Dispatchers.IO) {
+        if (channel.isHotspot) {
+            return@withContext ChannelEgressDetail(isHotspotInfo = true)
+        }
+        val serverConfig = config ?: TestServerManager.getConfig(context)
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val targetNetwork = cm.allNetworks.firstOrNull { net ->
+            cm.getLinkProperties(net)?.interfaceName == channel.interfaceName
+        }
+        if (targetNetwork == null) {
+            ChannelEgressDetail(ipv4Error = ERR_IFACE_OFFLINE)
+        } else {
+            val hasV6 = hasGlobalIpv6Address(
+                allIpAddresses = channel.allIpAddresses,
+                isVpn = channel.isVpn,
+                vpnHasDefaultRoute = channel.vpnHasDefaultRoute
+            )
+            fetchDualStackEgressViaNetwork(
+                network = targetNetwork,
+                config = serverConfig,
+                isVpn = channel.isVpn,
+                hasGlobalIpv6 = hasV6
+            )
+        }
+    }
+
     /**
      * Tests public internet connectivity on a single specific network channel.
      */
@@ -1095,22 +1167,7 @@ object NetworkUtils {
         context: Context,
         channel: NetworkChannel,
         config: TestServerConfig? = null
-    ): String = withContext(Dispatchers.IO) {
-        if (channel.isHotspot) {
-            return@withContext INFO_HOTSPOT_DOWNLINK
-        }
-        val serverConfig = config ?: TestServerManager.getConfig(context)
-        val customProbeUrl = resolveActiveAppProbeUrl(context)
-        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        val targetNetwork = cm.allNetworks.firstOrNull { net ->
-            cm.getLinkProperties(net)?.interfaceName == channel.interfaceName
-        }
-        if (targetNetwork == null) {
-            ERR_IFACE_OFFLINE
-        } else {
-            fetchPublicIpViaNetwork(targetNetwork, serverConfig, isVpn = channel.isVpn)
-        }
-    }
+    ): String = testSingleChannelEgress(context, channel, config).toLegacySummaryString()
 
     /**
      * Concurrently tests public internet connectivity on all dynamically detected channels,
@@ -1122,6 +1179,7 @@ object NetworkUtils {
         channels: List<NetworkChannel>,
         config: TestServerConfig? = null,
         onChannelResult: (channelId: String, result: String) -> Unit = { _, _ -> },
+        onChannelDetail: (channelId: String, detail: ChannelEgressDetail) -> Unit = { _, _ -> },
         onChannelHealth: (channelId: String, interfaceName: String, result: InternetProbeResult) -> Unit = { _, _, _ -> }
     ): Map<String, String> = withContext(Dispatchers.IO) {
         val serverConfig = config ?: TestServerManager.getConfig(context)
@@ -1140,25 +1198,41 @@ object NetworkUtils {
         val deferredList = channels.map { channel ->
             async {
                 if (channel.isHotspot) {
+                    val hotspotDetail = ChannelEgressDetail(isHotspotInfo = true)
+                    onChannelDetail(channel.id, hotspotDetail)
                     onChannelResult(channel.id, INFO_HOTSPOT_DOWNLINK)
                     channel.id to INFO_HOTSPOT_DOWNLINK
                 } else {
                     val net = ifaceToNetworkMap[channel.interfaceName]
                     if (net == null) {
+                        val offlineDetail = ChannelEgressDetail(ipv4Error = ERR_IFACE_OFFLINE)
                         onChannelHealth(channel.id, channel.interfaceName, InternetProbeResult(false, null))
+                        onChannelDetail(channel.id, offlineDetail)
                         onChannelResult(channel.id, ERR_IFACE_OFFLINE)
                         channel.id to ERR_IFACE_OFFLINE
                     } else {
                         coroutineScope {
                             val healthDeferred = async { probeNetworkRtt(net, customUrl = customProbeUrl, stabilizeRtt = true) }
+                            val hasV6 = hasGlobalIpv6Address(
+                                allIpAddresses = channel.allIpAddresses,
+                                isVpn = channel.isVpn,
+                                vpnHasDefaultRoute = channel.vpnHasDefaultRoute
+                            )
                             val egressDeferred = async {
-                                fetchPublicIpViaNetwork(net, serverConfig, isVpn = channel.isVpn)
+                                fetchDualStackEgressViaNetwork(
+                                    network = net,
+                                    config = serverConfig,
+                                    isVpn = channel.isVpn,
+                                    hasGlobalIpv6 = hasV6
+                                )
                             }
                             val healthResult = healthDeferred.await()
                             if (healthResult.reachable) {
                                 onChannelHealth(channel.id, channel.interfaceName, healthResult)
                             }
-                            val egressResult = egressDeferred.await()
+                            val egressDetail = egressDeferred.await()
+                            val egressResult = egressDetail.toLegacySummaryString()
+                            onChannelDetail(channel.id, egressDetail)
                             onChannelResult(channel.id, egressResult)
                             if (!healthResult.reachable && isFailure(egressResult)) {
                                 onChannelHealth(channel.id, channel.interfaceName, healthResult)
@@ -1368,21 +1442,84 @@ object NetworkUtils {
         (if (isVpn) TestServerConfig.OVERSEAS_FALLBACK_URLS else TestServerConfig.DOMESTIC_FALLBACK_URLS)
             .filter { it != targetUrl }
 
-    private fun fetchPublicIpViaNetwork(network: Network, config: TestServerConfig, isVpn: Boolean = false): String {
+    private suspend fun fetchDualStackEgressViaNetwork(
+        network: Network,
+        config: TestServerConfig,
+        isVpn: Boolean,
+        hasGlobalIpv6: Boolean
+    ): ChannelEgressDetail = coroutineScope {
         val effectiveConfig = config.effectiveForChannel(isVpn)
-        val targetUrl = effectiveConfig.activeUrl
-        val isCustom = effectiveConfig.isCustom
+        val preset = if (!effectiveConfig.isCustom) TestServerConfig.presetById(effectiveConfig.selectedPresetId) else null
+        val primaryUrl = preset?.ipv4Url ?: effectiveConfig.activeUrl
+
+        val primaryDeferred = async {
+            fetchSingleStackViaNetwork(
+                network = network,
+                primaryUrl = primaryUrl,
+                isCustom = effectiveConfig.isCustom,
+                fallbackUrls = if (effectiveConfig.isCustom) emptyList() else fallbackUrlsForChannel(primaryUrl, isVpn)
+            )
+        }
+        val ipv6Deferred = if (hasGlobalIpv6 && !effectiveConfig.isCustom) {
+            val v6Candidates = buildList {
+                preset?.ipv6Url?.let { add(it) }
+                val pool = if (preset?.isDomestic == true && !isVpn) {
+                    TestServerConfig.DOMESTIC_IPV6_URLS
+                } else {
+                    TestServerConfig.OVERSEAS_IPV6_URLS
+                }
+                pool.forEach { if (it !in this) add(it) }
+            }
+            async {
+                val firstUrl = v6Candidates.firstOrNull() ?: return@async (null to ERR_TIMEOUT)
+                fetchSingleStackViaNetwork(
+                    network = network,
+                    primaryUrl = firstUrl,
+                    isCustom = false,
+                    fallbackUrls = v6Candidates.drop(1)
+                )
+            }
+        } else null
+
+        val (primaryStack, primaryErr) = primaryDeferred.await()
+        val v6Pair = ipv6Deferred?.await()
+        val primaryIsIpv6 = primaryStack != null && isValidIpv6Literal(primaryStack.ip)
+
+        if (primaryIsIpv6) {
+            ChannelEgressDetail(
+                ipv4 = null,
+                ipv6 = primaryStack,
+                ipv4Error = null,
+                ipv6Error = null,
+                hasLocalIpv6 = true
+            )
+        } else {
+            ChannelEgressDetail(
+                ipv4 = primaryStack,
+                ipv6 = v6Pair?.first,
+                ipv4Error = primaryErr,
+                ipv6Error = v6Pair?.second,
+                hasLocalIpv6 = hasGlobalIpv6
+            )
+        }
+    }
+
+    private fun fetchSingleStackViaNetwork(
+        network: Network,
+        primaryUrl: String,
+        isCustom: Boolean,
+        fallbackUrls: List<String>
+    ): Pair<EgressStackResult?, String?> {
         val hardTimeoutMs = if (isCustom) EGRESS_CUSTOM_HARD_TIMEOUT_MS else EGRESS_CHANNEL_HARD_TIMEOUT_MS
         val deadlineNs = System.nanoTime() + hardTimeoutMs * 1_000_000L
 
-        // 1. 优先使用用户配置的主测试节点
         var primaryConn: HttpURLConnection? = null
         try {
-            val url = URL(targetUrl)
+            val url = URL(primaryUrl)
             val dnsTimeout = boundedStepTimeoutMs(deadlineNs, EGRESS_DNS_TIMEOUT_MS.toInt()).toLong()
             val resolved = resolveHostWithTimeout(network, url.host, dnsTimeout)
             if (resolved == null) {
-                if (isCustom) return ERR_CUSTOM_CONNECT + "DNS timeout"
+                if (isCustom) return null to (ERR_CUSTOM_CONNECT + "DNS timeout")
             } else {
                 val connectTimeout = boundedStepTimeoutMs(deadlineNs, EGRESS_PRIMARY_CONNECT_TIMEOUT_MS)
                 val readTimeout = boundedStepTimeoutMs(deadlineNs, EGRESS_PRIMARY_READ_TIMEOUT_MS)
@@ -1398,33 +1535,33 @@ object NetworkUtils {
                     val code = primaryConn.responseCode
                     if (code == 200) {
                         val text = primaryConn.inputStream.bufferedReader().use { it.readText() }
-                        val parsed = parseServerResponse(targetUrl, text)
-                        if (parsed.isNotEmpty()) {
+                        val parsed = parseStructuredEgressResponse(primaryUrl, text)
+                        if (parsed != null) {
                             val elapsedMs = ((System.nanoTime() - startedNs) / 1_000_000L).coerceAtLeast(1L)
-                            return formatEgressResult(parsed, elapsedMs)
+                            return EgressStackResult(
+                                ip = parsed.ip,
+                                location = parsed.location,
+                                asnOrg = parsed.asnOrg,
+                                latencyMs = elapsedMs,
+                                serverName = TestServerConfig.serverShortLabelForUrl(primaryUrl),
+                                usedFallback = false
+                            ) to null
                         }
                     } else if (isCustom) {
-                        return ERR_CUSTOM_HTTP + code
+                        return null to (ERR_CUSTOM_HTTP + code)
                     }
                 }
             }
         } catch (e: NoRouteToHostException) {
-            if (isCustom) {
-                return ERR_CUSTOM_CONNECT + (e.localizedMessage ?: e.message ?: "")
-            }
-            return ERR_TIMEOUT
+            if (isCustom) return null to (ERR_CUSTOM_CONNECT + (e.localizedMessage ?: e.message ?: ""))
+            return null to ERR_TIMEOUT
         } catch (e: Exception) {
-            if (isCustom) {
-                return ERR_CUSTOM_CONNECT + (e.localizedMessage ?: e.message ?: "")
-            }
+            if (isCustom) return null to (ERR_CUSTOM_CONNECT + (e.localizedMessage ?: e.message ?: ""))
         } finally {
             try { primaryConn?.disconnect() } catch (_: Exception) {}
         }
 
-        if (isCustom) return ERR_TIMEOUT
-
-        // 2. 预设服务器容错回退机制（仅在非自定义模式或预设节点临时故障时触发）
-        val fallbackUrls = fallbackUrlsForChannel(targetUrl, isVpn)
+        if (isCustom) return null to ERR_TIMEOUT
 
         for (fallbackUrl in fallbackUrls) {
             if (remainingBudgetMs(deadlineNs) < MIN_ATTEMPT_BUDGET_MS) break
@@ -1446,10 +1583,17 @@ object NetworkUtils {
                 }
                 if (fallbackConn.responseCode == 200) {
                     val text = fallbackConn.inputStream.bufferedReader().use { it.readText() }
-                    val parsed = parseServerResponse(fallbackUrl, text)
-                    if (parsed.isNotEmpty()) {
+                    val parsed = parseStructuredEgressResponse(fallbackUrl, text)
+                    if (parsed != null) {
                         val elapsedMs = ((System.nanoTime() - startedNs) / 1_000_000L).coerceAtLeast(1L)
-                        return formatEgressResult(parsed, elapsedMs)
+                        return EgressStackResult(
+                            ip = parsed.ip,
+                            location = parsed.location,
+                            asnOrg = parsed.asnOrg,
+                            latencyMs = elapsedMs,
+                            serverName = TestServerConfig.serverShortLabelForUrl(fallbackUrl),
+                            usedFallback = true
+                        ) to null
                     }
                 }
             } catch (_: NoRouteToHostException) {
@@ -1460,7 +1604,7 @@ object NetworkUtils {
             }
         }
 
-        return ERR_TIMEOUT
+        return null to ERR_TIMEOUT
     }
 
     /**

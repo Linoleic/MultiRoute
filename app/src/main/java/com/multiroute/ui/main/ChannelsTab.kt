@@ -46,7 +46,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.multiroute.R
 import com.multiroute.model.CHANNEL_DEFAULT
+import com.multiroute.model.ChannelEgressDetail
 import com.multiroute.model.NetworkChannel
+import com.multiroute.ui.common.EgressDetailView
 import com.multiroute.theme.AppMotion
 import com.multiroute.theme.RoutingDimensions
 import com.multiroute.util.ChannelFailoverResolver
@@ -257,6 +259,7 @@ fun ChannelsTab(
                             ChannelDetailCard(
                                 channel = channel,
                                 testResult = uiState.testResults[channel.id],
+                                egressDetail = uiState.egressDetails[channel.id],
                                 trafficFlow = viewModel.channelTraffic,
                                 healthFlow = viewModel.channelHealth,
                                 backupTarget = uiState.channelBackups[channel.id],
@@ -926,6 +929,7 @@ private fun ChannelInspector(
             scenario = uiState.scenario,
             routedApps = routedApps,
             testResult = uiState.testResults[channel.id],
+            egressDetail = uiState.egressDetails[channel.id],
             isTestingSingle = uiState.isTestingSingleChannel || channel.id in uiState.testingChannelIds,
             trafficFlow = viewModel.channelTraffic,
             healthStatus = healthMap[channel.id],
@@ -1213,6 +1217,7 @@ private fun ChannelsTestSheet(
                                 )
                             }
                             val rawResult = uiState.testResults[channel.id]
+                            val egressDetail = uiState.egressDetails[channel.id]
                             val failed = NetworkUtils.isFailure(rawResult)
                             val info = rawResult?.startsWith(NetworkUtils.INFO_PREFIX) == true
                             val summary = rawResult?.let { NetworkUtils.splitEgressLatency(it) }
@@ -1285,6 +1290,11 @@ private fun ChannelsTestSheet(
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
+                                        summary != null && egressDetail != null && !egressDetail.isAllFailed && !egressDetail.isHotspotInfo -> EgressDetailView(
+                                            detail = egressDetail,
+                                            contentColor = MaterialTheme.colorScheme.onSurface,
+                                            secondaryColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
                                         summary != null -> Row(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -1409,6 +1419,7 @@ private fun ChannelsTestSheet(
 fun ChannelDetailCard(
     channel: NetworkChannel,
     testResult: String?,
+    egressDetail: ChannelEgressDetail? = null,
     trafficFlow: StateFlow<Map<String, ChannelTrafficStats>>? = null,
     healthFlow: StateFlow<Map<String, ChannelHealthStatus>>? = null,
     backupTarget: String? = null,
@@ -1674,34 +1685,44 @@ fun ChannelDetailCard(
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                painter = painterResource(when {
-                                    isFailed -> R.drawable.ic_symbol_error
-                                    isInfo -> R.drawable.ic_symbol_info
-                                    else -> R.drawable.ic_symbol_check_circle_filled
-                                }),
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                                tint = when {
-                                    isFailed -> MaterialTheme.colorScheme.onErrorContainer
-                                    isInfo -> MaterialTheme.colorScheme.onTertiaryContainer
-                                    else -> MaterialTheme.colorScheme.onPrimaryContainer
-                                }
+                        if (egressDetail != null && !egressDetail.isAllFailed && !egressDetail.isHotspotInfo) {
+                            EgressDetailView(
+                                detail = egressDetail,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                secondaryColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
+                                showCopyButton = !compact
                             )
-                            Text(
-                                text = NetworkUtils.egressResultLabel(LocalContext.current, resultText),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = when {
-                                    isFailed -> MaterialTheme.colorScheme.onErrorContainer
-                                    isInfo -> MaterialTheme.colorScheme.onTertiaryContainer
-                                    else -> MaterialTheme.colorScheme.onPrimaryContainer
-                                }
-                            )
+                        } else {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    painter = painterResource(when {
+                                        isFailed -> R.drawable.ic_symbol_error
+                                        isInfo -> R.drawable.ic_symbol_info
+                                        else -> R.drawable.ic_symbol_check_circle_filled
+                                    }),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                    tint = when {
+                                        isFailed -> MaterialTheme.colorScheme.onErrorContainer
+                                        isInfo -> MaterialTheme.colorScheme.onTertiaryContainer
+                                        else -> MaterialTheme.colorScheme.onPrimaryContainer
+                                    }
+                                )
+                                Text(
+                                    text = NetworkUtils.egressResultLabel(LocalContext.current, resultText),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = when {
+                                        isFailed -> MaterialTheme.colorScheme.onErrorContainer
+                                        isInfo -> MaterialTheme.colorScheme.onTertiaryContainer
+                                        else -> MaterialTheme.colorScheme.onPrimaryContainer
+                                    }
+                                )
+                            }
                         }
                     }
                 }

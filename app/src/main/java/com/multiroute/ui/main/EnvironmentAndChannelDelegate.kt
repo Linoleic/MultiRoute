@@ -17,6 +17,7 @@ import com.multiroute.cellular.DualSimController
 import com.multiroute.data.RouteConfigProvider
 import com.multiroute.data.ScenarioStore
 import com.multiroute.data.TestServerManager
+import com.multiroute.model.ChannelEgressDetail
 import com.multiroute.model.NetworkChannel
 import com.multiroute.util.AndroidVpnGateway
 import com.multiroute.util.ChannelDnsAnalyzer
@@ -502,17 +503,13 @@ internal class EnvironmentAndChannelDelegate(
             }
             try {
                 val config = uiStateFlow.value.channelProbe.testServerConfig
-                val result = if (channel.isHotspot) {
-                    NetworkUtils.testSingleChannelPublicIp(
-                        context = application,
-                        channel = channel,
-                        config = config
-                    )
+                val detail = if (channel.isHotspot) {
+                    ChannelEgressDetail(isHotspotInfo = true)
                 } else {
                     coroutineScope {
                         val healthDeferred = async { NetworkUtils.probeSingleChannelHealth(application, channel) }
                         val egressDeferred = async {
-                            NetworkUtils.testSingleChannelPublicIp(
+                            NetworkUtils.testSingleChannelEgress(
                                 context = application,
                                 channel = channel,
                                 config = config
@@ -535,8 +532,8 @@ internal class EnvironmentAndChannelDelegate(
                                 )
                             )
                         }
-                        val egressResult = egressDeferred.await()
-                        if (!healthRes.reachable && NetworkUtils.isFailure(egressResult)) {
+                        val egressDetail = egressDeferred.await()
+                        if (!healthRes.reachable && egressDetail.isAllFailed) {
                             healthTracker.recordSample(
                                 channelId = channel.id,
                                 interfaceName = channel.interfaceName,
@@ -545,15 +542,19 @@ internal class EnvironmentAndChannelDelegate(
                             )
                             channelHealthFlow.value = healthTracker.snapshot()
                         }
-                        egressResult
+                        egressDetail
                     }
                 }
+                val result = detail.toLegacySummaryString()
                 uiStateFlow.update { state ->
                     val updated = state.channelProbe.testResults.toMutableMap()
                     updated[channel.id] = result
+                    val updatedDetails = state.channelProbe.egressDetails.toMutableMap()
+                    updatedDetails[channel.id] = detail
                     state.copy(
                         channelProbe = state.channelProbe.copy(
                             testResults = updated,
+                            egressDetails = updatedDetails,
                             testingChannelIds = state.channelProbe.testingChannelIds - channel.id
                         ),
                         snackBarMessage = application.getString(R.string.vm_egress_done, channel.interfaceName)
@@ -590,6 +591,7 @@ internal class EnvironmentAndChannelDelegate(
                     channelProbe = it.channelProbe.copy(
                         isTesting = true,
                         testResults = emptyMap(),
+                        egressDetails = emptyMap(),
                         testingChannelIds = activeIds,
                         probingHealthChannelIds = activeIds
                     )
@@ -613,6 +615,15 @@ internal class EnvironmentAndChannelDelegate(
                                 channelProbe = state.channelProbe.copy(
                                     probingHealthChannelIds = state.channelProbe.probingHealthChannelIds - channelId
                                 )
+                            )
+                        }
+                    },
+                    onChannelDetail = { channelId, detail ->
+                        uiStateFlow.update { state ->
+                            val updatedDetails = state.channelProbe.egressDetails.toMutableMap()
+                            updatedDetails[channelId] = detail
+                            state.copy(
+                                channelProbe = state.channelProbe.copy(egressDetails = updatedDetails)
                             )
                         }
                     },

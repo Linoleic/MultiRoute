@@ -147,18 +147,19 @@ class NetworkUtilsEgressTest {
 
     @Test
     fun fallbackUrlsForVpnExcludeDomesticEndpointsAndTargetUrl() {
-        val vpnFallbacks = NetworkUtils.fallbackUrlsForChannel("https://api.ip.sb/geoip", isVpn = true)
+        val vpnFallbacks = NetworkUtils.fallbackUrlsForChannel("https://api-ipv4.ip.sb/geoip", isVpn = true)
         assertEquals(
             listOf(
+                "https://ipwho.is/",
                 "https://cp.cloudflare.com/cdn-cgi/trace",
-                "https://icanhazip.com",
+                "https://ipv4.icanhazip.com",
                 "https://api.ipify.org"
             ),
             vpnFallbacks
         )
 
         val physicalFallbacks = NetworkUtils.fallbackUrlsForChannel("https://myip.ipip.net", isVpn = false)
-        assertEquals(listOf("https://cip.cc", "https://icanhazip.com"), physicalFallbacks)
+        assertEquals(listOf("https://4.ipw.cn", "https://cip.cc", "https://ipv4.icanhazip.com"), physicalFallbacks)
     }
 
     @Test
@@ -318,5 +319,69 @@ class NetworkUtilsEgressTest {
 
         assertFalse(NetworkUtils.raceProbes(500L, listOf({ false }, { false })))
         assertFalse(NetworkUtils.raceProbes(80L, listOf({ Thread.sleep(500L); true })))
+    }
+
+    @Test
+    fun parseStructuredEgressResponseHandlesIpwhoisIpsbAndDualStackPlainText() {
+        val ipwhoisJson = """{"ip":"203.0.113.5","success":true,"country":"Japan","city":"Tokyo","connection":{"asn":24940,"org":"Hetzner Online GmbH","isp":"Hetzner"}}"""
+        val ipwhois = NetworkUtils.parseStructuredEgressResponse("https://ipwho.is/", ipwhoisJson)!!
+        assertEquals("203.0.113.5", ipwhois.ip)
+        assertEquals("Japan · Tokyo", ipwhois.location)
+        assertEquals("Hetzner", ipwhois.asnOrg)
+
+        val ipwV6 = NetworkUtils.parseStructuredEgressResponse("https://6.ipw.cn", "2409:8a1e:1234::1\n")!!
+        assertEquals("2409:8a1e:1234::1", ipwV6.ip)
+        assertEquals("", ipwV6.location)
+
+        val ipsbJson = """{"ip":"198.51.100.2","country":"Singapore","city":"Singapore","asn_organization":"Cloudflare, Inc."}"""
+        val ipsb = NetworkUtils.parseStructuredEgressResponse("https://api-ipv4.ip.sb/geoip", ipsbJson)!!
+        assertEquals("198.51.100.2", ipsb.ip)
+        assertEquals("Singapore", ipsb.location)
+        assertEquals("Cloudflare, Inc.", ipsb.asnOrg)
+    }
+
+    @Test
+    fun hasGlobalIpv6AddressFiltersLinkLocalLoopbackAndNonDefaultUla() {
+        assertFalse(NetworkUtils.hasGlobalIpv6Address(listOf("192.168.1.2", "fe80::1%wlan0", "::1")))
+        assertFalse(NetworkUtils.hasGlobalIpv6Address(listOf("fd00::1"), isVpn = false, vpnHasDefaultRoute = false))
+        assertTrue(NetworkUtils.hasGlobalIpv6Address(listOf("fd00::1"), isVpn = true, vpnHasDefaultRoute = true))
+        assertTrue(NetworkUtils.hasGlobalIpv6Address(listOf("192.168.1.2", "240e:3b4:1234::1")))
+    }
+
+    @Test
+    fun channelEgressDetailFormatsLegacySummaryAndCopyText() {
+        val detail = com.multiroute.model.ChannelEgressDetail(
+            ipv4 = com.multiroute.model.EgressStackResult(
+                ip = "1.2.3.4",
+                location = "江苏",
+                asnOrg = "电信",
+                latencyMs = 28L,
+                serverName = "IPIP.net"
+            ),
+            ipv6 = com.multiroute.model.EgressStackResult(
+                ip = "240e::1",
+                latencyMs = 35L,
+                serverName = "IPW.cn",
+                usedFallback = true
+            ),
+            hasLocalIpv6 = true
+        )
+        assertEquals("1.2.3.4 (江苏 · 电信) · 28 ms", detail.toLegacySummaryString())
+        val copy = detail.formatCopyText()
+        assertTrue(copy.contains("IPv4: 1.2.3.4 (江苏 · 电信) · 28 ms [IPIP.net]"))
+        assertTrue(copy.contains("IPv6: 240e::1 · 35 ms [IPW.cn fallback]"))
+    }
+
+    @Test
+    fun testServerPresetsIncludeLegacyAndDualStackNodes() {
+        val ids = TestServerConfig.PRESETS.map { it.id }.toSet()
+        assertTrue(TestServerConfig.PRESET_IPIP in ids)
+        assertTrue(TestServerConfig.PRESET_IPW in ids)
+        assertTrue(TestServerConfig.PRESET_IPSB in ids)
+        assertTrue(TestServerConfig.PRESET_IPWHOIS in ids)
+        assertTrue(TestServerConfig.PRESET_IPIFY in ids)
+        assertTrue(TestServerConfig.PRESET_ICANHAZIP in ids)
+        assertEquals("https://6.ipw.cn", TestServerConfig.presetById(TestServerConfig.PRESET_IPW)?.ipv6Url)
+        assertEquals("https://api-ipv6.ip.sb/geoip", TestServerConfig.presetById(TestServerConfig.PRESET_IPSB)?.ipv6Url)
     }
 }

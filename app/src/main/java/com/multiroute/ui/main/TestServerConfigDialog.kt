@@ -43,6 +43,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.multiroute.R
 import com.multiroute.model.TestServerConfig
+import com.multiroute.model.TestServerPreset
 import com.multiroute.theme.AppMotion
 import com.multiroute.util.NetworkUtils
 import kotlinx.coroutines.launch
@@ -74,6 +75,20 @@ fun TestServerConfigDialog(
 
     val domesticPresets = remember { TestServerConfig.PRESETS.filter { it.isDomestic } }
     val overseasPresets = remember { TestServerConfig.PRESETS.filter { !it.isDomestic } }
+
+    fun presetSubtitle(preset: TestServerPreset): String {
+        val caps = buildList {
+            if (preset.supportsIpv4) add(context.getString(R.string.egress_cap_ipv4))
+            if (preset.supportsIpv6) add(context.getString(R.string.egress_cap_ipv6))
+            if (preset.supportsGeo) add(context.getString(R.string.egress_cap_geo))
+        }.joinToString(" · ")
+        val urlLine = if (preset.ipv6Url != null && preset.ipv6Url != preset.ipv4Url) {
+            "${preset.ipv4Url}  |  ${preset.ipv6Url}"
+        } else {
+            preset.url
+        }
+        return "$caps · $urlLine\n${context.getString(preset.descriptionRes)}"
+    }
 
     fun activeDraftUrl(forVpn: Boolean): String {
         val draft = TestServerConfig(
@@ -182,7 +197,7 @@ fun TestServerConfigDialog(
                 ChannelPickerEntry(
                     key = "vpn:${preset.id}",
                     title = context.getString(preset.nameRes),
-                    subtitle = "${preset.url}\n${context.getString(preset.descriptionRes)}",
+                    subtitle = presetSubtitle(preset),
                     icon = R.drawable.ic_symbol_public,
                     selected = vpnPresetId == preset.id,
                     onClick = { selectPreset(preset.id) }
@@ -199,7 +214,7 @@ fun TestServerConfigDialog(
                 ChannelPickerEntry(
                     key = "vpn:${preset.id}",
                     title = context.getString(preset.nameRes),
-                    subtitle = "${preset.url}\n${context.getString(preset.descriptionRes)}",
+                    subtitle = presetSubtitle(preset),
                     icon = R.drawable.ic_symbol_dns,
                     selected = vpnPresetId == preset.id,
                     onClick = { selectPreset(preset.id) }
@@ -216,7 +231,7 @@ fun TestServerConfigDialog(
                 ChannelPickerEntry(
                     key = "direct:${preset.id}",
                     title = context.getString(preset.nameRes),
-                    subtitle = "${preset.url}\n${context.getString(preset.descriptionRes)}",
+                    subtitle = presetSubtitle(preset),
                     icon = R.drawable.ic_symbol_dns,
                     selected = directPresetId == preset.id,
                     onClick = { selectPreset(preset.id) }
@@ -233,7 +248,7 @@ fun TestServerConfigDialog(
                 ChannelPickerEntry(
                     key = "direct:${preset.id}",
                     title = context.getString(preset.nameRes),
-                    subtitle = "${preset.url}\n${context.getString(preset.descriptionRes)}",
+                    subtitle = presetSubtitle(preset),
                     icon = R.drawable.ic_symbol_public,
                     selected = directPresetId == preset.id,
                     onClick = { selectPreset(preset.id) }

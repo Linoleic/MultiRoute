@@ -481,10 +481,14 @@
     <string name="egress_err_unknown">未知异常</string>
     <string name="preset_ipip_name">IPIP.net (推荐 / 含归属地)</string>
     <string name="preset_ipip_desc">国内响应极快，返回外网 IPv4 及省市运营商归属</string>
+    <string name="preset_ipw_name">IPW.cn (双栈 IPv4/IPv6)</string>
+    <string name="preset_ipw_desc">国内稳定双栈节点，分别返回公网 IPv4 与 IPv6 地址</string>
     <string name="preset_cip_name">cip.cc (含归属地)</string>
     <string name="preset_cip_desc">轻量接口，包含公网 IP 及网络运营商与位置归属</string>
-    <string name="preset_ipsb_name">ip.sb (海外 / 含归属地)</string>
-    <string name="preset_ipsb_desc">海外与代理响应快，返回公网 IP 及国家、城市与运营商</string>
+    <string name="preset_ipsb_name">ip.sb (海外双栈 / 含归属地)</string>
+    <string name="preset_ipsb_desc">海外与代理响应快，支持 IPv4/IPv6 及国家、城市与运营商</string>
+    <string name="preset_ipwhois_name">ipwho.is (海外 / 含归属地与 ASN)</string>
+    <string name="preset_ipwhois_desc">海外高可用 JSON 接口，返回公网 IP、地理位置与 ASN 运营商</string>
     <string name="preset_ipify_name">api.ipify.org (纯公网 IP)</string>
     <string name="preset_ipify_desc">全球 Anycast CDN，仅返回公网 IPv4 纯文本</string>
     <string name="preset_ifconfig_name">ifconfig.me (纯公网 IP)</string>
@@ -1565,4 +1569,13 @@
     <string name="diag_timeline_cat_other">其他</string>
     <string name="diag_timeline_empty">暂无应用内事件记录（触发分流同步、204 探测或双卡自愈后会显示于此）</string>
     <string name="diag_timeline_clear">清空</string>
+    <string name="egress_stack_v4">v4</string>
+    <string name="egress_stack_v6">v6</string>
+    <string name="egress_fallback_badge">回退 · %1$s</string>
+    <string name="egress_ipv6_unreachable">IPv6 不可达</string>
+    <string name="egress_copied">已复制出口信息</string>
+    <string name="egress_copy_cd">复制出口信息</string>
+    <string name="egress_cap_ipv4">IPv4</string>
+    <string name="egress_cap_ipv6">IPv6</string>
+    <string name="egress_cap_geo">归属地</string>
 </resources>

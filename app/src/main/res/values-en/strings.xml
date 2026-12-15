@@ -484,10 +484,14 @@
     <string name="egress_err_unknown">unknown error</string>
     <string name="preset_ipip_name">IPIP.net (recommended, with location)</string>
     <string name="preset_ipip_desc">Very fast from China; returns the public IPv4 with province, city and carrier</string>
+    <string name="preset_ipw_name">IPW.cn (dual-stack IPv4/IPv6)</string>
+    <string name="preset_ipw_desc">Reliable domestic dual-stack endpoints returning public IPv4 and IPv6</string>
     <string name="preset_cip_name">cip.cc (with location)</string>
     <string name="preset_cip_desc">Lightweight endpoint returning the public IP with carrier and location</string>
-    <string name="preset_ipsb_name">ip.sb (overseas, with location)</string>
-    <string name="preset_ipsb_desc">Fast over overseas/VPN links; returns public IP with country, city and ISP</string>
+    <string name="preset_ipsb_name">ip.sb (overseas dual-stack)</string>
+    <string name="preset_ipsb_desc">Fast over overseas/VPN links; supports IPv4/IPv6 with country, city and ISP</string>
+    <string name="preset_ipwhois_name">ipwho.is (overseas, geo &amp; ASN)</string>
+    <string name="preset_ipwhois_desc">Reliable overseas JSON endpoint returning public IP, geo location and ASN ISP</string>
     <string name="preset_ipify_name">api.ipify.org (public IP only)</string>
     <string name="preset_ipify_desc">Global Anycast CDN; returns the public IPv4 as plain text</string>
     <string name="preset_ifconfig_name">ifconfig.me (public IP only)</string>
@@ -1570,4 +1574,13 @@
     <string name="diag_timeline_cat_other">Other</string>
     <string name="diag_timeline_empty">No runtime events yet (syncs, 204 probes, and dual-SIM recovery events appear here)</string>
     <string name="diag_timeline_clear">Clear</string>
+    <string name="egress_stack_v4">v4</string>
+    <string name="egress_stack_v6">v6</string>
+    <string name="egress_fallback_badge">Fallback · %1$s</string>
+    <string name="egress_ipv6_unreachable">IPv6 unreachable</string>
+    <string name="egress_copied">Copied egress info</string>
+    <string name="egress_copy_cd">Copy egress info</string>
+    <string name="egress_cap_ipv4">IPv4</string>
+    <string name="egress_cap_ipv6">IPv6</string>
+    <string name="egress_cap_geo">Geo</string>
 </resources>
