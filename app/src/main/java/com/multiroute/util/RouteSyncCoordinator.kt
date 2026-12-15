@@ -861,13 +861,16 @@ internal class RouteSyncCoordinator(
         )
         val success = shell.executeCommand(script, timeoutSeconds = RULE_SCRIPT_TIMEOUT_SECONDS)
         val elapsedMs = System.currentTimeMillis() - syncStartMs
+        val scenarioSuffix = if (scenario.activeNames.isNotEmpty()) {
+            " scenario=${scenario.activeNames.joinToString("+")}"
+        } else ""
         DiagnosticEventLog.record(
             "RouteSync",
             "Sync ${if (success) "ok" else "failed"} (${elapsedMs}ms): " +
                 "active=${activeChannelMap.mapValues { it.value.size }} " +
                 "blocked=${failoverResolution.blockedUids.size} " +
                 "ipv6Off=${ipv6DisabledUids.size} " +
-                "dnsFollow=${RouteConfigProvider.isDnsFollowsChannel(context)}",
+                "dnsFollow=${RouteConfigProvider.isDnsFollowsChannel(context)}$scenarioSuffix",
             level = if (success) "I" else "E"
         )
 

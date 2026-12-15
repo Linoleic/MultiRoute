@@ -1535,4 +1535,13 @@
     <string name="settings_captive_portal_applied">Applied system Captive Portal URLs</string>
     <string name="settings_captive_portal_failed">Failed to update Captive Portal URLs; check Root permission</string>
     <string name="channel_unvalidated_captive_portal_hint">If this channel has Internet access yet stays Unvalidated, switch System Validation URL in Settings to a reachable 204 preset to avoid unexpected default-network switches.</string>
+    <string name="diag_tab_full_log">Full Log</string>
+    <string name="diag_tab_timeline">Timeline</string>
+    <string name="diag_timeline_cat_all">All</string>
+    <string name="diag_timeline_cat_sync">Route Sync</string>
+    <string name="diag_timeline_cat_failover">Failover</string>
+    <string name="diag_timeline_cat_dualsim">Dual SIM</string>
+    <string name="diag_timeline_cat_other">Other</string>
+    <string name="diag_timeline_empty">No runtime events yet (syncs, 204 probes, and dual-SIM recovery events appear here)</string>
+    <string name="diag_timeline_clear">Clear</string>
 </resources>

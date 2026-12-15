@@ -61,4 +61,26 @@ class DiagnosticEventLogTest {
         assertEquals(1, formatted.size)
         assertEquals("11-14 22:13:20.123 I/RouteSync: Sync ok (12ms)", formatted.single())
     }
+
+    @Test
+    fun `entriesFlow updates and category filtering works`() {
+        assertTrue(DiagnosticEventLog.entriesFlow.value.isEmpty())
+
+        DiagnosticEventLog.record("RouteSync", "Sync ok", timestampMs = 1_000L)
+        DiagnosticEventLog.record("FailoverProbe", "probe ok", timestampMs = 2_000L)
+        DiagnosticEventLog.record("Failover", "Backup active", timestampMs = 3_000L)
+        DiagnosticEventLog.record("DualSim", "Rearmed", timestampMs = 4_000L)
+        DiagnosticEventLog.record("CaptivePortal", "Preset=miui", timestampMs = 5_000L)
+
+        val all = DiagnosticEventLog.entriesFlow.value
+        assertEquals(5, all.size)
+        assertEquals(5, DiagnosticEventLog.filterEntries(all, DiagnosticEventLog.EventCategory.ALL).size)
+        assertEquals(1, DiagnosticEventLog.filterEntries(all, DiagnosticEventLog.EventCategory.ROUTE_SYNC).size)
+        assertEquals(2, DiagnosticEventLog.filterEntries(all, DiagnosticEventLog.EventCategory.FAILOVER).size)
+        assertEquals(1, DiagnosticEventLog.filterEntries(all, DiagnosticEventLog.EventCategory.DUAL_SIM).size)
+        assertEquals(1, DiagnosticEventLog.filterEntries(all, DiagnosticEventLog.EventCategory.OTHER).size)
+
+        DiagnosticEventLog.clear()
+        assertTrue(DiagnosticEventLog.entriesFlow.value.isEmpty())
+    }
 }

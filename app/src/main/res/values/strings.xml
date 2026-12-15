@@ -1530,4 +1530,13 @@
     <string name="settings_captive_portal_applied">已应用系统 Captive Portal 地址</string>
     <string name="settings_captive_portal_failed">修改系统 Captive Portal 地址失败，请检查 Root 授权</string>
     <string name="channel_unvalidated_captive_portal_hint">若此通道实际可联网却显示未验证，可在「设置 → 系统联网验证地址」切换为国内 204 预设，防止系统自动切网。</string>
+    <string name="diag_tab_full_log">完整诊断</string>
+    <string name="diag_tab_timeline">事件时间线</string>
+    <string name="diag_timeline_cat_all">全部</string>
+    <string name="diag_timeline_cat_sync">分流同步</string>
+    <string name="diag_timeline_cat_failover">容灾探针</string>
+    <string name="diag_timeline_cat_dualsim">双卡</string>
+    <string name="diag_timeline_cat_other">其他</string>
+    <string name="diag_timeline_empty">暂无应用内事件记录（触发分流同步、204 探测或双卡自愈后会显示于此）</string>
+    <string name="diag_timeline_clear">清空</string>
 </resources>

@@ -1,5 +1,8 @@
 package com.multiroute.util
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -7,11 +10,19 @@ import java.util.TimeZone
 
 /**
  * Lightweight in-app rolling event ring buffer so key routing, failover, and probe events
- * remain visible in diagnostic reports even when system logcat wraps quickly.
+ * remain visible in diagnostic reports and the interactive timeline even when system logcat wraps.
  */
 object DiagnosticEventLog {
     const val DEFAULT_CAPACITY = 80
     private const val MAX_MESSAGE_LENGTH = 320
+
+    enum class EventCategory {
+        ALL,
+        ROUTE_SYNC,
+        FAILOVER,
+        DUAL_SIM,
+        OTHER
+    }
 
     data class Entry(
         val timestampMs: Long,
@@ -21,6 +32,20 @@ object DiagnosticEventLog {
     )
 
     private val entries = ArrayDeque<Entry>(DEFAULT_CAPACITY)
+    private val _entriesFlow = MutableStateFlow<List<Entry>>(emptyList())
+    val entriesFlow: StateFlow<List<Entry>> = _entriesFlow.asStateFlow()
+
+    fun categoryOf(tag: String): EventCategory = when (tag) {
+        "RouteSync" -> EventCategory.ROUTE_SYNC
+        "Failover", "FailoverProbe" -> EventCategory.FAILOVER
+        "DualSim" -> EventCategory.DUAL_SIM
+        else -> EventCategory.OTHER
+    }
+
+    fun filterEntries(entries: List<Entry>, category: EventCategory): List<Entry> {
+        if (category == EventCategory.ALL) return entries
+        return entries.filter { categoryOf(it.tag) == category }
+    }
 
     fun record(
         tag: String,
@@ -55,6 +80,7 @@ object DiagnosticEventLog {
                     message = boundedMsg
                 )
             )
+            _entriesFlow.value = entries.toList()
         }
     }
 
@@ -84,6 +110,7 @@ object DiagnosticEventLog {
     fun clear() {
         synchronized(entries) {
             entries.clear()
+            _entriesFlow.value = emptyList()
         }
     }
 }
