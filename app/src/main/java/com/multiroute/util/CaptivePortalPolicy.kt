@@ -143,4 +143,37 @@ object CaptivePortalPolicy {
             "$SETTINGS_BIN put global captive_portal_https_url '${preset.httpsUrl}'; " +
             "$SETTINGS_BIN put global captive_portal_fallback_url '${preset.fallbackUrl}'"
     }
+
+    private val DISALLOWED_SHELL_CHARS = charArrayOf('\'', '"', '`', '$', ';', '|', '&', '<', '>', '\\')
+
+    fun validateCustomUrl(raw: String): String? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return null
+        if (trimmed.any { it.isWhitespace() || it.code < 0x20 || it in DISALLOWED_SHELL_CHARS }) {
+            return null
+        }
+        val uri = runCatching { java.net.URI(trimmed) }.getOrNull() ?: return null
+        val scheme = uri.scheme?.lowercase() ?: return null
+        if (scheme != "http" && scheme != "https") return null
+        if (uri.host.isNullOrBlank()) return null
+        return trimmed
+    }
+
+    fun deriveEndpointsForCustomUrl(validUrl: String): Triple<String, String, String> {
+        return if (validUrl.startsWith("https://", ignoreCase = true)) {
+            val httpUrl = "http://" + validUrl.substring(8)
+            Triple(httpUrl, validUrl, httpUrl)
+        } else {
+            val httpsUrl = "https://" + validUrl.substring(7)
+            Triple(validUrl, httpsUrl, validUrl)
+        }
+    }
+
+    fun buildApplyCustomCommand(rawUrl: String): String? {
+        val validUrl = validateCustomUrl(rawUrl) ?: return null
+        val (httpUrl, httpsUrl, fallbackUrl) = deriveEndpointsForCustomUrl(validUrl)
+        return "$SETTINGS_BIN put global captive_portal_http_url '$httpUrl'; " +
+            "$SETTINGS_BIN put global captive_portal_https_url '$httpsUrl'; " +
+            "$SETTINGS_BIN put global captive_portal_fallback_url '$fallbackUrl'"
+    }
 }

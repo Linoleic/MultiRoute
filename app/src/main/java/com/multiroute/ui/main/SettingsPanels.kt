@@ -631,25 +631,42 @@ internal fun NetworkSettingsPanel(uiState: MainUiState, viewModel: MainScreenVie
                                             singleLine = false,
                                             minLines = 1,
                                             maxLines = 3,
-                                            textStyle = MaterialTheme.typography.bodySmall.copy(
-                                                fontFamily = FontFamily.Monospace
-                                            ),
+                                            textStyle = MaterialTheme.typography.bodySmall,
                                             isError = showError,
-                                            placeholder = {
+                                            label = {
                                                 Text(
-                                                    text = NetworkUtils.PROBE_URL_CLOUDFLARE,
-                                                    style = MaterialTheme.typography.bodySmall.copy(
-                                                        fontFamily = FontFamily.Monospace
-                                                    )
+                                                    text = stringResource(com.multiroute.R.string.settings_failover_probe_url_label),
+                                                    style = MaterialTheme.typography.labelMedium
                                                 )
                                             },
-                                            supportingText = if (showError) {
-                                                {
-                                                    Text(
-                                                        text = stringResource(com.multiroute.R.string.settings_failover_probe_url_invalid)
-                                                    )
+                                            placeholder = {
+                                                Text(
+                                                    text = stringResource(
+                                                        com.multiroute.R.string.settings_failover_probe_url_placeholder,
+                                                        NetworkUtils.PROBE_URL_CLOUDFLARE
+                                                    ),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                                )
+                                            },
+                                            supportingText = when {
+                                                showError -> {
+                                                    {
+                                                        Text(
+                                                            text = stringResource(com.multiroute.R.string.settings_failover_probe_url_invalid)
+                                                        )
+                                                    }
                                                 }
-                                            } else null,
+                                                inputUrl.isBlank() && uiState.failoverProbeUrl.isBlank() -> {
+                                                    {
+                                                        Text(
+                                                            text = stringResource(com.multiroute.R.string.settings_failover_probe_url_current_default),
+                                                            color = MaterialTheme.colorScheme.outline
+                                                        )
+                                                    }
+                                                }
+                                                else -> null
+                                            },
                                             modifier = Modifier.fillMaxWidth()
                                         )
                                     }
@@ -667,6 +684,7 @@ internal fun NetworkSettingsPanel(uiState: MainUiState, viewModel: MainScreenVie
                                             }
                                         }
                                         TextButton(
+                                            enabled = inputUrl.trim() != uiState.failoverProbeUrl.trim(),
                                             onClick = {
                                                 if (viewModel.updateFailoverProbeUrl(inputUrl)) {
                                                     showProbeUrlDialog = false
@@ -730,10 +748,7 @@ internal fun NetworkSettingsPanel(uiState: MainUiState, viewModel: MainScreenVie
                     stringResource(com.multiroute.R.string.settings_captive_portal_preset_vivo)
                 com.multiroute.util.CaptivePortalPolicy.Preset.GOOGLE ->
                     stringResource(com.multiroute.R.string.settings_captive_portal_preset_google)
-                null -> stringResource(
-                    com.multiroute.R.string.settings_captive_portal_custom,
-                    cpState.summaryUrl().ifBlank { "-" }
-                )
+                null -> stringResource(com.multiroute.R.string.settings_captive_portal_preset_custom)
             }
             Row(
                 modifier = Modifier
@@ -754,11 +769,13 @@ internal fun NetworkSettingsPanel(uiState: MainUiState, viewModel: MainScreenVie
                         color = MaterialTheme.colorScheme.primary
                     )
                     val effectiveCpUrl = cpState.effectiveUrl()
-                    if (detectedPreset != null && effectiveCpUrl.isNotBlank()) {
+                    if (effectiveCpUrl.isNotBlank()) {
                         Text(
                             text = effectiveCpUrl,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontFamily = FontFamily.Monospace,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontSize = 11.5.sp,
+                                lineHeight = 15.sp
+                            ),
                             color = MaterialTheme.colorScheme.outline
                         )
                     }
@@ -772,17 +789,29 @@ internal fun NetworkSettingsPanel(uiState: MainUiState, viewModel: MainScreenVie
             }
 
             if (showCaptivePortalDialog) {
+                var customExpanded by remember(showCaptivePortalDialog) {
+                    mutableStateOf(detectedPreset == null)
+                }
+                var customInput by remember(showCaptivePortalDialog) {
+                    mutableStateOf(if (detectedPreset == null) cpState.summaryUrl() else "")
+                }
+                var customError by remember(showCaptivePortalDialog) { mutableStateOf(false) }
+
                 AlertDialog(
                     onDismissRequest = { showCaptivePortalDialog = false },
                     title = { Text(stringResource(com.multiroute.R.string.settings_captive_portal_title)) },
                     text = {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(
+                            modifier = Modifier.verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             Text(
                                 text = stringResource(com.multiroute.R.string.settings_captive_portal_desc),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             com.multiroute.util.CaptivePortalPolicy.Preset.entries.forEach { preset ->
+                                val isSelected = !customExpanded && detectedPreset == preset
                                 val labelRes = when (preset) {
                                     com.multiroute.util.CaptivePortalPolicy.Preset.SYSTEM_DEFAULT ->
                                         com.multiroute.R.string.settings_captive_portal_preset_default
@@ -795,66 +824,211 @@ internal fun NetworkSettingsPanel(uiState: MainUiState, viewModel: MainScreenVie
                                     com.multiroute.util.CaptivePortalPolicy.Preset.GOOGLE ->
                                         com.multiroute.R.string.settings_captive_portal_preset_google
                                 }
-                                Row(
+                                val subtitle = if (preset == com.multiroute.util.CaptivePortalPolicy.Preset.SYSTEM_DEFAULT) {
+                                    val defaultUrl = cpState.effectiveDefaultUrl()
+                                    if (defaultUrl.isNotBlank()) {
+                                        stringResource(
+                                            com.multiroute.R.string.settings_captive_portal_detected_default,
+                                            defaultUrl
+                                        )
+                                    } else {
+                                        stringResource(
+                                            com.multiroute.R.string.settings_captive_portal_detected_default_unknown
+                                        )
+                                    }
+                                } else {
+                                    preset.httpsUrl.orEmpty()
+                                }
+                                Surface(
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
                                         .clickable {
                                             viewModel.applyCaptivePortalPreset(preset)
                                             showCaptivePortalDialog = false
-                                        }
-                                        .padding(vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (isSelected) {
+                                        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.45f)
+                                    }
                                 ) {
-                                    RadioButton(
-                                        selected = detectedPreset == preset,
-                                        onClick = {
-                                            viewModel.applyCaptivePortalPreset(preset)
-                                            showCaptivePortalDialog = false
-                                        }
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = stringResource(labelRes),
-                                            style = MaterialTheme.typography.bodyMedium
-                                        )
-                                        if (preset == com.multiroute.util.CaptivePortalPolicy.Preset.SYSTEM_DEFAULT) {
-                                            val defaultUrl = cpState.effectiveDefaultUrl()
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
                                             Text(
-                                                text = if (defaultUrl.isNotBlank()) {
-                                                    stringResource(
-                                                        com.multiroute.R.string.settings_captive_portal_detected_default,
-                                                        defaultUrl
-                                                    )
-                                                } else {
-                                                    stringResource(
-                                                        com.multiroute.R.string.settings_captive_portal_detected_default_unknown
-                                                    )
-                                                },
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontFamily = FontFamily.Monospace,
-                                                color = MaterialTheme.colorScheme.outline
+                                                text = stringResource(labelRes),
+                                                style = MaterialTheme.typography.bodyMedium.copy(
+                                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
+                                                )
                                             )
-                                        } else {
-                                            preset.httpsUrl?.let { url ->
+                                            if (subtitle.isNotBlank()) {
                                                 Text(
-                                                    text = url,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontFamily = FontFamily.Monospace,
-                                                    color = MaterialTheme.colorScheme.outline
+                                                    text = subtitle,
+                                                    style = MaterialTheme.typography.bodySmall.copy(
+                                                        fontSize = 11.5.sp,
+                                                        lineHeight = 15.sp
+                                                    ),
+                                                    color = if (isSelected) {
+                                                        MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.78f)
+                                                    } else {
+                                                        MaterialTheme.colorScheme.outline
+                                                    }
                                                 )
                                             }
                                         }
+                                        if (isSelected) {
+                                            Icon(
+                                                painter = painterResource(R.drawable.ic_symbol_check),
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp),
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            val isCustomSelected = customExpanded || detectedPreset == null
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { customExpanded = true },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isCustomSelected) {
+                                    MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.45f)
+                                }
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Text(
+                                                text = stringResource(com.multiroute.R.string.settings_captive_portal_preset_custom),
+                                                style = MaterialTheme.typography.bodyMedium.copy(
+                                                    fontWeight = if (isCustomSelected) FontWeight.SemiBold else FontWeight.Normal
+                                                )
+                                            )
+                                            if (!customExpanded) {
+                                                val customSubtitle = if (detectedPreset == null && cpState.summaryUrl().isNotBlank()) {
+                                                    cpState.summaryUrl()
+                                                } else {
+                                                    stringResource(com.multiroute.R.string.settings_captive_portal_custom_hint)
+                                                }
+                                                Text(
+                                                    text = customSubtitle,
+                                                    style = MaterialTheme.typography.bodySmall.copy(
+                                                        fontSize = 11.5.sp,
+                                                        lineHeight = 15.sp
+                                                    ),
+                                                    color = if (isCustomSelected) {
+                                                        MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.78f)
+                                                    } else {
+                                                        MaterialTheme.colorScheme.outline
+                                                    }
+                                                )
+                                            }
+                                        }
+                                        if (isCustomSelected) {
+                                            Icon(
+                                                painter = painterResource(R.drawable.ic_symbol_check),
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp),
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    }
+
+                                    AnimatedVisibility(
+                                        visible = customExpanded,
+                                        enter = AppMotion.expand(),
+                                        exit = AppMotion.collapse()
+                                    ) {
+                                        OutlinedTextField(
+                                            value = customInput,
+                                            onValueChange = { value ->
+                                                customInput = value.replace("\r", "").replace("\n", "")
+                                                customError = false
+                                            },
+                                            singleLine = false,
+                                            minLines = 1,
+                                            maxLines = 3,
+                                            textStyle = MaterialTheme.typography.bodySmall,
+                                            isError = customError,
+                                            label = {
+                                                Text(
+                                                    text = stringResource(com.multiroute.R.string.settings_captive_portal_custom_label),
+                                                    style = MaterialTheme.typography.labelMedium
+                                                )
+                                            },
+                                            placeholder = {
+                                                Text(
+                                                    text = stringResource(com.multiroute.R.string.settings_captive_portal_custom_placeholder),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                                )
+                                            },
+                                            supportingText = {
+                                                Text(
+                                                    text = stringResource(
+                                                        if (customError) com.multiroute.R.string.settings_failover_probe_url_invalid
+                                                        else com.multiroute.R.string.settings_captive_portal_custom_hint
+                                                    )
+                                                )
+                                            },
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
                                     }
                                 }
                             }
                         }
                     },
                     confirmButton = {
-                        TextButton(onClick = { showCaptivePortalDialog = false }) {
-                            Text(stringResource(com.multiroute.R.string.ui_close))
+                        if (customExpanded) {
+                            TextButton(
+                                enabled = customInput.isNotBlank(),
+                                onClick = {
+                                    if (viewModel.applyCustomCaptivePortalUrl(customInput)) {
+                                        showCaptivePortalDialog = false
+                                    } else {
+                                        customError = true
+                                    }
+                                }
+                            ) {
+                                Text(stringResource(com.multiroute.R.string.ui_save_apply))
+                            }
+                        } else {
+                            TextButton(onClick = { showCaptivePortalDialog = false }) {
+                                Text(stringResource(com.multiroute.R.string.ui_close))
+                            }
                         }
-                    }
+                    },
+                    dismissButton = if (customExpanded) {
+                        {
+                            TextButton(onClick = { showCaptivePortalDialog = false }) {
+                                Text(stringResource(com.multiroute.R.string.ui_cancel))
+                            }
+                        }
+                    } else null
                 )
             }
         }

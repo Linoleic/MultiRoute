@@ -553,6 +553,33 @@ internal class EnvironmentAndChannelDelegate(
         }
     }
 
+    fun applyCustomCaptivePortalUrl(rawUrl: String): Boolean {
+        val cmd = com.multiroute.util.CaptivePortalPolicy.buildApplyCustomCommand(rawUrl) ?: return false
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                SuHelper.executeCommand(cmd)
+            }
+            com.multiroute.util.DiagnosticEventLog.record(
+                "CaptivePortal",
+                "Preset=custom result=${if (ok) "ok" else "failed"}",
+                level = if (ok) "I" else "W"
+            )
+            val updated = withContext(Dispatchers.IO) {
+                readCaptivePortalState(uiStateFlow.value.isRootGranted)
+            }
+            uiStateFlow.update { state ->
+                state.copy(
+                    env = state.env.copy(captivePortalState = updated),
+                    snackBarMessage = application.getString(
+                        if (ok) R.string.settings_captive_portal_applied
+                        else R.string.settings_captive_portal_failed
+                    )
+                )
+            }
+        }
+        return true
+    }
+
     fun testSingleChannel(channel: NetworkChannel) {
         scope.launch {
             uiStateFlow.update { state ->

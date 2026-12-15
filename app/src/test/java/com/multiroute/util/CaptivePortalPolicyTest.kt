@@ -134,4 +134,47 @@ class CaptivePortalPolicyTest {
         assertEquals("https://connect.rom.miui.com/generate_204", overridden.effectiveDefaultUrl())
         assertEquals("https://wifi.vivo.com.cn/generate_204", overridden.effectiveUrl())
     }
+
+    @Test
+    fun validateCustomUrlAndBuildCommandValidateAndDeriveEndpoints() {
+        assertEquals(
+            "https://cp.cloudflare.com/generate_204",
+            CaptivePortalPolicy.validateCustomUrl("  https://cp.cloudflare.com/generate_204 ")
+        )
+        assertEquals(
+            "http://192.168.1.1:8080/generate_204",
+            CaptivePortalPolicy.validateCustomUrl("http://192.168.1.1:8080/generate_204")
+        )
+        assertNull(CaptivePortalPolicy.validateCustomUrl(""))
+        assertNull(CaptivePortalPolicy.validateCustomUrl("ftp://cp.cloudflare.com/204"))
+        assertNull(CaptivePortalPolicy.validateCustomUrl("https://"))
+        assertNull(CaptivePortalPolicy.validateCustomUrl("https://example.com/204;id"))
+        assertNull(CaptivePortalPolicy.validateCustomUrl("https://example.com/204'"))
+        assertNull(CaptivePortalPolicy.validateCustomUrl("https://example.com/204\$x"))
+        assertNull(CaptivePortalPolicy.validateCustomUrl("https://example.com/with space"))
+
+        assertEquals(
+            Triple(
+                "http://cp.cloudflare.com/generate_204",
+                "https://cp.cloudflare.com/generate_204",
+                "http://cp.cloudflare.com/generate_204"
+            ),
+            CaptivePortalPolicy.deriveEndpointsForCustomUrl("https://cp.cloudflare.com/generate_204")
+        )
+        assertEquals(
+            Triple(
+                "http://captive.apple.com/hotspot-detect.html",
+                "https://captive.apple.com/hotspot-detect.html",
+                "http://captive.apple.com/hotspot-detect.html"
+            ),
+            CaptivePortalPolicy.deriveEndpointsForCustomUrl("http://captive.apple.com/hotspot-detect.html")
+        )
+
+        val cmd = CaptivePortalPolicy.buildApplyCustomCommand("https://cp.cloudflare.com/generate_204")
+        assertTrue(cmd != null)
+        assertTrue(cmd!!.contains("/system/bin/settings put global captive_portal_http_url 'http://cp.cloudflare.com/generate_204'"))
+        assertTrue(cmd.contains("/system/bin/settings put global captive_portal_https_url 'https://cp.cloudflare.com/generate_204'"))
+        assertTrue(cmd.contains("/system/bin/settings put global captive_portal_fallback_url 'http://cp.cloudflare.com/generate_204'"))
+        assertNull(CaptivePortalPolicy.buildApplyCustomCommand("https://bad.host/204`id`"))
+    }
 }
