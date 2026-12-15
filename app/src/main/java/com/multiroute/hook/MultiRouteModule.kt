@@ -50,11 +50,14 @@ class MultiRouteModule : XposedModule() {
         )
     }
 
+    private val activeVpnOwners = ActiveVpnOwnerRegistry()
+
     private val multiVpnHook: MultiVpnHook by lazy {
         MultiVpnHook(
             xposed = this,
             onHooksInstalled = { source -> beaconPublisher.publish(source, "hooks") },
-            onSecondaryVpnChanged = { vpnUidHook.refresh() }
+            onSecondaryVpnChanged = { vpnUidHook.refresh() },
+            activeVpnOwners = activeVpnOwners
         )
     }
 
@@ -63,7 +66,7 @@ class MultiRouteModule : XposedModule() {
             xposed = this,
             onHooksInstalled = { source -> beaconPublisher.publish(source, "hooks") },
             isSecondaryVpn = { multiVpnHook.isSecondaryVpn(it) },
-            otherActiveVpnOwnerUids = { multiVpnHook.activeOtherOwnerUids(it) }
+            activeVpnOwners = activeVpnOwners
         )
     }
 

@@ -22,7 +22,7 @@ internal class VpnUidRoutingHook(
     private val xposed: XposedModule,
     private val onHooksInstalled: (source: String) -> Unit = {},
     private val isSecondaryVpn: (Any) -> Boolean = { false },
-    private val otherActiveVpnOwnerUids: (Any) -> Set<Int> = { emptySet() }
+    private val activeVpnOwners: ActiveVpnOwnerRegistry = ActiveVpnOwnerRegistry()
 ) {
     private class TrackedVpn(val handler: Handler) {
         var overridden = false
@@ -38,6 +38,7 @@ internal class VpnUidRoutingHook(
 
     private val active = WeakHashMap<Any, TrackedVpn>()
     private val bypassingRangesHook = ThreadLocal<Boolean>()
+    @Volatile
     private var platform: Platform? = null
 
     @Synchronized
@@ -62,6 +63,7 @@ internal class VpnUidRoutingHook(
                         synchronized(active) {
                             active.computeIfAbsent(vpn) { TrackedVpn(Handler(api.looper.get(vpn) as Looper)) }
                         }
+                        observeVpnState(vpn, api)
                     }.onFailure { logFailure(it) }
                     val result = chain.proceed()
                     runCatching {
@@ -69,7 +71,11 @@ internal class VpnUidRoutingHook(
                         val tracked = synchronized(active) {
                             active.computeIfAbsent(vpn) { TrackedVpn(Handler(api.looper.get(vpn) as Looper)) }
                         }
+                        val changed = observeVpnState(vpn, api)
                         schedule(vpn, tracked, api)
+                        if (changed) {
+                            refreshOthers(vpn)
+                        }
                     }.onFailure { logFailure(it) }
                     result
                 }
@@ -108,7 +114,10 @@ internal class VpnUidRoutingHook(
                 xposed.deoptimize(disconnect)
                 xposed.hook(disconnect).intercept { chain ->
                     val result = chain.proceed()
-                    runCatching { refresh() }.onFailure { logFailure(it) }
+                    runCatching {
+                        chain.thisObject?.let { activeVpnOwners.markInactive(it) }
+                        refresh()
+                    }.onFailure { logFailure(it) }
                     result
                 }
                 installedHooks++
@@ -125,9 +134,24 @@ internal class VpnUidRoutingHook(
     }
 
     fun refresh() {
-        val api = synchronized(this) { platform } ?: return
+        val api = platform ?: return
         val tracked = synchronized(active) { active.toList() }
         for ((vpn, state) in tracked) schedule(vpn, state, api)
+    }
+
+    private fun refreshOthers(exceptVpn: Any) {
+        val api = platform ?: return
+        val tracked = synchronized(active) { active.toList() }
+        for ((vpn, state) in tracked) {
+            if (vpn !== exceptVpn) schedule(vpn, state, api)
+        }
+    }
+
+    private fun observeVpnState(vpn: Any, api: Platform): Boolean {
+        val userId = api.userId.getInt(vpn)
+        val ownerUid = api.ownerUid.getInt(vpn)
+        val iface = api.iface.get(vpn) as? String
+        return activeVpnOwners.record(vpn, userId, ownerUid, hasActiveInterface = iface != null)
     }
 
     private fun schedule(vpn: Any, state: TrackedVpn, api: Platform) {
@@ -135,10 +159,10 @@ internal class VpnUidRoutingHook(
             runCatching {
                 val file = File(RouteRuleBuilder.RULE_CACHE_PATH)
                 val secondary = isSecondaryVpn(vpn)
-                val otherOwners = otherActiveVpnOwnerUids(vpn)
-                if (!file.isFile && !secondary && otherOwners.isEmpty() && !state.overridden) return@runCatching
+                val hasOtherOwners = activeVpnOwners.hasAnyOtherActive(vpn)
+                if (!file.isFile && !secondary && !hasOtherOwners && !state.overridden) return@runCatching
                 val published = if (file.isFile) file.readText() else ""
-                synchronized(vpn) { update(vpn, state, api, published) }
+                synchronized(vpn) { update(vpn, state, api, published, secondary) }
             }.onFailure { logFailure(it) }
         }
     }
@@ -155,8 +179,10 @@ internal class VpnUidRoutingHook(
         if (api.lockdown.getBoolean(vpn) || api.runner.get(vpn) != null) return nativeRanges
         val ownerUid = api.ownerUid.getInt(vpn)
         if (ownerUid < 0) return nativeRanges
+        val iface = api.iface.get(vpn) as? String
+        activeVpnOwners.record(vpn, userId, ownerUid, hasActiveInterface = iface != null)
         val secondary = isSecondaryVpn(vpn)
-        val otherOwners = otherActiveVpnOwnerUids(vpn)
+        val otherOwners = activeVpnOwners.otherActiveOwnerUids(vpn, userId)
         val file = File(RouteRuleBuilder.RULE_CACHE_PATH)
         if (!file.isFile && !secondary && otherOwners.isEmpty()) return nativeRanges
         val published = if (file.isFile) file.readText() else ""
@@ -164,7 +190,6 @@ internal class VpnUidRoutingHook(
         val boot = Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
         val allRoutes = EffectiveRouteSnapshot.resolve(published, emptyMap(), boot)
         val vpnPackageRoutes = EffectiveRouteSnapshot.parseVpnPackageTargets(published, boot)
-        val iface = api.iface.get(vpn) as? String
         val ownerPackages = context.packageManager.getPackagesForUid(ownerUid)?.toList().orEmpty()
         val partition = EffectiveRouteSnapshot.partitionVpnRoutes(
             ifaceRoutes = allRoutes,
@@ -220,7 +245,7 @@ internal class VpnUidRoutingHook(
         }
     }
 
-    private fun update(vpn: Any, state: TrackedVpn, api: Platform, published: String) {
+    private fun update(vpn: Any, state: TrackedVpn, api: Platform, published: String, secondary: Boolean) {
         val agent = api.agent.get(vpn) ?: return
         val iface = api.iface.get(vpn) as? String ?: return
         val config = api.config.get(vpn) ?: return
@@ -231,6 +256,7 @@ internal class VpnUidRoutingHook(
         val userId = api.userId.getInt(vpn)
         val ownerUid = api.ownerUid.getInt(vpn)
         if (ownerUid < 0) return
+        activeVpnOwners.record(vpn, userId, ownerUid, hasActiveInterface = true)
         val allowed = api.allowed.get(config) as? List<*>
         val denied = api.denied.get(config) as? List<*>
         val boot = Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
@@ -245,8 +271,7 @@ internal class VpnUidRoutingHook(
         )
         val vpnRouteUids = partition.routeUids
         val excludedUids = partition.excludedUids
-        val secondary = isSecondaryVpn(vpn)
-        val otherOwners = otherActiveVpnOwnerUids(vpn)
+        val otherOwners = activeVpnOwners.otherActiveOwnerUids(vpn, userId)
         if (vpnRouteUids.isEmpty() && excludedUids.isEmpty() && !state.overridden && !secondary && otherOwners.isEmpty()) return
 
         @Suppress("UNCHECKED_CAST")

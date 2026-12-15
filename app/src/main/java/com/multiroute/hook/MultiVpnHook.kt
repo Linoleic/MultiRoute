@@ -29,7 +29,8 @@ import java.util.WeakHashMap
 internal class MultiVpnHook(
     private val xposed: XposedModule,
     private val onHooksInstalled: (source: String) -> Unit = {},
-    private val onSecondaryVpnChanged: () -> Unit = {}
+    private val onSecondaryVpnChanged: () -> Unit = {},
+    private val activeVpnOwners: ActiveVpnOwnerRegistry = ActiveVpnOwnerRegistry()
 ) {
     data class SlotKey(val userId: Int, val packageName: String)
 
@@ -118,6 +119,9 @@ internal class MultiVpnHook(
                     dispatchToSecondaryByCaller(api, vms, checkLockdown = true) { pkg, userId, vpn ->
                         val pfd = api.vpnEstablish.invoke(vpn, configArg)
                         if (pfd != null) {
+                            val ownerUid = runCatching { api.vpnOwnerUid.getInt(vpn) }.getOrDefault(-1)
+                            val iface = runCatching { api.vpnInterface.get(vpn) as? String }.getOrNull()
+                            activeVpnOwners.record(vpn, userId, ownerUid, hasActiveInterface = iface != null)
                             xposed.log(Log.INFO, HOOK_TAG, "[MultiVpn] Established secondary VPN for $pkg on user $userId")
                         }
                         pfd to (pfd != null)
@@ -236,6 +240,7 @@ internal class MultiVpnHook(
                                 while (iter.hasNext()) {
                                     val entry = iter.next()
                                     if (entry.key.userId == userId) {
+                                        activeVpnOwners.markInactive(entry.value)
                                         runCatching { api.vpnOnUserStopped?.invoke(entry.value) }
                                         iter.remove()
                                         changed = true
@@ -367,35 +372,6 @@ internal class MultiVpnHook(
 
     fun isSecondaryVpn(vpn: Any): Boolean = vpn in secondaryInstances
 
-    fun activeOtherOwnerUids(currentVpn: Any): Set<Int> {
-        val api = platform ?: return emptySet()
-        val vms = vpnManagerServiceInstance ?: return emptySet()
-        return runCatching {
-            val currentUserId = api.vpnUserId.getInt(currentVpn)
-            val mVpnsObj = api.mVpns.get(vms) ?: return@runCatching emptySet()
-            val result = linkedSetOf<Int>()
-            synchronized(mVpnsObj) {
-                val primaryVpn = (mVpnsObj as? SparseArray<*>)?.get(currentUserId)
-                if (primaryVpn != null && primaryVpn !== currentVpn) {
-                    val iface = api.vpnInterface.get(primaryVpn) as? String
-                    val ownerUid = api.vpnOwnerUid.getInt(primaryVpn)
-                    if (iface != null && ownerUid >= 10000) {
-                        result.add(ownerUid)
-                    }
-                }
-                for ((slot, vpn) in secondaryVpns) {
-                    if (slot.userId != currentUserId || vpn === currentVpn) continue
-                    val iface = api.vpnInterface.get(vpn) as? String
-                    val ownerUid = api.vpnOwnerUid.getInt(vpn)
-                    if (iface != null && ownerUid >= 10000) {
-                        result.add(ownerUid)
-                    }
-                }
-            }
-            result
-        }.getOrDefault(emptySet())
-    }
-
     fun reloadConfig() {
         val config = loadConfig(force = true)
         val api = platform ?: return
@@ -473,6 +449,7 @@ internal class MultiVpnHook(
                     runCatching { api.vpnGetPackage.invoke(it) as? String }.getOrNull()
                 }
                 if (primaryVpn != null && primaryPkg == targetPkg) {
+                    activeVpnOwners.markInactive(primaryVpn)
                     val token = Binder.clearCallingIdentity()
                     try {
                         api.vpnPrepare.invoke(primaryVpn, targetPkg, MultiVpnPolicy.LEGACY_VPN, MultiVpnPolicy.TYPE_VPN_SERVICE)
@@ -482,6 +459,9 @@ internal class MultiVpnHook(
                 }
             }
 
+            if (newPkg == MultiVpnPolicy.LEGACY_VPN) {
+                activeVpnOwners.markInactive(secondaryVpn)
+            }
             return api.vpnPrepare.invoke(secondaryVpn, oldPkg, newPkg, MultiVpnPolicy.TYPE_VPN_SERVICE) as Boolean
         }
     }
@@ -570,6 +550,7 @@ internal class MultiVpnHook(
     }
 
     private fun revokeSecondaryLocked(api: Platform, vpn: Any, pkg: String) {
+        activeVpnOwners.markInactive(vpn)
         val token = Binder.clearCallingIdentity()
         try {
             api.vpnPrepare.invoke(vpn, pkg, MultiVpnPolicy.LEGACY_VPN, MultiVpnPolicy.TYPE_VPN_SERVICE)
