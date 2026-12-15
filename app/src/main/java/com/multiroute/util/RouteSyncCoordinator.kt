@@ -115,7 +115,7 @@ internal class RouteSyncCoordinator(
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
             ?: return@withContext safeIfaces
 
-        val customProbeUrl = RouteConfigProvider.getFailoverProbeUrl(context).ifBlank { null }
+        val customProbeUrl = NetworkUtils.resolveActiveAppProbeUrl(context)
         val ifaceToNetworkMap = mutableMapOf<String, Network>()
         @Suppress("DEPRECATION")
         for (network in cm.allNetworks) {

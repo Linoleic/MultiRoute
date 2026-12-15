@@ -216,7 +216,11 @@ object ConfigTransfer {
                 s.integer("failoverHoldOffSeconds").also { require(it in 1..15) }
             if (s.has("failoverProbeUrl")) {
                 val url = s.string("failoverProbeUrl").trim()
-                require(url.isEmpty() || com.multiroute.util.NetworkUtils.isValidProbeUrl(url))
+                require(
+                    url.isEmpty() ||
+                        url == com.multiroute.util.CaptivePortalPolicy.APP_PROBE_FOLLOW_SYSTEM_CP ||
+                        com.multiroute.util.NetworkUtils.isValidProbeUrl(url)
+                )
                 values[RouteConfigProvider.KEY_FAILOVER_PROBE_URL] = url
             }
             if (s.has("secondaryCellularPreferredMode")) values[RouteConfigProvider.KEY_SECONDARY_CELLULAR_PREFERRED_MODE] =

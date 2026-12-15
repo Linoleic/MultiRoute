@@ -177,4 +177,47 @@ class CaptivePortalPolicyTest {
         assertTrue(cmd.contains("/system/bin/settings put global captive_portal_fallback_url 'http://cp.cloudflare.com/generate_204'"))
         assertNull(CaptivePortalPolicy.buildApplyCustomCommand("https://bad.host/204`id`"))
     }
+
+    @Test
+    fun resolveEffectiveAppProbeUrlAndProbeClassificationWorkAcrossModes() {
+        val cpState = CaptivePortalPolicy.SystemCaptivePortalState(
+            httpsUrl = "https://connect.rom.miui.com/generate_204"
+        )
+        assertNull(CaptivePortalPolicy.resolveEffectiveAppProbeUrl("", cpState))
+        assertEquals(
+            "https://connect.rom.miui.com/generate_204",
+            CaptivePortalPolicy.resolveEffectiveAppProbeUrl(CaptivePortalPolicy.APP_PROBE_FOLLOW_SYSTEM_CP, cpState)
+        )
+        assertEquals(
+            "http://cp.cloudflare.com/generate_204",
+            CaptivePortalPolicy.resolveEffectiveAppProbeUrl("http://cp.cloudflare.com/generate_204", cpState)
+        )
+        assertEquals(CaptivePortalPolicy.EndpointProbeOutcome.OK_204, CaptivePortalPolicy.classifyHttpCode(204))
+        assertEquals(CaptivePortalPolicy.EndpointProbeOutcome.CAPTIVE_PORTAL, CaptivePortalPolicy.classifyHttpCode(302))
+        assertEquals(CaptivePortalPolicy.EndpointProbeOutcome.CAPTIVE_PORTAL, CaptivePortalPolicy.classifyHttpCode(200))
+        assertEquals(CaptivePortalPolicy.EndpointProbeOutcome.HTTP_ERROR, CaptivePortalPolicy.classifyHttpCode(500))
+        assertEquals(CaptivePortalPolicy.EndpointProbeOutcome.TIMEOUT, CaptivePortalPolicy.classifyHttpCode(null))
+
+        val okBoth = CaptivePortalPolicy.CaptivePortalProbeResult(
+            targetId = "cloudflare",
+            http = CaptivePortalPolicy.SingleEndpointProbeResult(CaptivePortalPolicy.EndpointProbeOutcome.OK_204, 204, 42L),
+            https = CaptivePortalPolicy.SingleEndpointProbeResult(CaptivePortalPolicy.EndpointProbeOutcome.OK_204, 204, 58L)
+        )
+        assertEquals(CaptivePortalPolicy.CaptivePortalProbeSummary.ALL_OK, okBoth.summaryStatus())
+        assertEquals(58L, okBoth.bestRttMs)
+
+        val httpOnly = CaptivePortalPolicy.CaptivePortalProbeResult(
+            targetId = "google",
+            http = CaptivePortalPolicy.SingleEndpointProbeResult(CaptivePortalPolicy.EndpointProbeOutcome.OK_204, 204, 30L),
+            https = CaptivePortalPolicy.SingleEndpointProbeResult(CaptivePortalPolicy.EndpointProbeOutcome.TIMEOUT)
+        )
+        assertEquals(CaptivePortalPolicy.CaptivePortalProbeSummary.HTTP_ONLY, httpOnly.summaryStatus())
+
+        val portal = CaptivePortalPolicy.CaptivePortalProbeResult(
+            targetId = "miui",
+            http = CaptivePortalPolicy.SingleEndpointProbeResult(CaptivePortalPolicy.EndpointProbeOutcome.CAPTIVE_PORTAL, 302, 15L),
+            https = CaptivePortalPolicy.SingleEndpointProbeResult(CaptivePortalPolicy.EndpointProbeOutcome.TIMEOUT)
+        )
+        assertEquals(CaptivePortalPolicy.CaptivePortalProbeSummary.PORTAL_DETECTED, portal.summaryStatus())
+    }
 }

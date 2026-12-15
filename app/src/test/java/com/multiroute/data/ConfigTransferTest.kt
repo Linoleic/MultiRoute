@@ -266,11 +266,16 @@ class ConfigTransferTest {
             JSONObject()
                 .put("secondaryCellularAutoStart", true)
                 .put("secondaryCellularPreferredMode", 1)
+                .put("failoverProbeUrl", com.multiroute.util.CaptivePortalPolicy.APP_PROBE_FOLLOW_SYSTEM_CP)
         )
         val parsed = ConfigTransfer.parse(valid.toString())!!
         val settings = parsed.rulesSettings.getValue(ConfigTransfer.Section.ROUTING)
         assertEquals(true, settings[RouteConfigProvider.KEY_SECONDARY_CELLULAR_AUTO_START])
         assertEquals(1, settings[RouteConfigProvider.KEY_SECONDARY_CELLULAR_PREFERRED_MODE])
+        assertEquals(
+            com.multiroute.util.CaptivePortalPolicy.APP_PROBE_FOLLOW_SYSTEM_CP,
+            settings[RouteConfigProvider.KEY_FAILOVER_PROBE_URL]
+        )
 
         val badMode = document().put(
             "settings",

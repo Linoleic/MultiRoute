@@ -754,10 +754,10 @@ object NetworkUtils {
         val rttMs: Long?
     )
 
-    const val PROBE_URL_MIUI = "http://connect.rom.miui.com/generate_204"
-    const val PROBE_URL_HUAWEI = "http://connectivitycheck.platform.hicloud.com/generate_204"
-    const val PROBE_URL_CLOUDFLARE = "http://cp.cloudflare.com/generate_204"
-    const val PROBE_URL_GSTATIC = "http://connectivitycheck.gstatic.com/generate_204"
+    val PROBE_URL_MIUI: String = CaptivePortalPolicy.Preset.MIUI.httpUrl!!
+    val PROBE_URL_HUAWEI: String = CaptivePortalPolicy.Preset.HUAWEI.httpUrl!!
+    val PROBE_URL_CLOUDFLARE: String = CaptivePortalPolicy.Preset.CLOUDFLARE.httpUrl!!
+    val PROBE_URL_GSTATIC: String = CaptivePortalPolicy.Preset.GOOGLE.httpUrl!!
 
     internal const val PROBE_DNS_TIMEOUT_MS = 1200L
     internal const val PROBE_CONNECT_TIMEOUT_MS = 1500
@@ -784,8 +784,18 @@ object NetworkUtils {
         return if (!trimmed.isNullOrEmpty() && isValidProbeUrl(trimmed)) {
             listOf(trimmed)
         } else {
-            listOf(PROBE_URL_MIUI, PROBE_URL_HUAWEI, PROBE_URL_CLOUDFLARE, PROBE_URL_GSTATIC)
+            CaptivePortalPolicy.DEFAULT_APP_PROBE_URLS
         }
+    }
+
+    fun resolveActiveAppProbeUrl(context: Context): String? {
+        val saved = com.multiroute.data.RouteConfigProvider.getFailoverProbeUrl(context)
+        if (saved.isBlank()) return null
+        if (saved == CaptivePortalPolicy.APP_PROBE_FOLLOW_SYSTEM_CP) {
+            val sysState = CaptivePortalPolicy.readSystemState(context, includeDeviceConfig = false)
+            return CaptivePortalPolicy.resolveEffectiveAppProbeUrl(saved, sysState)
+        }
+        return saved.takeIf { isValidProbeUrl(it) }
     }
 
     internal fun raceProbes(timeoutMs: Long, tasks: List<() -> Boolean>): Boolean {
@@ -1043,7 +1053,7 @@ object NetworkUtils {
         val network = cm.allNetworks.firstOrNull { net ->
             cm.getLinkProperties(net)?.interfaceName == channel.interfaceName
         } ?: return@withContext InternetProbeResult(reachable = false, rttMs = null)
-        val customUrl = com.multiroute.data.RouteConfigProvider.getFailoverProbeUrl(context).ifBlank { null }
+        val customUrl = resolveActiveAppProbeUrl(context)
         probeNetworkRtt(network, customUrl = customUrl, stabilizeRtt = true)
     }
 
@@ -1057,7 +1067,7 @@ object NetworkUtils {
         if (probeable.isEmpty()) return@withContext emptyMap()
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
             ?: return@withContext emptyMap()
-        val customUrl = com.multiroute.data.RouteConfigProvider.getFailoverProbeUrl(context).ifBlank { null }
+        val customUrl = resolveActiveAppProbeUrl(context)
         val ifaceToNetworkMap = mutableMapOf<String, Network>()
         for (network in cm.allNetworks) {
             val iface = cm.getLinkProperties(network)?.interfaceName
@@ -1090,6 +1100,7 @@ object NetworkUtils {
             return@withContext INFO_HOTSPOT_DOWNLINK
         }
         val serverConfig = config ?: TestServerManager.getConfig(context)
+        val customProbeUrl = resolveActiveAppProbeUrl(context)
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         val targetNetwork = cm.allNetworks.firstOrNull { net ->
             cm.getLinkProperties(net)?.interfaceName == channel.interfaceName
@@ -1114,6 +1125,7 @@ object NetworkUtils {
         onChannelHealth: (channelId: String, interfaceName: String, result: InternetProbeResult) -> Unit = { _, _, _ -> }
     ): Map<String, String> = withContext(Dispatchers.IO) {
         val serverConfig = config ?: TestServerManager.getConfig(context)
+        val customProbeUrl = resolveActiveAppProbeUrl(context)
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         val ifaceToNetworkMap = mutableMapOf<String, Network>()
 
@@ -1138,7 +1150,7 @@ object NetworkUtils {
                         channel.id to ERR_IFACE_OFFLINE
                     } else {
                         coroutineScope {
-                            val healthDeferred = async { probeNetworkRtt(net, stabilizeRtt = true) }
+                            val healthDeferred = async { probeNetworkRtt(net, customUrl = customProbeUrl, stabilizeRtt = true) }
                             val egressDeferred = async {
                                 fetchPublicIpViaNetwork(net, serverConfig, isVpn = channel.isVpn)
                             }
@@ -1159,6 +1171,100 @@ object NetworkUtils {
         }
 
         deferredList.awaitAll().toMap()
+    }
+
+    @Suppress("DEPRECATION")
+    suspend fun probeCaptivePortalEndpoints(
+        context: Context,
+        channelInterfaceName: String?,
+        targets: List<CaptivePortalPolicy.CaptivePortalProbeTarget>,
+        onEachResult: (CaptivePortalPolicy.CaptivePortalProbeResult) -> Unit = {}
+    ): Map<String, CaptivePortalPolicy.CaptivePortalProbeResult> = withContext(Dispatchers.IO) {
+        if (targets.isEmpty()) return@withContext emptyMap()
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return@withContext emptyMap()
+        val network = if (!channelInterfaceName.isNullOrBlank()) {
+            cm.allNetworks.firstOrNull { net ->
+                cm.getLinkProperties(net)?.interfaceName == channelInterfaceName
+            }
+        } else {
+            cm.activeNetwork?.takeIf { net ->
+                cm.getNetworkCapabilities(net)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == false
+            } ?: cm.allNetworks.firstOrNull { net ->
+                val nc = cm.getNetworkCapabilities(net) ?: return@firstOrNull false
+                !nc.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+                    nc.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    nc.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            } ?: cm.activeNetwork
+        } ?: return@withContext emptyMap()
+
+        targets.map { target ->
+            async {
+                val (httpRes, httpsRes) = coroutineScope {
+                    val httpDeferred = target.httpUrl?.takeIf { isValidProbeUrl(it) }?.let { url ->
+                        async { probeCaptivePortalSingleEndpoint(network, url) }
+                    }
+                    val httpsDeferred = target.httpsUrl?.takeIf { isValidProbeUrl(it) }?.let { url ->
+                        async { probeCaptivePortalSingleEndpoint(network, url) }
+                    }
+                    httpDeferred?.await() to httpsDeferred?.await()
+                }
+                val result = CaptivePortalPolicy.CaptivePortalProbeResult(
+                    targetId = target.id,
+                    http = httpRes,
+                    https = httpsRes
+                )
+                onEachResult(result)
+                target.id to result
+            }
+        }.awaitAll().toMap()
+    }
+
+    private fun probeCaptivePortalSingleEndpoint(
+        network: Network,
+        rawUrl: String
+    ): CaptivePortalPolicy.SingleEndpointProbeResult {
+        val url = runCatching { URL(rawUrl) }.getOrNull()
+            ?: return CaptivePortalPolicy.SingleEndpointProbeResult(CaptivePortalPolicy.EndpointProbeOutcome.UNREACHABLE)
+        val deadlineNs = System.nanoTime() + 2500L * 1_000_000L
+        val dnsTimeout = boundedStepTimeoutMs(deadlineNs, 1200).toLong()
+        if (resolveHostWithTimeout(network, url.host, dnsTimeout) == null) {
+            return CaptivePortalPolicy.SingleEndpointProbeResult(CaptivePortalPolicy.EndpointProbeOutcome.DNS_FAILED)
+        }
+        val connectTimeout = boundedStepTimeoutMs(deadlineNs, 1500)
+        val readTimeout = boundedStepTimeoutMs(deadlineNs, 1500)
+        if (connectTimeout < MIN_ATTEMPT_BUDGET_MS || readTimeout < MIN_ATTEMPT_BUDGET_MS) {
+            return CaptivePortalPolicy.SingleEndpointProbeResult(CaptivePortalPolicy.EndpointProbeOutcome.TIMEOUT)
+        }
+        var conn: HttpURLConnection? = null
+        return try {
+            val startedNs = System.nanoTime()
+            conn = (network.openConnection(url) as HttpURLConnection).apply {
+                instanceFollowRedirects = false
+                this.connectTimeout = connectTimeout
+                this.readTimeout = readTimeout
+                requestMethod = "GET"
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Android; Mobile)")
+                setRequestProperty("Connection", "close")
+            }
+            val code = conn.responseCode
+            val rttMs = ((System.nanoTime() - startedNs) / 1_000_000L).coerceAtLeast(1L)
+            CaptivePortalPolicy.SingleEndpointProbeResult(
+                outcome = CaptivePortalPolicy.classifyHttpCode(code),
+                httpCode = code,
+                rttMs = rttMs
+            )
+        } catch (_: NoRouteToHostException) {
+            CaptivePortalPolicy.SingleEndpointProbeResult(CaptivePortalPolicy.EndpointProbeOutcome.UNREACHABLE)
+        } catch (_: BindException) {
+            CaptivePortalPolicy.SingleEndpointProbeResult(CaptivePortalPolicy.EndpointProbeOutcome.UNREACHABLE)
+        } catch (_: java.net.SocketTimeoutException) {
+            CaptivePortalPolicy.SingleEndpointProbeResult(CaptivePortalPolicy.EndpointProbeOutcome.TIMEOUT)
+        } catch (_: Exception) {
+            CaptivePortalPolicy.SingleEndpointProbeResult(CaptivePortalPolicy.EndpointProbeOutcome.TIMEOUT)
+        } finally {
+            try { conn?.disconnect() } catch (_: Exception) {}
+        }
     }
 
     data class TestServerProbeResult(

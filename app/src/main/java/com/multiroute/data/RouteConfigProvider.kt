@@ -489,7 +489,9 @@ class RouteConfigProvider : ContentProvider() {
         fun getFailoverProbeUrl(context: Context): String {
             val sp = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
             val raw = sp.getString(KEY_FAILOVER_PROBE_URL, null)?.trim().orEmpty()
-            return if (raw.isNotEmpty() && com.multiroute.util.NetworkUtils.isValidProbeUrl(raw)) raw else ""
+            return if (raw == com.multiroute.util.CaptivePortalPolicy.APP_PROBE_FOLLOW_SYSTEM_CP ||
+                (raw.isNotEmpty() && com.multiroute.util.NetworkUtils.isValidProbeUrl(raw))
+            ) raw else ""
         }
 
         fun setFailoverProbeUrl(context: Context, url: String): Boolean {
@@ -499,7 +501,9 @@ class RouteConfigProvider : ContentProvider() {
                 editor.remove(KEY_FAILOVER_PROBE_URL).apply()
                 return true
             }
-            if (!com.multiroute.util.NetworkUtils.isValidProbeUrl(trimmed)) return false
+            if (trimmed != com.multiroute.util.CaptivePortalPolicy.APP_PROBE_FOLLOW_SYSTEM_CP &&
+                !com.multiroute.util.NetworkUtils.isValidProbeUrl(trimmed)
+            ) return false
             editor.putString(KEY_FAILOVER_PROBE_URL, trimmed).apply()
             return true
         }
