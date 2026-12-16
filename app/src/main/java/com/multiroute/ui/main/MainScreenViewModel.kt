@@ -362,12 +362,12 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     fun selectCellularMode(mode: Int) = envDelegate.selectCellularMode(mode)
 
     // ------------------------------------------------------------------ Navigation & Dialogs
-    fun openTestServerDialog(initialVpn: Boolean = false) {
+    fun openTestServerDialog(initialTab: TestServerDialogTab = TestServerDialogTab.DIRECT) {
         _uiState.update {
             it.copy(
                 navigation = it.navigation.copy(
                     showTestServerDialog = true,
-                    testServerDialogInitialVpn = initialVpn
+                    testServerDialogInitialTab = initialTab
                 )
             )
         }

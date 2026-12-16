@@ -40,7 +40,7 @@
     <string name="settings_app_probe_mode_builtin">Built-in concurrent endpoints</string>
     <string name="settings_app_probe_mode_follow_cp">Follow system Captive Portal</string>
     <string name="settings_app_probe_mode_follow_cp_desc">System URL: %1$s</string>
-    <string name="settings_egress">Public-IP test</string>
+    <string name="settings_egress">Probes &amp; test endpoints</string>
     <string name="settings_root_env">Root environment</string>
     <string name="settings_kernel_rules">Kernel policy routing</string>
     <string name="settings_cellular_uids">Preferred cellular UIDs</string>
@@ -1583,4 +1583,7 @@
     <string name="egress_cap_ipv4">IPv4</string>
     <string name="egress_cap_ipv6">IPv6</string>
     <string name="egress_cap_geo">Geo</string>
+    <string name="test_server_tab_direct_short">Direct</string>
+    <string name="test_server_tab_vpn_short">VPN</string>
+    <string name="test_server_tab_probe204">204 Probe</string>
 </resources>

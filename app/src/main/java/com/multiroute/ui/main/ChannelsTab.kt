@@ -1129,7 +1129,7 @@ private fun HotspotUpstreamShortcut(
 private fun ChannelsTestSheet(
     uiState: MainUiState,
     healthMap: Map<String, ChannelHealthStatus>,
-    onChangeServer: () -> Unit,
+    onChangeServer: (TestServerDialogTab) -> Unit,
     onRun: () -> Unit,
     onProbeHealth: () -> Unit,
     onTestSingle: (NetworkChannel) -> Unit,
@@ -1161,7 +1161,7 @@ private fun ChannelsTestSheet(
             Row(
                 modifier = Modifier.fillMaxWidth()
                     .clip(MaterialTheme.shapes.medium)
-                    .clickable(onClick = onChangeServer)
+                    .clickable { onChangeServer(TestServerDialogTab.DIRECT) }
                     .padding(vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -1179,6 +1179,41 @@ private fun ChannelsTestSheet(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Text(
+                    stringResource(R.string.ui_change),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            val (probe204Label, _) = appProbeSummary(
+                context = context,
+                savedProbe = uiState.failoverProbeUrl,
+                cpState = uiState.captivePortalState
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth()
+                    .clip(MaterialTheme.shapes.medium)
+                    .clickable { onChangeServer(TestServerDialogTab.PROBE_204) }
+                    .padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Icon(
+                    painterResource(R.drawable.ic_symbol_network_check),
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.settings_failover_probe_url_title), style = MaterialTheme.typography.labelMedium)
+                    Text(
+                        probe204Label,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }

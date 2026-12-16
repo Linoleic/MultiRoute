@@ -577,11 +577,6 @@ internal fun NetworkSettingsPanel(uiState: MainUiState, viewModel: MainScreenVie
             }
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-            SettingsSectionLabel(com.multiroute.R.string.settings_detection_verification_section)
-
-            AppProbeUrlSettingRow(uiState = uiState, viewModel = viewModel)
-
-            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -656,7 +651,7 @@ internal fun TestNodeSettingsPanel(uiState: MainUiState, viewModel: MainScreenVi
                 }
 
                 FilledTonalButton(
-                    onClick = { viewModel.openTestServerDialog(initialVpn = false) },
+                    onClick = { viewModel.openTestServerDialog(TestServerDialogTab.DIRECT) },
                     shapes = ButtonDefaults.shapes()
                 ) {
                     Icon(painterResource(R.drawable.ic_symbol_tune), contentDescription = null, modifier = Modifier.size(16.dp))
@@ -691,7 +686,46 @@ internal fun TestNodeSettingsPanel(uiState: MainUiState, viewModel: MainScreenVi
                 }
 
                 FilledTonalButton(
-                    onClick = { viewModel.openTestServerDialog(initialVpn = true) },
+                    onClick = { viewModel.openTestServerDialog(TestServerDialogTab.VPN) },
+                    shapes = ButtonDefaults.shapes()
+                ) {
+                    Icon(painterResource(R.drawable.ic_symbol_tune), contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(stringResource(com.multiroute.R.string.ui_change))
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+            val (probeLabel, probeDetail) = appProbeSummary(
+                context = context,
+                savedProbe = uiState.failoverProbeUrl,
+                cpState = uiState.captivePortalState
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text(
+                        text = stringResource(com.multiroute.R.string.settings_failover_probe_url_title),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.outline
+                    )
+                    Text(
+                        text = probeLabel,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
+                    )
+                    Text(
+                        text = probeDetail,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+
+                FilledTonalButton(
+                    onClick = { viewModel.openTestServerDialog(TestServerDialogTab.PROBE_204) },
                     shapes = ButtonDefaults.shapes()
                 ) {
                     Icon(painterResource(R.drawable.ic_symbol_tune), contentDescription = null, modifier = Modifier.size(16.dp))
@@ -1365,214 +1399,40 @@ private fun SelectableOptionCard(
     }
 }
 
-@Composable
-private fun AppProbeUrlSettingRow(uiState: MainUiState, viewModel: MainScreenViewModel) {
-    var showProbeUrlDialog by remember { mutableStateOf(false) }
-    val cpState = uiState.captivePortalState
-    val savedProbe = uiState.failoverProbeUrl.trim()
-    val probeSummaryLabel = when {
-        savedProbe.isEmpty() -> stringResource(com.multiroute.R.string.settings_app_probe_mode_builtin)
-        savedProbe == CaptivePortalPolicy.APP_PROBE_FOLLOW_SYSTEM_CP ->
-            stringResource(com.multiroute.R.string.settings_app_probe_mode_follow_cp)
+internal fun appProbeSummary(
+    context: android.content.Context,
+    savedProbe: String,
+    cpState: CaptivePortalPolicy.SystemCaptivePortalState
+): Pair<String, String> {
+    val trimmed = savedProbe.trim()
+    val label = when {
+        trimmed.isEmpty() -> context.getString(com.multiroute.R.string.settings_app_probe_mode_builtin)
+        trimmed == CaptivePortalPolicy.APP_PROBE_FOLLOW_SYSTEM_CP ->
+            context.getString(com.multiroute.R.string.settings_app_probe_mode_follow_cp)
         else -> {
             val matched = CaptivePortalPolicy.Preset.entries.firstOrNull {
                 it != CaptivePortalPolicy.Preset.SYSTEM_DEFAULT &&
-                    (it.httpUrl.equals(savedProbe, ignoreCase = true) ||
-                        it.httpsUrl.equals(savedProbe, ignoreCase = true))
+                    (it.httpUrl.equals(trimmed, ignoreCase = true) ||
+                        it.httpsUrl.equals(trimmed, ignoreCase = true))
             }
-            if (matched != null) captivePortalPresetLabel(matched)
-            else stringResource(com.multiroute.R.string.settings_captive_portal_preset_custom)
+            when (matched) {
+                CaptivePortalPolicy.Preset.MIUI -> context.getString(com.multiroute.R.string.settings_captive_portal_preset_miui)
+                CaptivePortalPolicy.Preset.HUAWEI -> context.getString(com.multiroute.R.string.settings_captive_portal_preset_huawei)
+                CaptivePortalPolicy.Preset.VIVO -> context.getString(com.multiroute.R.string.settings_captive_portal_preset_vivo)
+                CaptivePortalPolicy.Preset.CLOUDFLARE -> context.getString(com.multiroute.R.string.settings_captive_portal_preset_cloudflare)
+                CaptivePortalPolicy.Preset.GOOGLE -> context.getString(com.multiroute.R.string.settings_captive_portal_preset_google)
+                else -> context.getString(com.multiroute.R.string.settings_captive_portal_preset_custom)
+            }
         }
     }
-    val probeSummaryDetail = when {
-        savedProbe.isEmpty() -> stringResource(com.multiroute.R.string.settings_failover_probe_url_default)
-        savedProbe == CaptivePortalPolicy.APP_PROBE_FOLLOW_SYSTEM_CP ->
-            cpState.effectiveUrl().ifBlank { stringResource(com.multiroute.R.string.settings_captive_portal_preset_default) }
-        else -> savedProbe
+    val detail = when {
+        trimmed.isEmpty() -> context.getString(com.multiroute.R.string.settings_failover_probe_url_default)
+        trimmed == CaptivePortalPolicy.APP_PROBE_FOLLOW_SYSTEM_CP ->
+            cpState.effectiveUrl().ifBlank { context.getString(com.multiroute.R.string.settings_captive_portal_preset_default) }
+        else -> trimmed
     }
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { showProbeUrlDialog = true }
-            .padding(vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(
-                text = stringResource(com.multiroute.R.string.settings_failover_probe_url_title),
-                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
-            )
-            Text(
-                text = probeSummaryLabel,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary
-            )
-            Text(
-                text = probeSummaryDetail,
-                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp, lineHeight = 15.sp),
-                color = MaterialTheme.colorScheme.outline
-            )
-        }
-        Icon(
-            painter = painterResource(com.multiroute.R.drawable.ic_symbol_chevron_right),
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.outline,
-            modifier = Modifier.size(18.dp)
-        )
-    }
-
-    if (showProbeUrlDialog) {
-        val isBuiltIn = savedProbe.isEmpty()
-        val isFollowSystem = savedProbe == CaptivePortalPolicy.APP_PROBE_FOLLOW_SYSTEM_CP
-        val matchedPreset = CaptivePortalPolicy.Preset.entries.firstOrNull { preset ->
-            preset != CaptivePortalPolicy.Preset.SYSTEM_DEFAULT &&
-                (preset.httpUrl.equals(savedProbe, ignoreCase = true) ||
-                    preset.httpsUrl.equals(savedProbe, ignoreCase = true))
-        }
-        val isCustomInitial = savedProbe.isNotEmpty() && !isFollowSystem && matchedPreset == null
-
-        var customExpanded by remember(showProbeUrlDialog) { mutableStateOf(isCustomInitial) }
-        var inputUrl by remember(showProbeUrlDialog) {
-            mutableStateOf(if (isCustomInitial) savedProbe else "")
-        }
-        var showError by remember { mutableStateOf(false) }
-
-        AlertDialog(
-            onDismissRequest = { showProbeUrlDialog = false },
-            title = {
-                AutoSizeDialogTitle(text = stringResource(com.multiroute.R.string.settings_failover_probe_url_title))
-            },
-            text = {
-                Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = stringResource(com.multiroute.R.string.settings_failover_probe_url_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    SelectableOptionCard(
-                        title = stringResource(com.multiroute.R.string.settings_app_probe_mode_builtin),
-                        subtitle = stringResource(com.multiroute.R.string.settings_failover_probe_url_default),
-                        selected = !customExpanded && isBuiltIn,
-                        onClick = {
-                            viewModel.updateFailoverProbeUrl("")
-                            showProbeUrlDialog = false
-                        }
-                    )
-                    val systemCpUrl = cpState.effectiveUrl()
-                    SelectableOptionCard(
-                        title = stringResource(com.multiroute.R.string.settings_app_probe_mode_follow_cp),
-                        subtitle = if (systemCpUrl.isNotBlank()) {
-                            stringResource(com.multiroute.R.string.settings_app_probe_mode_follow_cp_desc, systemCpUrl)
-                        } else {
-                            stringResource(com.multiroute.R.string.settings_captive_portal_preset_default)
-                        },
-                        selected = !customExpanded && isFollowSystem,
-                        onClick = {
-                            viewModel.updateFailoverProbeUrl(CaptivePortalPolicy.APP_PROBE_FOLLOW_SYSTEM_CP)
-                            showProbeUrlDialog = false
-                        }
-                    )
-                    CaptivePortalPolicy.Preset.entries
-                        .filter { it != CaptivePortalPolicy.Preset.SYSTEM_DEFAULT }
-                        .forEach { preset ->
-                            val probeUrl = preset.httpUrl ?: return@forEach
-                            SelectableOptionCard(
-                                title = captivePortalPresetLabel(preset),
-                                subtitle = probeUrl,
-                                selected = !customExpanded && matchedPreset == preset,
-                                onClick = {
-                                    viewModel.updateFailoverProbeUrl(probeUrl)
-                                    showProbeUrlDialog = false
-                                }
-                            )
-                        }
-                    val isCustomSelected = customExpanded || isCustomInitial
-                    SelectableOptionCard(
-                        title = stringResource(com.multiroute.R.string.settings_captive_portal_preset_custom),
-                        subtitle = if (!customExpanded) {
-                            if (isCustomInitial) savedProbe else stringResource(com.multiroute.R.string.settings_captive_portal_custom_hint)
-                        } else null,
-                        selected = isCustomSelected,
-                        onClick = { customExpanded = true },
-                        extraContent = {
-                            AnimatedVisibility(
-                                visible = customExpanded,
-                                enter = AppMotion.expand(),
-                                exit = AppMotion.collapse()
-                            ) {
-                                OutlinedTextField(
-                                    value = inputUrl,
-                                    onValueChange = { value ->
-                                        inputUrl = value.replace("\r", "").replace("\n", "")
-                                        showError = false
-                                    },
-                                    singleLine = false,
-                                    minLines = 1,
-                                    maxLines = 3,
-                                    textStyle = MaterialTheme.typography.bodySmall,
-                                    isError = showError,
-                                    label = {
-                                        Text(
-                                            text = stringResource(com.multiroute.R.string.settings_failover_probe_url_label),
-                                            style = MaterialTheme.typography.labelMedium
-                                        )
-                                    },
-                                    placeholder = {
-                                        Text(
-                                            text = stringResource(
-                                                com.multiroute.R.string.settings_failover_probe_url_placeholder,
-                                                NetworkUtils.PROBE_URL_CLOUDFLARE
-                                            ),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                                        )
-                                    },
-                                    supportingText = if (showError) {
-                                        { Text(stringResource(com.multiroute.R.string.settings_failover_probe_url_invalid)) }
-                                    } else null,
-                                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
-                                )
-                            }
-                        }
-                    )
-                }
-            },
-            confirmButton = {
-                if (customExpanded) {
-                    TextButton(
-                        enabled = inputUrl.isNotBlank() && inputUrl.trim() != savedProbe,
-                        onClick = {
-                            if (viewModel.updateFailoverProbeUrl(inputUrl)) {
-                                showProbeUrlDialog = false
-                            } else {
-                                showError = true
-                            }
-                        }
-                    ) {
-                        Text(stringResource(com.multiroute.R.string.ui_save_apply))
-                    }
-                } else {
-                    TextButton(onClick = { showProbeUrlDialog = false }) {
-                        Text(stringResource(com.multiroute.R.string.ui_close))
-                    }
-                }
-            },
-            dismissButton = if (customExpanded) {
-                {
-                    TextButton(onClick = { showProbeUrlDialog = false }) {
-                        Text(stringResource(com.multiroute.R.string.ui_cancel))
-                    }
-                }
-            } else null
-        )
-    }
+    return label to detail
 }
-
 @Composable
 private fun captivePortalPresetLabel(preset: CaptivePortalPolicy.Preset): String = when (preset) {
     CaptivePortalPolicy.Preset.SYSTEM_DEFAULT ->
@@ -1589,6 +1449,7 @@ private fun captivePortalPresetLabel(preset: CaptivePortalPolicy.Preset): String
         stringResource(com.multiroute.R.string.settings_captive_portal_preset_google)
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun CaptivePortalSettingRow(uiState: MainUiState, viewModel: MainScreenViewModel) {
     val context = LocalContext.current
@@ -1718,212 +1579,226 @@ private fun CaptivePortalSettingRow(uiState: MainUiState, viewModel: MainScreenV
             }
         }
 
-        AlertDialog(
+        ModalBottomSheet(
             onDismissRequest = { showCaptivePortalDialog = false },
-            title = { AutoSizeDialogTitle(stringResource(com.multiroute.R.string.settings_captive_portal_title)) },
-            text = {
-                Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = stringResource(com.multiroute.R.string.settings_captive_portal_desc),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+            sheetState = rememberBottomSheetState(
+                initialValue = SheetValue.Hidden,
+                enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
+            ),
+            shape = MaterialTheme.shapes.extraLarge
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .imePadding()
+                    .navigationBarsPadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = stringResource(com.multiroute.R.string.settings_captive_portal_title),
+                    style = MaterialTheme.typography.titleLarge
+                )
+                Text(
+                    text = stringResource(com.multiroute.R.string.settings_captive_portal_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
 
-                    if (probeableChannels.isNotEmpty()) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                if (probeableChannels.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = stringResource(com.multiroute.R.string.settings_captive_portal_probe_channel_label),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FilledTonalButton(
+                            onClick = { runMultiCpProbe() },
+                            enabled = !isProbingCp,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            modifier = Modifier.heightIn(min = 32.dp)
                         ) {
-                            Text(
-                                text = stringResource(com.multiroute.R.string.settings_captive_portal_probe_channel_label),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            FilledTonalButton(
-                                onClick = { runMultiCpProbe() },
-                                enabled = !isProbingCp,
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                modifier = Modifier.heightIn(min = 32.dp)
-                            ) {
-                                if (isProbingCp) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(14.dp),
-                                        strokeWidth = 2.dp
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
+                            if (isProbingCp) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(com.multiroute.R.string.settings_captive_portal_probe_running),
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            } else {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_symbol_network_check),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(
+                                        if (cpProbeResults.isEmpty()) com.multiroute.R.string.settings_captive_portal_probe_run
+                                        else com.multiroute.R.string.settings_captive_portal_probe_rerun
+                                    ),
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        probeableChannels.forEach { ch ->
+                            FilterChip(
+                                selected = selectedProbeIface == ch.interfaceName,
+                                onClick = {
+                                    if (!isProbingCp && selectedProbeIface != ch.interfaceName) {
+                                        selectedProbeIface = ch.interfaceName
+                                        cpProbeResults = emptyMap()
+                                    }
+                                },
+                                label = {
                                     Text(
-                                        text = stringResource(com.multiroute.R.string.settings_captive_portal_probe_running),
-                                        style = MaterialTheme.typography.labelMedium
-                                    )
-                                } else {
-                                    Icon(
-                                        painter = painterResource(R.drawable.ic_symbol_network_check),
-                                        contentDescription = null,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = stringResource(
-                                            if (cpProbeResults.isEmpty()) com.multiroute.R.string.settings_captive_portal_probe_run
-                                            else com.multiroute.R.string.settings_captive_portal_probe_rerun
-                                        ),
-                                        style = MaterialTheme.typography.labelMedium
+                                        text = NetworkUtils.channelLabel(context, ch),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1
                                     )
                                 }
-                            }
-                        }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            probeableChannels.forEach { ch ->
-                                FilterChip(
-                                    selected = selectedProbeIface == ch.interfaceName,
-                                    onClick = {
-                                        if (!isProbingCp && selectedProbeIface != ch.interfaceName) {
-                                            selectedProbeIface = ch.interfaceName
-                                            cpProbeResults = emptyMap()
-                                        }
-                                    },
-                                    label = {
-                                        Text(
-                                            text = NetworkUtils.channelLabel(context, ch),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            maxLines = 1
-                                        )
-                                    }
-                                )
-                            }
+                            )
                         }
                     }
+                }
 
-                    CaptivePortalPolicy.Preset.entries.forEach { preset ->
-                        val isSelected = !customExpanded && detectedPreset == preset
-                        val subtitle = if (preset == CaptivePortalPolicy.Preset.SYSTEM_DEFAULT) {
-                            val defaultUrl = cpState.effectiveDefaultUrl()
-                            if (defaultUrl.isNotBlank()) {
-                                stringResource(com.multiroute.R.string.settings_captive_portal_detected_default, defaultUrl)
-                            } else {
-                                stringResource(com.multiroute.R.string.settings_captive_portal_detected_default_unknown)
-                            }
+                CaptivePortalPolicy.Preset.entries.forEach { preset ->
+                    val isSelected = !customExpanded && detectedPreset == preset
+                    val subtitle = if (preset == CaptivePortalPolicy.Preset.SYSTEM_DEFAULT) {
+                        val defaultUrl = cpState.effectiveDefaultUrl()
+                        if (defaultUrl.isNotBlank()) {
+                            stringResource(com.multiroute.R.string.settings_captive_portal_detected_default, defaultUrl)
                         } else {
-                            preset.httpsUrl.orEmpty()
+                            stringResource(com.multiroute.R.string.settings_captive_portal_detected_default_unknown)
                         }
-                        SelectableOptionCard(
-                            title = captivePortalPresetLabel(preset),
-                            subtitle = subtitle,
-                            selected = isSelected,
-                            onClick = {
-                                viewModel.applyCaptivePortalPreset(preset)
-                                showCaptivePortalDialog = false
-                            },
-                            trailingContent = {
-                                CaptivePortalProbeBadge(
-                                    result = cpProbeResults[preset.id],
-                                    isProbing = isProbingCp &&
-                                        (preset != CaptivePortalPolicy.Preset.SYSTEM_DEFAULT || cpState.effectiveDefaultUrl().isNotBlank())
-                                )
-                            }
-                        )
+                    } else {
+                        preset.httpsUrl.orEmpty()
                     }
-
-                    val isCustomSelected = customExpanded || detectedPreset == null
                     SelectableOptionCard(
-                        title = stringResource(com.multiroute.R.string.settings_captive_portal_preset_custom),
-                        subtitle = if (!customExpanded) {
-                            if (detectedPreset == null && cpState.summaryUrl().isNotBlank()) {
-                                cpState.summaryUrl()
-                            } else {
-                                stringResource(com.multiroute.R.string.settings_captive_portal_custom_hint)
-                            }
-                        } else null,
-                        selected = isCustomSelected,
-                        onClick = { customExpanded = true },
+                        title = captivePortalPresetLabel(preset),
+                        subtitle = subtitle,
+                        selected = isSelected,
+                        onClick = {
+                            viewModel.applyCaptivePortalPreset(preset)
+                            showCaptivePortalDialog = false
+                        },
                         trailingContent = {
                             CaptivePortalProbeBadge(
-                                result = cpProbeResults["custom"],
-                                isProbing = false
+                                result = cpProbeResults[preset.id],
+                                isProbing = isProbingCp &&
+                                    (preset != CaptivePortalPolicy.Preset.SYSTEM_DEFAULT || cpState.effectiveDefaultUrl().isNotBlank())
                             )
-                        },
-                        extraContent = {
-                            AnimatedVisibility(
-                                visible = customExpanded,
-                                enter = AppMotion.expand(),
-                                exit = AppMotion.collapse()
-                            ) {
-                                OutlinedTextField(
-                                    value = customInput,
-                                    onValueChange = { value ->
-                                        customInput = value.replace("\r", "").replace("\n", "")
-                                        customError = false
-                                    },
-                                    singleLine = false,
-                                    minLines = 1,
-                                    maxLines = 3,
-                                    textStyle = MaterialTheme.typography.bodySmall,
-                                    isError = customError,
-                                    label = {
-                                        Text(
-                                            text = stringResource(com.multiroute.R.string.settings_captive_portal_custom_label),
-                                            style = MaterialTheme.typography.labelMedium
-                                        )
-                                    },
-                                    placeholder = {
-                                        Text(
-                                            text = stringResource(com.multiroute.R.string.settings_captive_portal_custom_placeholder),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                                        )
-                                    },
-                                    supportingText = {
-                                        Text(
-                                            text = stringResource(
-                                                if (customError) com.multiroute.R.string.settings_failover_probe_url_invalid
-                                                else com.multiroute.R.string.settings_captive_portal_custom_hint
-                                            )
-                                        )
-                                    },
-                                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
-                                )
-                            }
                         }
                     )
                 }
-            },
-            confirmButton = {
-                if (customExpanded) {
-                    TextButton(
-                        enabled = customInput.isNotBlank(),
-                        onClick = {
-                            if (viewModel.applyCustomCaptivePortalUrl(customInput)) {
-                                showCaptivePortalDialog = false
-                            } else {
-                                customError = true
-                            }
+
+                val isCustomSelected = customExpanded || detectedPreset == null
+                SelectableOptionCard(
+                    title = stringResource(com.multiroute.R.string.settings_captive_portal_preset_custom),
+                    subtitle = if (!customExpanded) {
+                        if (detectedPreset == null && cpState.summaryUrl().isNotBlank()) {
+                            cpState.summaryUrl()
+                        } else {
+                            stringResource(com.multiroute.R.string.settings_captive_portal_custom_hint)
                         }
-                    ) {
-                        Text(stringResource(com.multiroute.R.string.ui_save_apply))
+                    } else null,
+                    selected = isCustomSelected,
+                    onClick = { customExpanded = true },
+                    trailingContent = {
+                        CaptivePortalProbeBadge(
+                            result = cpProbeResults["custom"],
+                            isProbing = false
+                        )
+                    },
+                    extraContent = {
+                        AnimatedVisibility(
+                            visible = customExpanded,
+                            enter = AppMotion.expand(),
+                            exit = AppMotion.collapse()
+                        ) {
+                            OutlinedTextField(
+                                value = customInput,
+                                onValueChange = { value ->
+                                    customInput = value.replace("\r", "").replace("\n", "")
+                                    customError = false
+                                },
+                                singleLine = false,
+                                minLines = 1,
+                                maxLines = 3,
+                                textStyle = MaterialTheme.typography.bodySmall,
+                                isError = customError,
+                                label = {
+                                    Text(
+                                        text = stringResource(com.multiroute.R.string.settings_captive_portal_custom_label),
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                },
+                                placeholder = {
+                                    Text(
+                                        text = stringResource(com.multiroute.R.string.settings_captive_portal_custom_placeholder),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                    )
+                                },
+                                supportingText = {
+                                    Text(
+                                        text = stringResource(
+                                            if (customError) com.multiroute.R.string.settings_failover_probe_url_invalid
+                                            else com.multiroute.R.string.settings_captive_portal_custom_hint
+                                        )
+                                    )
+                                },
+                                modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                            )
+                        }
                     }
-                } else {
-                    TextButton(onClick = { showCaptivePortalDialog = false }) {
-                        Text(stringResource(com.multiroute.R.string.ui_close))
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (customExpanded) {
+                        TextButton(onClick = { showCaptivePortalDialog = false }) {
+                            Text(stringResource(com.multiroute.R.string.ui_cancel))
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(
+                            enabled = customInput.isNotBlank(),
+                            onClick = {
+                                if (viewModel.applyCustomCaptivePortalUrl(customInput)) {
+                                    showCaptivePortalDialog = false
+                                } else {
+                                    customError = true
+                                }
+                            }
+                        ) {
+                            Text(stringResource(com.multiroute.R.string.ui_save_apply))
+                        }
+                    } else {
+                        TextButton(onClick = { showCaptivePortalDialog = false }) {
+                            Text(stringResource(com.multiroute.R.string.ui_close))
+                        }
                     }
                 }
-            },
-            dismissButton = if (customExpanded) {
-                {
-                    TextButton(onClick = { showCaptivePortalDialog = false }) {
-                        Text(stringResource(com.multiroute.R.string.ui_cancel))
-                    }
-                }
-            } else null
-        )
+            }
+        }
     }
 }
 

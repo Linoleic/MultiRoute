@@ -40,7 +40,7 @@
     <string name="settings_app_probe_mode_builtin">内置多端点并发</string>
     <string name="settings_app_probe_mode_follow_cp">跟随系统 Captive Portal</string>
     <string name="settings_app_probe_mode_follow_cp_desc">当前系统地址：%1$s</string>
-    <string name="settings_egress">公网出口测试设置</string>
+    <string name="settings_egress">探测与测试节点</string>
     <string name="settings_root_env">Root 运行环境</string>
     <string name="settings_kernel_rules">内核策略路由规则</string>
     <string name="settings_cellular_uids">蜂窝首选 UID 集合</string>
@@ -1578,4 +1578,7 @@
     <string name="egress_cap_ipv4">IPv4</string>
     <string name="egress_cap_ipv6">IPv6</string>
     <string name="egress_cap_geo">归属地</string>
+    <string name="test_server_tab_direct_short">直连</string>
+    <string name="test_server_tab_vpn_short">VPN</string>
+    <string name="test_server_tab_probe204">204 探测</string>
 </resources>

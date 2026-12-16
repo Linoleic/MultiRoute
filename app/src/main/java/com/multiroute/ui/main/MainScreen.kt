@@ -711,9 +711,12 @@ fun MainScreen(
                     if (uiState.showTestServerDialog) {
                         TestServerConfigDialog(
                             currentConfig = uiState.testServerConfig,
-                            initialVpnTab = uiState.navigation.testServerDialogInitialVpn,
-                            onSave = { presetId, customUrl, vpnPresetId, vpnCustomUrl ->
+                            initialTab = uiState.navigation.testServerDialogInitialTab,
+                            currentProbeUrl = uiState.failoverProbeUrl,
+                            captivePortalState = uiState.captivePortalState,
+                            onSave = { presetId, customUrl, vpnPresetId, vpnCustomUrl, probeUrl ->
                                 viewModel.updateTestServerConfig(presetId, customUrl, vpnPresetId, vpnCustomUrl)
+                                viewModel.updateFailoverProbeUrl(probeUrl)
                             },
                             onDismiss = { viewModel.closeTestServerDialog() }
                         )

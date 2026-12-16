@@ -49,6 +49,8 @@ data class CellularControlUiState(
     val inventoryError: String? = null
 )
 
+enum class TestServerDialogTab { DIRECT, VPN, PROBE_204 }
+
 data class NavigationUiState(
     val requestedNetworkTool: NetworkTool? = null,
     val networkToolReturnTab: Int? = null,
@@ -56,7 +58,7 @@ data class NavigationUiState(
     val selectedAppForSheet: AppItem? = null,
     val selectedChannelForDetail: NetworkChannel? = null,
     val showTestServerDialog: Boolean = false,
-    val testServerDialogInitialVpn: Boolean = false,
+    val testServerDialogInitialTab: TestServerDialogTab = TestServerDialogTab.DIRECT,
     val showLogsDialog: Boolean = false,
     val isLoadingLogs: Boolean = false,
     val logsContent: String = "",

@@ -45,6 +45,7 @@ import com.multiroute.R
 import com.multiroute.model.TestServerConfig
 import com.multiroute.model.TestServerPreset
 import com.multiroute.theme.AppMotion
+import com.multiroute.util.CaptivePortalPolicy
 import com.multiroute.util.NetworkUtils
 import kotlinx.coroutines.launch
 
@@ -53,22 +54,53 @@ import kotlinx.coroutines.launch
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun TestServerConfigDialog(
+internal fun TestServerConfigDialog(
     currentConfig: TestServerConfig,
-    initialVpnTab: Boolean = false,
-    onSave: (presetId: String, customUrl: String?, vpnPresetId: String?, vpnCustomUrl: String?) -> Unit,
+    initialTab: TestServerDialogTab = TestServerDialogTab.DIRECT,
+    currentProbeUrl: String = "",
+    captivePortalState: CaptivePortalPolicy.SystemCaptivePortalState = CaptivePortalPolicy.SystemCaptivePortalState(),
+    onSave: (presetId: String, customUrl: String?, vpnPresetId: String?, vpnCustomUrl: String?, probeUrl: String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
 
-    var editingVpn by remember { mutableStateOf(initialVpnTab) }
+    var selectedTab by remember { mutableStateOf(initialTab) }
+    val editingVpn = selectedTab == TestServerDialogTab.VPN
     var directPresetId by remember { mutableStateOf(currentConfig.selectedPresetId) }
     var directCustomUrl by remember { mutableStateOf(currentConfig.customUrl.ifEmpty { "https://" }) }
     var vpnPresetId by remember { mutableStateOf(currentConfig.vpnPresetId) }
     var vpnCustomUrl by remember { mutableStateOf(currentConfig.vpnCustomUrl.ifEmpty { "https://" }) }
     var directUrlError by remember { mutableStateOf(false) }
     var vpnUrlError by remember { mutableStateOf(false) }
+
+    val savedProbeTrimmed = remember(currentProbeUrl) { currentProbeUrl.trim() }
+    val matchedProbePreset = remember(savedProbeTrimmed) {
+        CaptivePortalPolicy.Preset.entries.firstOrNull { preset ->
+            preset != CaptivePortalPolicy.Preset.SYSTEM_DEFAULT &&
+                (preset.httpUrl.equals(savedProbeTrimmed, ignoreCase = true) ||
+                    preset.httpsUrl.equals(savedProbeTrimmed, ignoreCase = true))
+        }
+    }
+    val initialProbeIsCustom = savedProbeTrimmed.isNotEmpty() &&
+        savedProbeTrimmed != CaptivePortalPolicy.APP_PROBE_FOLLOW_SYSTEM_CP &&
+        matchedProbePreset == null
+
+    var probeMode by remember {
+        mutableStateOf(
+            when {
+                savedProbeTrimmed.isEmpty() -> ""
+                savedProbeTrimmed == CaptivePortalPolicy.APP_PROBE_FOLLOW_SYSTEM_CP ->
+                    CaptivePortalPolicy.APP_PROBE_FOLLOW_SYSTEM_CP
+                matchedProbePreset != null -> matchedProbePreset.httpUrl.orEmpty()
+                else -> "__custom__"
+            }
+        )
+    }
+    var probeCustomUrl by remember {
+        mutableStateOf(if (initialProbeIsCustom) savedProbeTrimmed else "http://")
+    }
+    var probeUrlError by remember { mutableStateOf(false) }
 
     var isProbing by remember { mutableStateOf(false) }
     var probeResult by remember { mutableStateOf<NetworkUtils.TestServerProbeResult?>(null) }
@@ -132,30 +164,45 @@ fun TestServerConfigDialog(
                     .padding(bottom = 8.dp)
             ) {
                 SegmentedButton(
-                    selected = !editingVpn,
+                    selected = selectedTab == TestServerDialogTab.DIRECT,
                     onClick = {
-                        editingVpn = false
+                        selectedTab = TestServerDialogTab.DIRECT
                         probeResult = null
                     },
-                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 3),
                     label = {
                         Text(
-                            text = stringResource(R.string.test_server_tab_direct),
+                            text = stringResource(R.string.test_server_tab_direct_short),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
                 )
                 SegmentedButton(
-                    selected = editingVpn,
+                    selected = selectedTab == TestServerDialogTab.VPN,
                     onClick = {
-                        editingVpn = true
+                        selectedTab = TestServerDialogTab.VPN
                         probeResult = null
                     },
-                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 3),
                     label = {
                         Text(
-                            text = stringResource(R.string.test_server_tab_vpn),
+                            text = stringResource(R.string.test_server_tab_vpn_short),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                )
+                SegmentedButton(
+                    selected = selectedTab == TestServerDialogTab.PROBE_204,
+                    onClick = {
+                        selectedTab = TestServerDialogTab.PROBE_204
+                        probeResult = null
+                    },
+                    shape = SegmentedButtonDefaults.itemShape(index = 2, count = 3),
+                    label = {
+                        Text(
+                            text = stringResource(R.string.test_server_tab_probe204),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -164,7 +211,129 @@ fun TestServerConfigDialog(
             }
         }
 
-        if (editingVpn) {
+        if (selectedTab == TestServerDialogTab.PROBE_204) {
+            item(key = "probe204-hint") {
+                Text(
+                    text = stringResource(R.string.settings_failover_probe_url_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 4.dp)
+                )
+            }
+            val systemCpUrl = captivePortalState.effectiveUrl()
+            val modeEntries = listOf(
+                ChannelPickerEntry(
+                    key = "probe204:builtin",
+                    title = context.getString(R.string.settings_app_probe_mode_builtin),
+                    subtitle = context.getString(R.string.settings_failover_probe_url_default),
+                    icon = R.drawable.ic_symbol_network_check,
+                    selected = probeMode == "",
+                    onClick = {
+                        probeMode = ""
+                        probeUrlError = false
+                    }
+                ),
+                ChannelPickerEntry(
+                    key = "probe204:follow_cp",
+                    title = context.getString(R.string.settings_app_probe_mode_follow_cp),
+                    subtitle = if (systemCpUrl.isNotBlank()) {
+                        context.getString(R.string.settings_app_probe_mode_follow_cp_desc, systemCpUrl)
+                    } else {
+                        context.getString(R.string.settings_captive_portal_preset_default)
+                    },
+                    icon = R.drawable.ic_symbol_security,
+                    selected = probeMode == CaptivePortalPolicy.APP_PROBE_FOLLOW_SYSTEM_CP,
+                    onClick = {
+                        probeMode = CaptivePortalPolicy.APP_PROBE_FOLLOW_SYSTEM_CP
+                        probeUrlError = false
+                    }
+                )
+            )
+            itemsIndexed(modeEntries, key = { _, e -> e.key }) { idx, entry ->
+                ChannelOption(entry = entry, index = idx, count = modeEntries.size)
+            }
+
+            item(key = "sec-probe204-presets") {
+                TestServerSectionLabel(stringResource(R.string.settings_captive_portal_title), topPadding = true)
+            }
+            val presetEntries = CaptivePortalPolicy.Preset.entries
+                .filter { it != CaptivePortalPolicy.Preset.SYSTEM_DEFAULT }
+                .map { preset ->
+                    val url = preset.httpUrl.orEmpty()
+                    val titleRes = when (preset) {
+                        CaptivePortalPolicy.Preset.MIUI -> R.string.settings_captive_portal_preset_miui
+                        CaptivePortalPolicy.Preset.HUAWEI -> R.string.settings_captive_portal_preset_huawei
+                        CaptivePortalPolicy.Preset.VIVO -> R.string.settings_captive_portal_preset_vivo
+                        CaptivePortalPolicy.Preset.CLOUDFLARE -> R.string.settings_captive_portal_preset_cloudflare
+                        CaptivePortalPolicy.Preset.GOOGLE -> R.string.settings_captive_portal_preset_google
+                        CaptivePortalPolicy.Preset.SYSTEM_DEFAULT -> R.string.settings_captive_portal_preset_default
+                    }
+                    ChannelPickerEntry(
+                        key = "probe204:${preset.id}",
+                        title = context.getString(titleRes),
+                        subtitle = url,
+                        icon = R.drawable.ic_symbol_dns,
+                        selected = probeMode.equals(url, ignoreCase = true),
+                        onClick = {
+                            probeMode = url
+                            probeUrlError = false
+                        }
+                    )
+                }
+            itemsIndexed(presetEntries, key = { _, e -> e.key }) { idx, entry ->
+                ChannelOption(entry = entry, index = idx, count = presetEntries.size)
+            }
+
+            item(key = "sec-probe204-custom") {
+                TestServerSectionLabel(stringResource(R.string.test_server_section_custom), topPadding = true)
+                val customEntry = ChannelPickerEntry(
+                    key = "probe204:custom",
+                    title = stringResource(R.string.settings_captive_portal_preset_custom),
+                    subtitle = stringResource(R.string.settings_captive_portal_custom_hint),
+                    icon = R.drawable.ic_symbol_tune,
+                    selected = probeMode == "__custom__",
+                    onClick = {
+                        probeMode = "__custom__"
+                        probeUrlError = false
+                    }
+                )
+                Column(modifier = Modifier.selectableGroup()) {
+                    ChannelOption(entry = customEntry, index = 0, count = 1)
+                }
+                AnimatedVisibility(
+                    visible = probeMode == "__custom__",
+                    enter = AppMotion.expand(),
+                    exit = AppMotion.collapse()
+                ) {
+                    OutlinedTextField(
+                        value = probeCustomUrl,
+                        onValueChange = { updated ->
+                            probeCustomUrl = updated.replace("\r", "").replace("\n", "")
+                            probeUrlError = false
+                        },
+                        label = { Text(stringResource(R.string.settings_failover_probe_url_label)) },
+                        placeholder = {
+                            Text(
+                                text = stringResource(
+                                    R.string.settings_failover_probe_url_placeholder,
+                                    NetworkUtils.PROBE_URL_CLOUDFLARE
+                                )
+                            )
+                        },
+                        isError = probeUrlError,
+                        supportingText = if (probeUrlError) {
+                            { Text(stringResource(R.string.settings_failover_probe_url_invalid)) }
+                        } else null,
+                        singleLine = false,
+                        minLines = 1,
+                        maxLines = 3,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp)
+                    )
+                }
+            }
+        } else if (editingVpn) {
             item(key = "sec-vpn-mode") {
                 TestServerSectionLabel(stringResource(R.string.test_server_section_vpn_mode))
             }
@@ -259,7 +428,8 @@ fun TestServerConfigDialog(
             }
         }
 
-        item(key = "sec-custom") {
+        if (selectedTab != TestServerDialogTab.PROBE_204) {
+            item(key = "sec-custom") {
             TestServerSectionLabel(stringResource(R.string.test_server_section_custom), topPadding = true)
             val customEntry = ChannelPickerEntry(
                 key = "custom:${if (editingVpn) "vpn" else "direct"}",
@@ -307,6 +477,7 @@ fun TestServerConfigDialog(
                 )
             }
         }
+        }
 
         item(key = "probe-and-actions") {
             Column(
@@ -315,7 +486,8 @@ fun TestServerConfigDialog(
                     .padding(top = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                val targetUrl = activeDraftUrl(editingVpn)
+                if (selectedTab != TestServerDialogTab.PROBE_204) {
+                    val targetUrl = activeDraftUrl(editingVpn)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -406,6 +578,7 @@ fun TestServerConfigDialog(
                         }
                     }
                 }
+                }
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
@@ -420,8 +593,11 @@ fun TestServerConfigDialog(
                             directCustomUrl = "https://"
                             vpnPresetId = TestServerConfig.PRESET_VPN_AUTO
                             vpnCustomUrl = "https://"
+                            probeMode = ""
+                            probeCustomUrl = "http://"
                             directUrlError = false
                             vpnUrlError = false
+                            probeUrlError = false
                             probeResult = null
                         }
                     ) {
@@ -436,23 +612,32 @@ fun TestServerConfigDialog(
                             onClick = {
                                 val directNeedsCustom = directPresetId == TestServerConfig.PRESET_CUSTOM
                                 val vpnNeedsCustom = vpnPresetId == TestServerConfig.PRESET_CUSTOM
+                                val probeNeedsCustom = probeMode == "__custom__"
                                 val directOk = !directNeedsCustom || TestServerConfig.isValidCustomUrl(directCustomUrl)
                                 val vpnOk = !vpnNeedsCustom || TestServerConfig.isValidCustomUrl(vpnCustomUrl)
+                                val probeOk = !probeNeedsCustom || NetworkUtils.isValidProbeUrl(probeCustomUrl)
                                 if (!directOk) {
                                     directUrlError = true
-                                    editingVpn = false
+                                    selectedTab = TestServerDialogTab.DIRECT
                                     return@Button
                                 }
                                 if (!vpnOk) {
                                     vpnUrlError = true
-                                    editingVpn = true
+                                    selectedTab = TestServerDialogTab.VPN
                                     return@Button
                                 }
+                                if (!probeOk) {
+                                    probeUrlError = true
+                                    selectedTab = TestServerDialogTab.PROBE_204
+                                    return@Button
+                                }
+                                val finalProbeUrl = if (probeNeedsCustom) probeCustomUrl.trim() else probeMode
                                 onSave(
                                     directPresetId,
                                     if (directNeedsCustom) directCustomUrl.trim() else null,
                                     vpnPresetId,
-                                    if (vpnNeedsCustom) vpnCustomUrl.trim() else null
+                                    if (vpnNeedsCustom) vpnCustomUrl.trim() else null,
+                                    finalProbeUrl
                                 )
                             }
                         ) {
