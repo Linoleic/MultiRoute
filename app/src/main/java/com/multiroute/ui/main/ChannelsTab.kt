@@ -1158,6 +1158,29 @@ private fun ChannelsTestSheet(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+            val (probe204Label, _) = appProbeSummary(
+                context = context,
+                savedProbe = uiState.failoverProbeUrl,
+                cpState = uiState.captivePortalState
+            )
+            val directName = uiState.testServerConfig.displayName(context)
+            val vpnEffectiveServer = uiState.testServerConfig.effectiveForChannel(isVpn = true)
+            val showVpnSummary = uiState.channels.any { it.isVpn } &&
+                vpnEffectiveServer.activeUrl != uiState.testServerConfig.activeUrl
+            val endpointsSummary = if (showVpnSummary) {
+                stringResource(
+                    R.string.channel_egress_endpoints_summary_with_vpn,
+                    directName,
+                    vpnEffectiveServer.displayName(context),
+                    probe204Label
+                )
+            } else {
+                stringResource(
+                    R.string.channel_egress_endpoints_summary,
+                    directName,
+                    probe204Label
+                )
+            }
             Row(
                 modifier = Modifier.fillMaxWidth()
                     .clip(MaterialTheme.shapes.medium)
@@ -1173,10 +1196,10 @@ private fun ChannelsTestSheet(
                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Column(Modifier.weight(1f)) {
-                    Text(stringResource(R.string.settings_test_endpoint), style = MaterialTheme.typography.labelMedium)
+                    Text(stringResource(R.string.settings_egress), style = MaterialTheme.typography.labelMedium)
                     Text(
-                        uiState.testServerConfig.displayName(context),
-                        style = MaterialTheme.typography.bodyMedium,
+                        endpointsSummary,
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
@@ -1186,52 +1209,6 @@ private fun ChannelsTestSheet(
                     stringResource(R.string.ui_change),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary
-                )
-            }
-            val (probe204Label, _) = appProbeSummary(
-                context = context,
-                savedProbe = uiState.failoverProbeUrl,
-                cpState = uiState.captivePortalState
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth()
-                    .clip(MaterialTheme.shapes.medium)
-                    .clickable { onChangeServer(TestServerDialogTab.PROBE_204) }
-                    .padding(vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Icon(
-                    painterResource(R.drawable.ic_symbol_network_check),
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Column(Modifier.weight(1f)) {
-                    Text(stringResource(R.string.settings_failover_probe_url_title), style = MaterialTheme.typography.labelMedium)
-                    Text(
-                        probe204Label,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Text(
-                    stringResource(R.string.ui_change),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
-            val vpnEffectiveServer = uiState.testServerConfig.effectiveForChannel(isVpn = true)
-            if (uiState.channels.any { it.isVpn } && vpnEffectiveServer.activeUrl != uiState.testServerConfig.activeUrl) {
-                Text(
-                    stringResource(
-                        R.string.channel_egress_vpn_overseas_hint,
-                        vpnEffectiveServer.displayName(context)
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             if (uiState.channels.isEmpty()) {

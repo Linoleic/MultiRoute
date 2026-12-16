@@ -607,12 +607,16 @@ internal fun NetworkSettingsPanel(uiState: MainUiState, viewModel: MainScreenVie
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun TestNodeSettingsPanel(uiState: MainUiState, viewModel: MainScreenViewModel) {
     // 公网出口测试设置
     val context = LocalContext.current
     val vpnEffective = uiState.testServerConfig.effectiveForChannel(isVpn = true)
+    val (probeLabel, probeDetail) = appProbeSummary(
+        context = context,
+        savedProbe = uiState.failoverProbeUrl,
+        cpState = uiState.captivePortalState
+    )
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
@@ -627,112 +631,33 @@ internal fun TestNodeSettingsPanel(uiState: MainUiState, viewModel: MainScreenVi
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
             )
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(com.multiroute.R.string.test_server_tab_direct),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.outline
-                    )
-                    Text(
-                        text = uiState.testServerConfig.displayName(context),
-                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
-                    )
-                    Text(
-                        text = uiState.testServerConfig.activeUrl,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-
-                FilledTonalButton(
-                    onClick = { viewModel.openTestServerDialog(TestServerDialogTab.DIRECT) },
-                    shapes = ButtonDefaults.shapes()
-                ) {
-                    Icon(painterResource(R.drawable.ic_symbol_tune), contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(stringResource(com.multiroute.R.string.ui_change))
-                }
-            }
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(com.multiroute.R.string.test_server_tab_vpn),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.outline
-                    )
-                    Text(
-                        text = uiState.testServerConfig.vpnDisplayName(context),
-                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
-                    )
-                    Text(
-                        text = vpnEffective.activeUrl,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-
-                FilledTonalButton(
-                    onClick = { viewModel.openTestServerDialog(TestServerDialogTab.VPN) },
-                    shapes = ButtonDefaults.shapes()
-                ) {
-                    Icon(painterResource(R.drawable.ic_symbol_tune), contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(stringResource(com.multiroute.R.string.ui_change))
-                }
-            }
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-
-            val (probeLabel, probeDetail) = appProbeSummary(
-                context = context,
-                savedProbe = uiState.failoverProbeUrl,
-                cpState = uiState.captivePortalState
+            TestNodeSettingRow(
+                label = stringResource(com.multiroute.R.string.test_server_tab_direct),
+                value = uiState.testServerConfig.displayName(context),
+                detail = uiState.testServerConfig.activeUrl,
+                isMonoDetail = true,
+                onClick = { viewModel.openTestServerDialog(TestServerDialogTab.DIRECT) }
             )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                    Text(
-                        text = stringResource(com.multiroute.R.string.settings_failover_probe_url_title),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.outline
-                    )
-                    Text(
-                        text = probeLabel,
-                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
-                    )
-                    Text(
-                        text = probeDetail,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
 
-                FilledTonalButton(
-                    onClick = { viewModel.openTestServerDialog(TestServerDialogTab.PROBE_204) },
-                    shapes = ButtonDefaults.shapes()
-                ) {
-                    Icon(painterResource(R.drawable.ic_symbol_tune), contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(stringResource(com.multiroute.R.string.ui_change))
-                }
-            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+            TestNodeSettingRow(
+                label = stringResource(com.multiroute.R.string.test_server_tab_vpn),
+                value = uiState.testServerConfig.vpnDisplayName(context),
+                detail = vpnEffective.activeUrl,
+                isMonoDetail = true,
+                onClick = { viewModel.openTestServerDialog(TestServerDialogTab.VPN) }
+            )
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+            TestNodeSettingRow(
+                label = stringResource(com.multiroute.R.string.settings_failover_probe_url_title),
+                value = probeLabel,
+                detail = probeDetail,
+                isMonoDetail = false,
+                onClick = { viewModel.openTestServerDialog(TestServerDialogTab.PROBE_204) }
+            )
 
             Text(
                 text = stringResource(com.multiroute.R.string.ui_test_server_desc),
@@ -740,6 +665,49 @@ internal fun TestNodeSettingsPanel(uiState: MainUiState, viewModel: MainScreenVi
                 color = MaterialTheme.colorScheme.outline
             )
         }
+    }
+}
+
+@Composable
+private fun TestNodeSettingRow(
+    label: String,
+    value: String,
+    detail: String,
+    isMonoDetail: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.outline
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
+            )
+            Text(
+                text = detail,
+                style = MaterialTheme.typography.bodySmall,
+                fontFamily = if (isMonoDetail) FontFamily.Monospace else null,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+        Icon(
+            painter = painterResource(R.drawable.ic_symbol_chevron_right),
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+            tint = MaterialTheme.colorScheme.outline
+        )
     }
 }
 
