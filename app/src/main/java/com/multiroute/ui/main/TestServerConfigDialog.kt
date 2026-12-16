@@ -226,7 +226,6 @@ internal fun TestServerConfigDialog(
                     key = "probe204:builtin",
                     title = context.getString(R.string.settings_app_probe_mode_builtin),
                     subtitle = context.getString(R.string.settings_failover_probe_url_default),
-                    icon = R.drawable.ic_symbol_network_check,
                     selected = probeMode == "",
                     onClick = {
                         probeMode = ""
@@ -241,7 +240,6 @@ internal fun TestServerConfigDialog(
                     } else {
                         context.getString(R.string.settings_captive_portal_preset_default)
                     },
-                    icon = R.drawable.ic_symbol_security,
                     selected = probeMode == CaptivePortalPolicy.APP_PROBE_FOLLOW_SYSTEM_CP,
                     onClick = {
                         probeMode = CaptivePortalPolicy.APP_PROBE_FOLLOW_SYSTEM_CP
@@ -272,7 +270,6 @@ internal fun TestServerConfigDialog(
                         key = "probe204:${preset.id}",
                         title = context.getString(titleRes),
                         subtitle = url,
-                        icon = R.drawable.ic_symbol_dns,
                         selected = probeMode.equals(url, ignoreCase = true),
                         onClick = {
                             probeMode = url
@@ -290,7 +287,6 @@ internal fun TestServerConfigDialog(
                     key = "probe204:custom",
                     title = stringResource(R.string.settings_captive_portal_preset_custom),
                     subtitle = stringResource(R.string.settings_captive_portal_custom_hint),
-                    icon = R.drawable.ic_symbol_tune,
                     selected = probeMode == "__custom__",
                     onClick = {
                         probeMode = "__custom__"
@@ -342,7 +338,6 @@ internal fun TestServerConfigDialog(
                     key = "vpn:auto",
                     title = context.getString(R.string.test_server_vpn_auto),
                     subtitle = context.getString(R.string.test_server_vpn_auto_desc),
-                    icon = R.drawable.ic_symbol_vpn_key,
                     selected = vpnPresetId == TestServerConfig.PRESET_VPN_AUTO,
                     onClick = { selectPreset(TestServerConfig.PRESET_VPN_AUTO) }
                 ),
@@ -350,7 +345,6 @@ internal fun TestServerConfigDialog(
                     key = "vpn:follow_direct",
                     title = context.getString(R.string.test_server_vpn_follow_direct),
                     subtitle = context.getString(R.string.test_server_vpn_follow_direct_desc),
-                    icon = R.drawable.ic_symbol_language,
                     selected = vpnPresetId == TestServerConfig.PRESET_VPN_FOLLOW_DIRECT,
                     onClick = { selectPreset(TestServerConfig.PRESET_VPN_FOLLOW_DIRECT) }
                 )
@@ -367,7 +361,6 @@ internal fun TestServerConfigDialog(
                     key = "vpn:${preset.id}",
                     title = context.getString(preset.nameRes),
                     subtitle = presetSubtitle(preset),
-                    icon = R.drawable.ic_symbol_public,
                     selected = vpnPresetId == preset.id,
                     onClick = { selectPreset(preset.id) }
                 )
@@ -384,7 +377,6 @@ internal fun TestServerConfigDialog(
                     key = "vpn:${preset.id}",
                     title = context.getString(preset.nameRes),
                     subtitle = presetSubtitle(preset),
-                    icon = R.drawable.ic_symbol_dns,
                     selected = vpnPresetId == preset.id,
                     onClick = { selectPreset(preset.id) }
                 )
@@ -401,7 +393,6 @@ internal fun TestServerConfigDialog(
                     key = "direct:${preset.id}",
                     title = context.getString(preset.nameRes),
                     subtitle = presetSubtitle(preset),
-                    icon = R.drawable.ic_symbol_dns,
                     selected = directPresetId == preset.id,
                     onClick = { selectPreset(preset.id) }
                 )
@@ -418,7 +409,6 @@ internal fun TestServerConfigDialog(
                     key = "direct:${preset.id}",
                     title = context.getString(preset.nameRes),
                     subtitle = presetSubtitle(preset),
-                    icon = R.drawable.ic_symbol_public,
                     selected = directPresetId == preset.id,
                     onClick = { selectPreset(preset.id) }
                 )
@@ -435,7 +425,6 @@ internal fun TestServerConfigDialog(
                 key = "custom:${if (editingVpn) "vpn" else "direct"}",
                 title = stringResource(R.string.ui_custom_test_node),
                 subtitle = stringResource(R.string.ui_custom_test_node_desc),
-                icon = R.drawable.ic_symbol_tune,
                 selected = currentPresetId == TestServerConfig.PRESET_CUSTOM,
                 onClick = { selectPreset(TestServerConfig.PRESET_CUSTOM) }
             )

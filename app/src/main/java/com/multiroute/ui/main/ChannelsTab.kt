@@ -1190,7 +1190,7 @@ private fun ChannelsTestSheet(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Icon(
-                    painterResource(R.drawable.ic_symbol_dns),
+                    painterResource(R.drawable.ic_symbol_tune),
                     contentDescription = null,
                     modifier = Modifier.size(20.dp),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant

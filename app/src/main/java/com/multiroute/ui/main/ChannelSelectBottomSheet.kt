@@ -49,7 +49,7 @@ internal data class ChannelPickerEntry(
     val title: String,
     val subtitle: String,
     val note: String? = null,
-    @param:DrawableRes val icon: Int,
+    @param:DrawableRes val icon: Int? = null,
     val selected: Boolean? = null,
     val enabled: Boolean = true,
     val onClick: () -> Unit
@@ -880,8 +880,8 @@ internal fun ChannelOption(
             }
         }
     }
-    val leading: @Composable () -> Unit = {
-        Icon(painterResource(entry.icon), contentDescription = null)
+    val leading: (@Composable () -> Unit)? = entry.icon?.let { iconRes ->
+        { Icon(painterResource(iconRes), contentDescription = null) }
     }
     val trailing: @Composable () -> Unit = {
         if (entry.selected != null) {
