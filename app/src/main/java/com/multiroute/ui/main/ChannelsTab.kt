@@ -1102,10 +1102,12 @@ private fun HotspotUpstreamShortcut(
                 else -> null
             }
             if (note != null) {
+                val isErrorNote = blockedVpnLabel != null ||
+                    (activeVpnLabel == null && selectedVpnLabel == null && hookError)
                 Text(
                     note,
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (hookError || blockedVpnLabel != null) {
+                    color = if (isErrorNote) {
                         MaterialTheme.colorScheme.error
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
