@@ -1592,7 +1592,7 @@
     <string name="test_server_url_copied">Endpoint URL copied</string>
     <string name="tab_stats">Stats</string>
     <string name="stats_subtitle">Channel &amp; app traffic analytics</string>
-    <string name="traffic_range_billing_cycle">Cycle</string>
+    <string name="traffic_range_billing_cycle">This month</string>
     <string name="traffic_tab_overview">Overview</string>
     <string name="traffic_tab_channels">Channels</string>
     <string name="traffic_tab_apps">Apps</string>
@@ -1602,7 +1602,7 @@
     <string name="traffic_virtual_carry_note">Carried over physical links; excluded from physical totals</string>
     <string name="traffic_trend_today">Today (2h buckets)</string>
     <string name="traffic_trend_7d">Last 7 days</string>
-    <string name="traffic_trend_billing">Current billing cycle</string>
+    <string name="traffic_trend_billing">This month trend</string>
     <string name="traffic_trend_30d">Last 30 days</string>
     <string name="traffic_tap_bar_hint">Tap a bar for exact RX/TX</string>
     <string name="traffic_view_all">View all</string>
@@ -1694,7 +1694,7 @@
     <string name="traffic_sort_cd">Sort order</string>
     <string name="traffic_range_realtime">Live</string>
     <string name="traffic_range_7d_short">7d</string>
-    <string name="traffic_range_billing_short">Cycle</string>
+    <string name="traffic_range_billing_short">Month</string>
     <string name="traffic_range_30d_short">30d</string>
     <string name="traffic_tab_processes">Processes</string>
     <string name="traffic_live_physical_rate">Physical live rate</string>

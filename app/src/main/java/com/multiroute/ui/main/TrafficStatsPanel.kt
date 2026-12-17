@@ -691,26 +691,12 @@ private fun OverviewSubView(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.Bottom
                 ) {
-                    AnimatedContent(
-                        targetState = totalDisplayText,
-                        transitionSpec = {
-                            (fadeIn(tween(180)) + slideInVertically(tween(180)) { it / 4 })
-                                .togetherWith(fadeOut(tween(130)) + slideOutVertically(tween(130)) { -it / 4 })
-                                .using(null)
-                        },
-                        contentAlignment = Alignment.CenterStart,
-                        label = "hero_total"
-                    ) { formatted ->
-                        Text(
-                            text = formatted,
-                            style = MaterialTheme.typography.headlineMedium.copy(
-                                fontWeight = FontWeight.Bold,
-                                fontFeatureSettings = "tnum"
-                            ),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1
-                        )
-                    }
+                    RollingMetricText(
+                        formattedText = totalDisplayText,
+                        rawValue = displayTotal,
+                        style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
                     AnimatedContent(
                         targetState = rxTxDisplayText,
                         transitionSpec = {

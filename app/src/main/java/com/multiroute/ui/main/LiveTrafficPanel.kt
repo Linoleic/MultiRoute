@@ -121,25 +121,19 @@ private fun LiveDualSpeedColumn(
     ) {
         if (stats != null && stats.hasSpeedSample) {
             Column(horizontalAlignment = Alignment.End) {
-                Text(
-                    text = "↓ ${TrafficRateFormatter.formatSpeed(stats.rxBytesPerSec)}",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontWeight = FontWeight.SemiBold,
-                        fontFeatureSettings = "tnum"
-                    ),
-                    color = rxColor,
-                    maxLines = 1,
-                    softWrap = false
+                RollingMetricText(
+                    formattedText = TrafficRateFormatter.formatSpeed(stats.rxBytesPerSec),
+                    rawValue = stats.rxBytesPerSec,
+                    prefix = "↓ ",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = rxColor
                 )
-                Text(
-                    text = "↑ ${TrafficRateFormatter.formatSpeed(stats.txBytesPerSec)}",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontWeight = FontWeight.SemiBold,
-                        fontFeatureSettings = "tnum"
-                    ),
-                    color = txColor,
-                    maxLines = 1,
-                    softWrap = false
+                RollingMetricText(
+                    formattedText = TrafficRateFormatter.formatSpeed(stats.txBytesPerSec),
+                    rawValue = stats.txBytesPerSec,
+                    prefix = "↑ ",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = txColor
                 )
             }
         } else {
@@ -328,34 +322,37 @@ internal fun LiveTrafficOverviewView(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.Bottom
                     ) {
-                        AnimatedContent(
-                            targetState = TrafficRateFormatter.formatSpeed(physCombined),
-                            modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp),
-                            transitionSpec = {
-                                fadeIn(tween(120)).togetherWith(fadeOut(tween(90))).using(null)
-                            },
-                            contentAlignment = Alignment.CenterStart,
-                            label = "live_hero_total"
-                        ) { formatted ->
-                            Text(
-                                text = formatted,
-                                style = MaterialTheme.typography.headlineMedium.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    fontFeatureSettings = "tnum"
-                                ),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                        RollingMetricText(
+                            formattedText = TrafficRateFormatter.formatSpeed(physCombined),
+                            rawValue = physCombined,
+                            style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp)
+                        )
                         Column(horizontalAlignment = Alignment.End) {
-                            Text(
-                                text = "↓ ${TrafficRateFormatter.formatSpeed(physRxSec)} · ↑ ${TrafficRateFormatter.formatSpeed(physTxSec)}",
-                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                softWrap = false
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                RollingMetricText(
+                                    formattedText = TrafficRateFormatter.formatSpeed(physRxSec),
+                                    rawValue = physRxSec,
+                                    prefix = "↓ ",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = " · ",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                                RollingMetricText(
+                                    formattedText = TrafficRateFormatter.formatSpeed(physTxSec),
+                                    rawValue = physTxSec,
+                                    prefix = "↑ ",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                             Text(
                                 text = if (peakCombined > 0L) {
                                     stringResource(
@@ -1177,25 +1174,19 @@ private fun LiveProcessRow(
         ) {
             if (proc.combinedBytesPerSec > 0L) {
                 Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        text = "↓ ${TrafficRateFormatter.formatSpeed(proc.rxBytesPerSec)}",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = FontWeight.SemiBold,
-                            fontFeatureSettings = "tnum"
-                        ),
-                        color = rxColor,
-                        maxLines = 1,
-                        softWrap = false
+                    RollingMetricText(
+                        formattedText = TrafficRateFormatter.formatSpeed(proc.rxBytesPerSec),
+                        rawValue = proc.rxBytesPerSec,
+                        prefix = "↓ ",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = rxColor
                     )
-                    Text(
-                        text = "↑ ${TrafficRateFormatter.formatSpeed(proc.txBytesPerSec)}",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = FontWeight.SemiBold,
-                            fontFeatureSettings = "tnum"
-                        ),
-                        color = txColor,
-                        maxLines = 1,
-                        softWrap = false
+                    RollingMetricText(
+                        formattedText = TrafficRateFormatter.formatSpeed(proc.txBytesPerSec),
+                        rawValue = proc.txBytesPerSec,
+                        prefix = "↑ ",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = txColor
                     )
                 }
             } else if (proc.openTcpRxBytes > 0L || proc.openTcpTxBytes > 0L) {

@@ -186,16 +186,11 @@ fun ChannelTrafficRateRow(
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val rxColor = if (isDark) Color(0xFF60A5FA) else Color(0xFF2563EB)
     val txColor = if (isDark) Color(0xFFFB923C) else Color(0xFFEA580C)
-    val rxSpeedText = if (currentStats != null && currentStats.hasSpeedSample) {
-        TrafficRateFormatter.formatSpeed(currentStats.rxBytesPerSec)
-    } else {
-        "--"
-    }
-    val txSpeedText = if (currentStats != null && currentStats.hasSpeedSample) {
-        TrafficRateFormatter.formatSpeed(currentStats.txBytesPerSec)
-    } else {
-        "--"
-    }
+    val hasSample = currentStats != null && currentStats.hasSpeedSample
+    val rxSpeedBytes = if (hasSample) currentStats.rxBytesPerSec else 0L
+    val txSpeedBytes = if (hasSample) currentStats.txBytesPerSec else 0L
+    val rxSpeedText = if (hasSample) TrafficRateFormatter.formatSpeed(rxSpeedBytes) else "--"
+    val txSpeedText = if (hasSample) TrafficRateFormatter.formatSpeed(txSpeedBytes) else "--"
     Row(
         modifier = modifier,
         horizontalArrangement = Arrangement.spacedBy(if (dense) 8.dp else 10.dp),
@@ -204,12 +199,16 @@ fun ChannelTrafficRateRow(
         CompactRateBadge(
             isDownload = true,
             speedText = rxSpeedText,
+            rawBytesPerSec = rxSpeedBytes,
+            hasSample = hasSample,
             tint = rxColor,
             dense = dense
         )
         CompactRateBadge(
             isDownload = false,
             speedText = txSpeedText,
+            rawBytesPerSec = txSpeedBytes,
+            hasSample = hasSample,
             tint = txColor,
             dense = dense
         )
@@ -220,9 +219,15 @@ fun ChannelTrafficRateRow(
 private fun CompactRateBadge(
     isDownload: Boolean,
     speedText: String,
+    rawBytesPerSec: Long,
+    hasSample: Boolean,
     tint: Color,
     dense: Boolean
 ) {
+    val textStyle = (if (dense) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium).copy(
+        fontWeight = FontWeight.Bold,
+        fontFeatureSettings = "tnum"
+    )
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(if (dense) 2.dp else 3.dp)
@@ -238,16 +243,22 @@ private fun CompactRateBadge(
             tint = tint,
             modifier = Modifier.size(if (dense) 12.dp else 13.dp)
         )
-        Text(
-            text = speedText,
-            style = (if (dense) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium).copy(
-                fontWeight = FontWeight.Bold,
-                fontFeatureSettings = "tnum"
-            ),
-            color = tint,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis
-        )
+        if (hasSample) {
+            RollingMetricText(
+                formattedText = speedText,
+                rawValue = rawBytesPerSec,
+                style = textStyle,
+                color = tint
+            )
+        } else {
+            Text(
+                text = speedText,
+                style = textStyle,
+                color = tint,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
