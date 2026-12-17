@@ -4,7 +4,25 @@ import com.multiroute.ui.common.AutoSizeDialogTitle
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -26,14 +44,22 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -349,27 +375,43 @@ internal fun TrafficStatsTab(
                 }
             }
 
-            when (subView) {
-                TrafficSubView.OVERVIEW -> OverviewSubView(
-                    dashboard = dashboard,
-                    simQuotas = simQuotas,
-                    installedByRuleKey = installedByRuleKey,
-                    installedByUid = installedByUid,
-                    onOpenChannel = { inspectedChannelKey = it },
-                    onOpenApp = { inspectedAppKey = it },
-                    onSwitchView = { subView = it }
-                )
-                TrafficSubView.CHANNELS -> ChannelsSubView(
-                    dashboard = dashboard,
-                    simQuotas = simQuotas,
-                    onOpenChannel = { inspectedChannelKey = it }
-                )
-                TrafficSubView.APPS -> AppsSubView(
-                    dashboard = dashboard,
-                    installedByRuleKey = installedByRuleKey,
-                    installedByUid = installedByUid,
-                    onOpenApp = { inspectedAppKey = it }
-                )
+            AnimatedContent(
+                targetState = subView,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                transitionSpec = {
+                    val forward = targetState.ordinal > initialState.ordinal
+                    val slideIn = slideInHorizontally(
+                        animationSpec = tween(220, easing = FastOutSlowInEasing)
+                    ) { if (forward) it / 14 else -it / 14 } + fadeIn(tween(220))
+                    val slideOut = slideOutHorizontally(
+                        animationSpec = tween(160, easing = FastOutSlowInEasing)
+                    ) { if (forward) -it / 14 else it / 14 } + fadeOut(tween(150))
+                    slideIn togetherWith slideOut
+                },
+                label = "traffic_subview"
+            ) { targetView ->
+                when (targetView) {
+                    TrafficSubView.OVERVIEW -> OverviewSubView(
+                        dashboard = dashboard,
+                        simQuotas = simQuotas,
+                        installedByRuleKey = installedByRuleKey,
+                        installedByUid = installedByUid,
+                        onOpenChannel = { inspectedChannelKey = it },
+                        onOpenApp = { inspectedAppKey = it },
+                        onSwitchView = { subView = it }
+                    )
+                    TrafficSubView.CHANNELS -> ChannelsSubView(
+                        dashboard = dashboard,
+                        simQuotas = simQuotas,
+                        onOpenChannel = { inspectedChannelKey = it }
+                    )
+                    TrafficSubView.APPS -> AppsSubView(
+                        dashboard = dashboard,
+                        installedByRuleKey = installedByRuleKey,
+                        installedByUid = installedByUid,
+                        onOpenApp = { inspectedAppKey = it }
+                    )
+                }
             }
         }
     }
@@ -457,27 +499,41 @@ private fun OverviewSubView(
                 val displayRx = selectedPoint?.rxBytes ?: dashboard.totalPhysicalRxBytes
                 val displayTx = selectedPoint?.txBytes ?: dashboard.totalPhysicalTxBytes
 
+                val selectedLabelText = if (selectedPoint != null) {
+                    stringResource(R.string.traffic_selected_slot_label, selectedPoint.label)
+                } else {
+                    stringResource(R.string.traffic_physical_total)
+                }
+                val totalDisplayText = TrafficRateFormatter.formatTotalBytes(displayTotal)
+                val rxTxDisplayText = "↓ ${TrafficRateFormatter.formatTotalBytes(displayRx)} · ↑ ${TrafficRateFormatter.formatTotalBytes(displayTx)}"
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = if (selectedPoint != null) {
-                            stringResource(R.string.traffic_selected_slot_label, selectedPoint.label)
-                        } else {
-                            stringResource(R.string.traffic_physical_total)
+                    AnimatedContent(
+                        targetState = selectedLabelText to (selectedPoint != null),
+                        transitionSpec = {
+                            (fadeIn(tween(180)) + slideInVertically(tween(180)) { it / 5 })
+                                .togetherWith(fadeOut(tween(130)) + slideOutVertically(tween(130)) { -it / 5 })
+                                .using(SizeTransform(clip = false))
                         },
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = if (selectedPoint != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = if (selectedPoint != null) {
-                            Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .clickable { selectedTrendIdx = null }
-                        } else {
-                            Modifier
-                        }
-                    )
+                        label = "hero_eyebrow"
+                    ) { (text, isSlot) ->
+                        Text(
+                            text = text,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = if (isSlot) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = if (isSlot) {
+                                Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable { selectedTrendIdx = null }
+                            } else {
+                                Modifier
+                            }
+                        )
+                    }
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -498,23 +554,42 @@ private fun OverviewSubView(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.Bottom
                 ) {
-                    Text(
-                        text = TrafficRateFormatter.formatTotalBytes(displayTotal),
-                        style = MaterialTheme.typography.headlineMedium.copy(
-                            fontWeight = FontWeight.Bold,
-                            fontFeatureSettings = "tnum"
-                        ),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1
-                    )
-                    Text(
-                        text = "↓ ${TrafficRateFormatter.formatTotalBytes(displayRx)} · ↑ ${TrafficRateFormatter.formatTotalBytes(displayTx)}",
-                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(bottom = 3.dp)
-                    )
+                    AnimatedContent(
+                        targetState = totalDisplayText,
+                        transitionSpec = {
+                            (fadeIn(tween(180)) + slideInVertically(tween(180)) { it / 4 })
+                                .togetherWith(fadeOut(tween(130)) + slideOutVertically(tween(130)) { -it / 4 })
+                                .using(SizeTransform(clip = false))
+                        },
+                        label = "hero_total"
+                    ) { formatted ->
+                        Text(
+                            text = formatted,
+                            style = MaterialTheme.typography.headlineMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1
+                        )
+                    }
+                    AnimatedContent(
+                        targetState = rxTxDisplayText,
+                        transitionSpec = {
+                            fadeIn(tween(180)).togetherWith(fadeOut(tween(130)))
+                                .using(SizeTransform(clip = false))
+                        },
+                        label = "hero_rx_tx"
+                    ) { formatted ->
+                        Text(
+                            text = formatted,
+                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(bottom = 3.dp)
+                        )
+                    }
                 }
 
                 if (dashboard.overallTrend.isNotEmpty()) {
@@ -925,7 +1000,20 @@ private fun AppsSubView(
             }
         }
 
-        AnimatedVisibility(visible = searchExpanded || searchQuery.isNotEmpty()) {
+        val searchFocusRequester = remember { FocusRequester() }
+        LaunchedEffect(searchExpanded) {
+            if (searchExpanded) {
+                runCatching { searchFocusRequester.requestFocus() }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = searchExpanded || searchQuery.isNotEmpty(),
+            enter = expandVertically(
+                animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMedium)
+            ) + fadeIn(tween(180)),
+            exit = shrinkVertically(animationSpec = tween(180)) + fadeOut(tween(140))
+        ) {
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -967,7 +1055,9 @@ private fun AppsSubView(
                                 color = MaterialTheme.colorScheme.onSurface
                             ),
                             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(searchFocusRequester)
                         )
                     }
                     IconButton(
@@ -1010,18 +1100,29 @@ private fun AppsSubView(
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
                 ) {
                     itemsIndexed(filteredApps, key = { _, app -> app.appKey }) { idx, app ->
-                        if (idx > 0) {
-                            HorizontalDivider(
-                                modifier = Modifier.padding(vertical = 6.dp),
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                        Column(
+                            modifier = Modifier.animateItem(
+                                fadeInSpec = tween(180),
+                                placementSpec = spring(
+                                    dampingRatio = 0.85f,
+                                    stiffness = Spring.StiffnessMediumLow
+                                ),
+                                fadeOutSpec = tween(150)
+                            )
+                        ) {
+                            if (idx > 0) {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(vertical = 6.dp),
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                )
+                            }
+                            val appItem = installedByRuleKey[app.appKey] ?: installedByUid[app.uid]
+                            AppUsageRow(
+                                app = app,
+                                appItem = appItem,
+                                onClick = { onOpenApp(app.appKey) }
                             )
                         }
-                        val appItem = installedByRuleKey[app.appKey] ?: installedByUid[app.uid]
-                        AppUsageRow(
-                            app = app,
-                            appItem = appItem,
-                            onClick = { onOpenApp(app.appKey) }
-                        )
                     }
                 }
             }
@@ -1080,8 +1181,16 @@ private fun ChannelUsageRow(
                 tint = MaterialTheme.colorScheme.outline
             )
         }
+        var barAppeared by remember(channel.key) { mutableStateOf(false) }
+        LaunchedEffect(channel.key) { barAppeared = true }
+        val targetShare = (channel.sharePercent / 100f).coerceIn(0f, 1f)
+        val animatedShare by animateFloatAsState(
+            targetValue = if (barAppeared) targetShare else 0f,
+            animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+            label = "channel_share_${channel.key}"
+        )
         LinearProgressIndicator(
-            progress = { (channel.sharePercent / 100f).coerceIn(0f, 1f) },
+            progress = { animatedShare },
             modifier = Modifier
                 .fillMaxWidth()
                 .height(6.dp)
@@ -1150,8 +1259,16 @@ private fun SimQuotaProgressBanner(eval: com.multiroute.data.SimQuotaEvaluation)
                 }
             }
         }
+        var quotaAppeared by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) { quotaAppeared = true }
+        val targetQuota = (eval.usedPercent / 100f).coerceIn(0f, 1f)
+        val animatedQuota by animateFloatAsState(
+            targetValue = if (quotaAppeared) targetQuota else 0f,
+            animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+            label = "sim_quota_progress"
+        )
         LinearProgressIndicator(
-            progress = { (eval.usedPercent / 100f).coerceIn(0f, 1f) },
+            progress = { animatedQuota },
             modifier = Modifier
                 .fillMaxWidth()
                 .height(4.dp)
@@ -1688,8 +1805,15 @@ private fun AppDetailSheet(
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        var fgAppeared by remember(app.appKey) { mutableStateOf(false) }
+                        LaunchedEffect(app.appKey) { fgAppeared = true }
+                        val animatedFgRatio by animateFloatAsState(
+                            targetValue = if (fgAppeared) fgRatio else 0f,
+                            animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+                            label = "fg_bg_ratio"
+                        )
                         LinearProgressIndicator(
-                            progress = { fgRatio },
+                            progress = { animatedFgRatio },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(6.dp)
@@ -1891,6 +2015,14 @@ internal fun selectTrendAxisIndices(count: Int): List<Int> {
     return listOf(0, count / 4, count / 2, (count * 3) / 4, count - 1).distinct()
 }
 
+internal fun computeStaggeredBarProgress(globalProgress: Float, index: Int, count: Int): Float {
+    if (count <= 1) return globalProgress.coerceIn(0f, 1f)
+    val staggerBudget = 0.35f
+    val barSpan = 1f - staggerBudget
+    val start = (index.toFloat() / (count - 1).toFloat()) * staggerBudget
+    return ((globalProgress - start) / barSpan).coerceIn(0f, 1f)
+}
+
 @Composable
 private fun InteractiveTrendBarChart(
     points: List<TrafficTrendPoint>,
@@ -1903,10 +2035,12 @@ private fun InteractiveTrendBarChart(
 
     val rxColor = MaterialTheme.colorScheme.primary
     val txColor = MaterialTheme.colorScheme.tertiary
+    val separatorColor = MaterialTheme.colorScheme.surfaceContainerLow
     val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-    val guideColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+    val guideColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.38f)
     val selectedBgColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
     val maxTotal = points.maxOfOrNull { it.totalBytes }?.coerceAtLeast(1L) ?: 1L
+    val haptic = LocalHapticFeedback.current
 
     var internalSelectedIdx by remember(points) { mutableStateOf<Int?>(null) }
     val activeIdx = if (onSelectIdx != null) selectedIdx else internalSelectedIdx
@@ -1914,8 +2048,41 @@ private fun InteractiveTrendBarChart(
     val currentActiveIdx by rememberUpdatedState(activeIdx)
     val currentSetActiveIdx by rememberUpdatedState(setActiveIdx)
 
+    val pointsSignature = remember(points) { points.map { "${it.key}:${it.totalBytes}" } }
+    val growProgress = remember { Animatable(0f) }
+    LaunchedEffect(pointsSignature) {
+        growProgress.snapTo(0f)
+        growProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing)
+        )
+    }
+
+    var lastKnownSlot by remember(points) { mutableFloatStateOf(0f) }
+    LaunchedEffect(activeIdx) {
+        if (activeIdx != null) {
+            lastKnownSlot = activeIdx.toFloat()
+        }
+    }
+    val animatedCursorSlot by animateFloatAsState(
+        targetValue = activeIdx?.toFloat() ?: lastKnownSlot,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
+        label = "chart_cursor_slot"
+    )
+    val cursorAlpha by animateFloatAsState(
+        targetValue = if (activeIdx != null) 1f else 0f,
+        animationSpec = tween(durationMillis = 180),
+        label = "chart_cursor_alpha"
+    )
+    val nonSelectedAlpha by animateFloatAsState(
+        targetValue = if (activeIdx != null) 0.35f else 1f,
+        animationSpec = tween(durationMillis = 180),
+        label = "chart_dim_alpha"
+    )
+
     val yAxisWidth = 58.dp
     val dashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f) }
+    val barPath = remember { Path() }
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (showInlineHeaderReadout) {
@@ -1958,6 +2125,7 @@ private fun InteractiveTrendBarChart(
                         detectTapGestures { offset ->
                             val slotW = size.width.toFloat() / points.size.toFloat()
                             val idx = (offset.x / slotW).toInt().coerceIn(0, points.lastIndex)
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             currentSetActiveIdx(if (currentActiveIdx == idx) null else idx)
                         }
                     }
@@ -1966,14 +2134,17 @@ private fun InteractiveTrendBarChart(
                             change.consume()
                             val slotW = size.width.toFloat() / points.size.toFloat()
                             val idx = (change.position.x / slotW).toInt().coerceIn(0, points.lastIndex)
-                            currentSetActiveIdx(idx)
+                            if (idx != currentActiveIdx) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                currentSetActiveIdx(idx)
+                            }
                         }
                     }
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val w = size.width
                     val h = size.height
-                    val topPad = 4.dp.toPx()
+                    val topPad = 6.dp.toPx()
                     val plotH = (h - topPad).coerceAtLeast(1f)
 
                     // 3 horizontal dashed reference gridlines (100%, 50%, 0%)
@@ -1989,52 +2160,103 @@ private fun InteractiveTrendBarChart(
 
                     val slotW = w / points.size.toFloat()
                     val barW = (slotW * 0.56f).coerceIn(3.5.dp.toPx(), 11.dp.toPx())
-                    val corner = CornerRadius(3.dp.toPx(), 3.dp.toPx())
+                    val topCorner = CornerRadius(3.5.dp.toPx(), 3.5.dp.toPx())
+                    val bottomCorner = CornerRadius(1.5.dp.toPx(), 1.5.dp.toPx())
+                    val sepH = 1.dp.toPx()
+                    val globalProg = growProgress.value
+
+                    if (cursorAlpha > 0.01f) {
+                        val cursorSlotLeft = animatedCursorSlot * slotW
+                        val cursorCenterX = cursorSlotLeft + slotW * 0.5f
+                        drawRect(
+                            color = selectedBgColor.copy(alpha = selectedBgColor.alpha * cursorAlpha),
+                            topLeft = Offset(cursorSlotLeft, topPad),
+                            size = Size(slotW, plotH)
+                        )
+                        drawLine(
+                            color = guideColor.copy(alpha = guideColor.alpha * cursorAlpha),
+                            start = Offset(cursorCenterX, topPad),
+                            end = Offset(cursorCenterX, h),
+                            strokeWidth = 1.3.dp.toPx()
+                        )
+                    }
 
                     points.forEachIndexed { idx, pt ->
+                        if (pt.totalBytes <= 0L) return@forEachIndexed
+                        val barProg = FastOutSlowInEasing.transform(
+                            computeStaggeredBarProgress(globalProg, idx, points.size)
+                        )
+                        if (barProg <= 0.01f) return@forEachIndexed
+
                         val slotLeft = idx * slotW
                         val centerX = slotLeft + slotW * 0.5f
                         val barLeft = centerX - barW * 0.5f
                         val isSelected = activeIdx == idx
+                        val alpha = if (isSelected) 1f else nonSelectedAlpha
 
-                        if (isSelected) {
-                            drawRect(
-                                color = selectedBgColor,
-                                topLeft = Offset(slotLeft, topPad),
-                                size = Size(slotW, plotH)
+                        val totalRatio = (pt.totalBytes.toFloat() / maxTotal.toFloat()).coerceIn(0.03f, 1f)
+                        val totalH = plotH * totalRatio * barProg
+                        val rxRatio = pt.rxBytes.toFloat() / pt.totalBytes.toFloat()
+                        val rxH = totalH * rxRatio
+                        val txH = (totalH - rxH).coerceAtLeast(0f)
+
+                        barPath.reset()
+                        barPath.addRoundRect(
+                            RoundRect(
+                                left = barLeft,
+                                top = h - totalH,
+                                right = barLeft + barW,
+                                bottom = h,
+                                topLeftCornerRadius = topCorner,
+                                topRightCornerRadius = topCorner,
+                                bottomLeftCornerRadius = bottomCorner,
+                                bottomRightCornerRadius = bottomCorner
                             )
-                            drawLine(
-                                color = guideColor,
-                                start = Offset(centerX, topPad),
-                                end = Offset(centerX, h),
-                                strokeWidth = 1.2.dp.toPx()
-                            )
+                        )
+                        clipPath(barPath) {
+                            if (rxH > 0f) {
+                                drawRect(
+                                    brush = Brush.verticalGradient(
+                                        colors = listOf(
+                                            rxColor.copy(alpha = alpha),
+                                            rxColor.copy(alpha = alpha * 0.68f)
+                                        ),
+                                        startY = h - rxH,
+                                        endY = h
+                                    ),
+                                    topLeft = Offset(barLeft, h - rxH),
+                                    size = Size(barW, rxH)
+                                )
+                            }
+                            if (txH > 0f) {
+                                drawRect(
+                                    brush = Brush.verticalGradient(
+                                        colors = listOf(
+                                            txColor.copy(alpha = alpha),
+                                            txColor.copy(alpha = alpha * 0.78f)
+                                        ),
+                                        startY = h - totalH,
+                                        endY = h - rxH
+                                    ),
+                                    topLeft = Offset(barLeft, h - totalH),
+                                    size = Size(barW, txH)
+                                )
+                            }
+                            if (rxH > 2.dp.toPx() && txH > 2.dp.toPx()) {
+                                drawRect(
+                                    color = separatorColor,
+                                    topLeft = Offset(barLeft, h - rxH - sepH * 0.5f),
+                                    size = Size(barW, sepH)
+                                )
+                            }
                         }
 
-                        if (pt.totalBytes > 0L) {
-                            val dimAlpha = if (activeIdx != null && !isSelected) 0.35f else 1f
-                            val totalRatio = (pt.totalBytes.toFloat() / maxTotal.toFloat()).coerceIn(0.03f, 1f)
-                            val totalH = plotH * totalRatio
-                            val rxRatio = pt.rxBytes.toFloat() / pt.totalBytes.toFloat()
-                            val rxH = totalH * rxRatio
-                            val txH = (totalH - rxH).coerceAtLeast(0f)
-
-                            if (txH > 0f) {
-                                drawRoundRect(
-                                    color = txColor.copy(alpha = dimAlpha),
-                                    topLeft = Offset(barLeft, h - totalH),
-                                    size = Size(barW, txH),
-                                    cornerRadius = corner
-                                )
-                            }
-                            if (rxH > 0f) {
-                                drawRoundRect(
-                                    color = rxColor.copy(alpha = dimAlpha),
-                                    topLeft = Offset(barLeft, h - rxH),
-                                    size = Size(barW, rxH),
-                                    cornerRadius = corner
-                                )
-                            }
+                        if (isSelected && cursorAlpha > 0.01f) {
+                            drawCircle(
+                                color = rxColor.copy(alpha = cursorAlpha),
+                                radius = 2.8.dp.toPx(),
+                                center = Offset(centerX, (h - totalH - 4.dp.toPx()).coerceAtLeast(3.dp.toPx()))
+                            )
                         }
                     }
                 }
@@ -2192,7 +2414,11 @@ private fun StaticUidAttributionCard(attribution: StaticUidAttribution) {
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier
+                .padding(14.dp)
+                .animateContentSize(
+                    animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)
+                ),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(

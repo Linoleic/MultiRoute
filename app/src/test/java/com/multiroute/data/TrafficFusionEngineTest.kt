@@ -242,4 +242,17 @@ class TrafficFusionEngineTest {
         assertEquals(0, d30.first())
         assertEquals(29, d30.last())
     }
+
+    @Test
+    fun computeStaggeredBarProgress_staggersMonotonicallyAndClamps() {
+        assertEquals(0.4f, com.multiroute.ui.main.computeStaggeredBarProgress(0.4f, 0, 1), 1e-4f)
+        assertEquals(0f, com.multiroute.ui.main.computeStaggeredBarProgress(0f, 0, 12), 1e-4f)
+        assertEquals(1f, com.multiroute.ui.main.computeStaggeredBarProgress(1f, 11, 12), 1e-4f)
+
+        val pFirst = com.multiroute.ui.main.computeStaggeredBarProgress(0.5f, 0, 12)
+        val pMid = com.multiroute.ui.main.computeStaggeredBarProgress(0.5f, 6, 12)
+        val pLast = com.multiroute.ui.main.computeStaggeredBarProgress(0.5f, 11, 12)
+        assertTrue(pFirst > pMid)
+        assertTrue(pMid > pLast)
+    }
 }
