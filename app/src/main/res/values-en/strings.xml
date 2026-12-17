@@ -1625,7 +1625,6 @@
     <string name="traffic_cat_vpn">VPN tunnel</string>
     <string name="traffic_cat_hotspot">Hotspot</string>
     <string name="traffic_actions_cd">Stats actions</string>
-    <string name="traffic_virtual_inline_summary">Virtual: VPN %1$s · Hotspot %2$s</string>
     <string name="traffic_quota_menu_action">Billing cycle &amp; SIM quotas</string>
     <string name="traffic_export_csv_action">Export CSV report</string>
     <string name="traffic_csv_exported">Traffic CSV exported</string>

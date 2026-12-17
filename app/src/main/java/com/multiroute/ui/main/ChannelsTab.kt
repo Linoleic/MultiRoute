@@ -310,8 +310,8 @@ fun ChannelsTab(
             val toggleColors = ToggleButtonDefaults.colors(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                 contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                checkedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                checkedContentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                checkedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                checkedContentColor = MaterialTheme.colorScheme.onPrimaryContainer
             )
             Box(
                 modifier = Modifier
@@ -948,40 +948,51 @@ private fun VpnUpstreamShortcut(
     onClick: () -> Unit
 ) {
     val upstream = rememberVpnUpstream(channel, channels, scenario)
-    Row(
-        modifier = Modifier.fillMaxWidth()
-            .clip(MaterialTheme.shapes.small)
-            .clickable(enabled = upstream.canEdit, onClick = onClick)
-            .heightIn(min = 32.dp)
-            .padding(start = 8.dp, top = 3.dp, bottom = 3.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh
     ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                stringResource(R.string.ui_vpn_upstream_shortcut, upstream.configuredLabel()),
-                style = MaterialTheme.typography.labelMedium,
-                color = if (upstream.canEdit) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            val note = when {
-                !upstream.canEdit -> stringResource(R.string.ui_vpn_upstream_owner_unavailable)
-                upstream.scenarioName != null -> stringResource(R.string.ui_vpn_upstream_scenario, upstream.scenarioName)
-                upstream.needsReconnect -> stringResource(R.string.ui_vpn_upstream_reconnect_short)
-                else -> null
-            }
-            if (note != null) {
-                Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        if (upstream.canEdit) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(enabled = upstream.canEdit, onClick = onClick)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             Icon(
-                painterResource(R.drawable.ic_symbol_chevron_right),
+                painter = painterResource(R.drawable.ic_symbol_route),
                 contentDescription = null,
                 modifier = Modifier.size(16.dp),
-                tint = MaterialTheme.colorScheme.primary
+                tint = if (upstream.canEdit) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
             )
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    stringResource(R.string.ui_vpn_upstream_shortcut, upstream.configuredLabel()),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (upstream.canEdit) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val note = when {
+                    !upstream.canEdit -> stringResource(R.string.ui_vpn_upstream_owner_unavailable)
+                    upstream.scenarioName != null -> stringResource(R.string.ui_vpn_upstream_scenario, upstream.scenarioName)
+                    upstream.needsReconnect -> stringResource(R.string.ui_vpn_upstream_reconnect_short)
+                    else -> null
+                }
+                if (note != null) {
+                    Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            if (upstream.canEdit) {
+                Icon(
+                    painterResource(R.drawable.ic_symbol_chevron_right),
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
         }
     }
 }
@@ -1004,67 +1015,78 @@ private fun HotspotUpstreamShortcut(
         selectedVpnLabel != null -> stringResource(R.string.ui_vpn_upstream_shortcut, selectedVpnLabel)
         else -> stringResource(R.string.ui_vpn_upstream_shortcut, physicalFallbackLabel)
     }
-    Row(
-        modifier = Modifier.fillMaxWidth()
-            .clip(MaterialTheme.shapes.small)
-            .clickable(onClick = onClick)
-            .heightIn(min = 32.dp)
-            .padding(start = 8.dp, top = 3.dp, bottom = 3.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh
     ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                headlineText,
-                style = MaterialTheme.typography.labelMedium,
-                color = if (blockedVpnLabel != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onClick)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_symbol_route),
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+                tint = if (blockedVpnLabel != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
             )
-            val hookError = status.isHotspotEnabled && status.hotspotHookState != com.multiroute.util.HotspotHookState.LOADED
-            val waitingMismatch = selectedVpnLabel == null &&
-                status.isHotspotEnabled &&
-                status.hotspotHookState == com.multiroute.util.HotspotHookState.LOADED &&
-                isHotspotUpstreamWaiting(status.hotspotUpstreamTarget, status.hotspotUpstreamActive, channels)
-            val note = when {
-                activeVpnLabel != null -> if (hotspotState.settings.vpnKillSwitchEnabled) {
-                    stringResource(R.string.hotspot_vpn_killswitch_title)
-                } else {
-                    stringResource(R.string.ui_hotspot_physical_upstream_fallback) + ": " + physicalFallbackLabel
-                }
-                blockedVpnLabel != null ->
-                    stringResource(R.string.hotspot_upstream_blocked_by_killswitch, blockedVpnLabel)
-                selectedVpnLabel != null ->
-                    stringResource(R.string.hotspot_vpn_share_fallback_to_desc, selectedVpnLabel, physicalFallbackLabel)
-                hookError -> stringResource(when (status.hotspotHookState) {
-                    com.multiroute.util.HotspotHookState.VERSION_MISMATCH -> R.string.dual_wifi_hotspot_upstream_hook_old
-                    com.multiroute.util.HotspotHookState.NOT_LOADED -> R.string.dual_wifi_hotspot_upstream_hook_warning
-                    else -> R.string.dual_wifi_hotspot_upstream_hook_unknown
-                })
-                status.isHotspotSwitching -> stringResource(R.string.dual_wifi_hotspot_upstream_switching)
-                waitingMismatch -> stringResource(R.string.dual_wifi_hotspot_upstream_waiting)
-                else -> null
-            }
-            if (note != null) {
-                val isErrorNote = blockedVpnLabel != null ||
-                    (activeVpnLabel == null && selectedVpnLabel == null && hookError)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    note,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (isErrorNote) {
-                        MaterialTheme.colorScheme.error
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    }
+                    headlineText,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (blockedVpnLabel != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
+                val hookError = status.isHotspotEnabled && status.hotspotHookState != com.multiroute.util.HotspotHookState.LOADED
+                val waitingMismatch = selectedVpnLabel == null &&
+                    status.isHotspotEnabled &&
+                    status.hotspotHookState == com.multiroute.util.HotspotHookState.LOADED &&
+                    isHotspotUpstreamWaiting(status.hotspotUpstreamTarget, status.hotspotUpstreamActive, channels)
+                val note = when {
+                    activeVpnLabel != null -> if (hotspotState.settings.vpnKillSwitchEnabled) {
+                        stringResource(R.string.hotspot_vpn_killswitch_title)
+                    } else {
+                        stringResource(R.string.ui_hotspot_physical_upstream_fallback) + ": " + physicalFallbackLabel
+                    }
+                    blockedVpnLabel != null ->
+                        stringResource(R.string.hotspot_upstream_blocked_by_killswitch, blockedVpnLabel)
+                    selectedVpnLabel != null ->
+                        stringResource(R.string.hotspot_vpn_share_fallback_to_desc, selectedVpnLabel, physicalFallbackLabel)
+                    hookError -> stringResource(when (status.hotspotHookState) {
+                        com.multiroute.util.HotspotHookState.VERSION_MISMATCH -> R.string.dual_wifi_hotspot_upstream_hook_old
+                        com.multiroute.util.HotspotHookState.NOT_LOADED -> R.string.dual_wifi_hotspot_upstream_hook_warning
+                        else -> R.string.dual_wifi_hotspot_upstream_hook_unknown
+                    })
+                    status.isHotspotSwitching -> stringResource(R.string.dual_wifi_hotspot_upstream_switching)
+                    waitingMismatch -> stringResource(R.string.dual_wifi_hotspot_upstream_waiting)
+                    else -> null
+                }
+                if (note != null) {
+                    val isErrorNote = blockedVpnLabel != null ||
+                        (activeVpnLabel == null && selectedVpnLabel == null && hookError)
+                    Text(
+                        note,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (isErrorNote) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+                }
             }
+            Icon(
+                painterResource(R.drawable.ic_symbol_chevron_right),
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+                tint = if (blockedVpnLabel != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+            )
         }
-        Icon(
-            painterResource(R.drawable.ic_symbol_chevron_right),
-            contentDescription = null,
-            modifier = Modifier.size(16.dp),
-            tint = if (blockedVpnLabel != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
-        )
     }
 }
 
@@ -1372,7 +1394,7 @@ private fun ChannelsTestSheet(
 /**
  * 单个通道卡片视图 (ChannelsTab，清晰展示 WLAN SSID 网络名称，点击可查看详情)
  */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun ChannelDetailCard(
     channel: NetworkChannel,
@@ -1417,128 +1439,121 @@ fun ChannelDetailCard(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .background(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shape = CircleShape
+                        ),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .background(
-                                color = MaterialTheme.colorScheme.primaryContainer,
-                                shape = CircleShape
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            painter = painterResource(getTransportIcon(channel.transportType)),
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
+                    Icon(
+                        painter = painterResource(getTransportIcon(channel.transportType)),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
 
-                    Column(
-                        modifier = Modifier.weight(1f, fill = false),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        val context = LocalContext.current
-                        val channelName = NetworkUtils.channelLabel(context, channel)
-                        val typeLabel = if (channel.isVpn) {
-                            NetworkUtils.channelLabel(context, channel.transportType, channel.interfaceName, channel.ssid)
-                        } else {
-                            channelName
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    val context = LocalContext.current
+                    val channelName = NetworkUtils.channelLabel(context, channel)
+                    val metaText = buildString {
+                        append(channel.interfaceName)
+                        if (channel.isVpn && channel.underlyingIface != null && vpnUpstreamAction == null) {
+                            append(" · ")
+                            append(stringResource(R.string.channel_vpn_underlying, channel.underlyingIface))
+                        } else if (channel.ssid != null && !channelName.contains(channel.ssid)) {
+                            append(" · SSID: ")
+                            append(channel.ssid)
                         }
+                    }
+                    Text(
+                        text = channelName,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically
+                    ) {
                         Text(
-                            text = channelName,
-                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = if (channel.isVpn && channel.underlyingIface != null && vpnUpstreamAction == null) {
-                                stringResource(R.string.channel_iface_type, channel.interfaceName, typeLabel) +
-                                    " · " + stringResource(R.string.channel_vpn_underlying, channel.underlyingIface)
-                            } else {
-                                stringResource(R.string.channel_iface_type, channel.interfaceName, typeLabel) +
-                                    if (channel.ssid != null) " · SSID: ${channel.ssid}" else ""
-                            },
-                            style = MaterialTheme.typography.labelSmall,
+                            text = metaText,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
                             color = MaterialTheme.colorScheme.outline,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                    }
-                }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    if (channel.isVpn) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.secondaryContainer
-                        ) {
-                            Text(
-                                text = stringResource(R.string.channel_badge_vpn),
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                maxLines = 1,
-                                softWrap = false
-                            )
+                        if (channel.isVpn) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.channel_badge_vpn),
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
                         }
-                    }
-                    if (channel.isDefault) {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.primary
-                        ) {
-                            Text(
-                                text = stringResource(R.string.vm_system_default),
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onPrimary,
-                                maxLines = 1,
-                                softWrap = false
-                            )
+                        if (channel.isDefault) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primary
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.vm_system_default),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        } else if (channel.isHotspot) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = MaterialTheme.colorScheme.tertiaryContainer
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.channel_badge_hotspot),
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
                         }
-                    } else if (channel.isHotspot) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.tertiaryContainer
-                        ) {
-                            Text(
-                                text = stringResource(R.string.channel_badge_hotspot),
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                maxLines = 1,
-                                softWrap = false
-                            )
+                        if (!channel.isHotspot && !channel.isVpn && !channel.isValidated) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHighest
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.channel_badge_unvalidated),
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
                         }
-                    }
-                    if (!channel.isHotspot && !channel.isVpn && !channel.isValidated) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHighest
-                        ) {
-                            Text(
-                                text = stringResource(R.string.channel_badge_unvalidated),
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                softWrap = false
-                            )
+                        if (!channel.isHotspot && healthStatus != null) {
+                            ChannelHealthBadge(status = healthStatus)
                         }
-                    }
-                    if (!channel.isHotspot && healthStatus != null) {
-                        ChannelHealthBadge(status = healthStatus)
                     }
                 }
 
@@ -1554,10 +1569,9 @@ fun ChannelDetailCard(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
 
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
                     text = if (channel.isHotspot) {
@@ -1567,7 +1581,7 @@ fun ChannelDetailCard(
                     } else {
                         stringResource(R.string.ui_intranet_ip, channel.ipAddress ?: stringResource(R.string.ui_no_intranet_ip))
                     },
-                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.outline,
                     fontFamily = FontFamily.Monospace,
@@ -1577,7 +1591,8 @@ fun ChannelDetailCard(
                 if (trafficFlow != null) {
                     ChannelTrafficRateRow(
                         interfaceName = channel.interfaceName,
-                        trafficFlow = trafficFlow
+                        trafficFlow = trafficFlow,
+                        dense = compact
                     )
                 } else if (!compact) {
                     Text(

@@ -726,20 +726,6 @@ private fun OverviewSubView(
                         chartHeight = 124.dp
                     )
                 }
-
-                val vpnTotal = dashboard.totalVpnRxBytes + dashboard.totalVpnTxBytes
-                val hsTotal = dashboard.totalHotspotRxBytes + dashboard.totalHotspotTxBytes
-                if (vpnTotal > 0L || hsTotal > 0L) {
-                    Text(
-                        text = stringResource(
-                            R.string.traffic_virtual_inline_summary,
-                            TrafficRateFormatter.formatTotalBytes(vpnTotal),
-                            TrafficRateFormatter.formatTotalBytes(hsTotal)
-                        ),
-                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                        color = MaterialTheme.colorScheme.outline
-                    )
-                }
             }
         }
 

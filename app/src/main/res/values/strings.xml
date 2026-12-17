@@ -1620,7 +1620,6 @@
     <string name="traffic_cat_vpn">VPN 隧道</string>
     <string name="traffic_cat_hotspot">热点转发</string>
     <string name="traffic_actions_cd">统计操作</string>
-    <string name="traffic_virtual_inline_summary">隧道/热点：VPN %1$s · 热点 %2$s</string>
     <string name="traffic_quota_menu_action">账单日与 SIM 配额</string>
     <string name="traffic_export_csv_action">导出 CSV 报告</string>
     <string name="traffic_csv_exported">已导出流量统计 CSV</string>
