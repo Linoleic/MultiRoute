@@ -1,0 +1,121 @@
+package com.multiroute.data
+
+import com.multiroute.util.NetStatsNetworkIdentity
+import com.multiroute.util.NetStatsParseResult
+import com.multiroute.util.NetStatsTransport
+import com.multiroute.util.NetStatsUidBucket
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.LocalDate
+import java.time.ZoneId
+
+class TrafficFusionEngineTest {
+
+    @Test
+    fun fusesNetStatsAndHistoryWithoutDoubleCountingAndSupportsCrossQueries() {
+        val today = LocalDate.of(2026, 12, 17)
+        val zone = ZoneId.of("UTC")
+        val epoch10 = today.atTime(10, 0).atZone(zone).toEpochSecond()
+
+        val wifiIdentity = NetStatsNetworkIdentity(NetStatsTransport.WIFI, wifiSsid = "F5G", activeInterface = "wlan0")
+        val simIdentity = NetStatsNetworkIdentity(NetStatsTransport.MOBILE, subId = 3, activeInterface = "rmnet_data4")
+        val netStats = NetStatsParseResult(
+            activeInterfaceByIdentityKey = mapOf(
+                wifiIdentity.identityKey() to "wlan0",
+                simIdentity.identityKey() to "rmnet_data4"
+            ),
+            buckets = listOf(
+                NetStatsUidBucket(10315, wifiIdentity, isForeground = true, startEpochSec = epoch10, rxBytes = 6_000L, rxPackets = 6L, txBytes = 1_000L, txPackets = 2L),
+                NetStatsUidBucket(10315, simIdentity, isForeground = false, startEpochSec = epoch10, rxBytes = 2_000L, rxPackets = 2L, txBytes = 500L, txPackets = 1L),
+                NetStatsUidBucket(10568, wifiIdentity, isForeground = true, startEpochSec = epoch10, rxBytes = 3_000L, rxPackets = 3L, txBytes = 500L, txPackets = 1L)
+            )
+        )
+
+        val historyState = TrafficHistoryState().apply {
+            channelMeta["wlan0"] = ChannelTrafficMeta("wlan0", "wlan0", "WLAN (wlan0)", "WLAN")
+            channelMeta["vpn:com.tailscale.ipn"] = ChannelTrafficMeta("vpn:com.tailscale.ipn", "tun1", "VPN · Tailscale", "vpn")
+            channelMeta["hotspot:wlan2"] = ChannelTrafficMeta("hotspot:wlan2", "wlan2", "Hotspot", "hotspot")
+            channelDaily[today.toString()] = linkedMapOf(
+                "wlan0" to ChannelByteTotal(99_999L, 99_999L), // ignored because NetStats provides physical
+                "vpn:com.tailscale.ipn" to ChannelByteTotal(3_000L, 500L),
+                "hotspot:wlan2" to ChannelByteTotal(1_200L, 300L)
+            )
+            appMeta["com.carriez.flutter_hbb"] = AppTrafficMeta("com.carriez.flutter_hbb", 10568, "RustDesk")
+            appDaily[today.toString()] = linkedMapOf(
+                "com.carriez.flutter_hbb" to linkedMapOf(
+                    "vpn:com.tailscale.ipn" to AppByteTotal(3_500L, 4L, rxBytes = 3_000L, txBytes = 500L)
+                )
+            )
+        }
+
+        val liveChannels = listOf(
+            TrafficLiveChannelDescriptor("wlan0", "wlan0", "WLAN · F5G", "WLAN", ssid = "F5G"),
+            TrafficLiveChannelDescriptor("sim:slot0", "rmnet_data4", "SIM 1 · Telecom", "cellular", simSubId = 3),
+            TrafficLiveChannelDescriptor("vpn:com.tailscale.ipn", "tun1", "VPN · Tailscale", "vpn")
+        )
+        val appDescs = mapOf(
+            10315 to TrafficAppDescriptor("com.tencent.mm", 10315, "WeChat"),
+            10568 to TrafficAppDescriptor("com.carriez.flutter_hbb", 10568, "RustDesk")
+        )
+
+        val snapshot = TrafficFusionEngine.fuse(
+            range = TrafficTimeRange.TODAY,
+            netStats = netStats,
+            historyState = historyState,
+            liveChannels = liveChannels,
+            appDescriptorsByUid = appDescs,
+            today = today,
+            zoneId = zone
+        )
+
+        assertTrue(snapshot.usedSystemNetStats)
+        // Physical total = wlan0 (7000 + 3500) + sim (2500) = 13000 (no VPN/hotspot double-counting)
+        assertEquals(11_000L, snapshot.totalPhysicalRxBytes)
+        assertEquals(2_000L, snapshot.totalPhysicalTxBytes)
+        assertEquals(3_000L, snapshot.totalVpnRxBytes)
+        assertEquals(500L, snapshot.totalVpnTxBytes)
+        assertEquals(1_200L, snapshot.totalHotspotRxBytes)
+        assertEquals(300L, snapshot.totalHotspotTxBytes)
+
+        // Cross-query: Channel -> Apps
+        val wifiApps = snapshot.appsByChannel.getValue("wlan0")
+        assertEquals(2, wifiApps.size)
+        assertEquals(10315, wifiApps[0].uid)
+        assertEquals(7_000L, wifiApps[0].totalBytes)
+
+        // Cross-query: App -> Channels (RustDesk has wlan0 + VPN Tailscale, app total stays 3500)
+        val rustDesk = snapshot.apps.first { it.uid == 10568 }
+        assertEquals(3_500L, rustDesk.totalBytes)
+        assertEquals(2, rustDesk.channels.size)
+
+        // 12 two-hour trend slots for TODAY
+        assertEquals(12, snapshot.overallTrend.size)
+        assertEquals(13_000L, snapshot.overallTrend.first { it.label == "10:00" }.totalBytes)
+
+        // CSV export contains UTF-8 BOM and escaped rows
+        val csv = TrafficCsvExporter.export(snapshot)
+        assertTrue(csv.startsWith("\uFEFFSection,Range,Key,Name"))
+        assertTrue(csv.contains("CHANNEL,TODAY,wlan0,WLAN · F5G,PHYSICAL"))
+        assertTrue(csv.contains("APP,TODAY,com.tencent.mm,WeChat"))
+    }
+
+    @Test
+    fun fallsBackToHistoryWhenNetStatsIsEmpty() {
+        val today = LocalDate.of(2026, 12, 17)
+        val historyState = TrafficHistoryState().apply {
+            channelMeta["wlan0"] = ChannelTrafficMeta("wlan0", "wlan0", "WLAN (wlan0)", "WLAN")
+            channelDaily[today.toString()] = linkedMapOf("wlan0" to ChannelByteTotal(5_000L, 1_000L))
+        }
+        val snapshot = TrafficFusionEngine.fuse(
+            range = TrafficTimeRange.TODAY,
+            netStats = NetStatsParseResult(),
+            historyState = historyState,
+            today = today
+        )
+        assertFalse(snapshot.usedSystemNetStats)
+        assertEquals(5_000L, snapshot.totalPhysicalRxBytes)
+        assertEquals(1_000L, snapshot.totalPhysicalTxBytes)
+    }
+}

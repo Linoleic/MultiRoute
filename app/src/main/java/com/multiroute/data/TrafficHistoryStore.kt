@@ -2,19 +2,31 @@ package com.multiroute.data
 
 import android.content.Context
 import com.multiroute.util.AppInterfaceTraffic
+import com.multiroute.util.BidirectionalCounter
 import com.multiroute.util.InterfaceByteCounters
 import com.multiroute.util.RouteRuleBuilder
 import com.multiroute.util.VpnTargets
 import org.json.JSONObject
 import java.io.File
+import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
 
 enum class TrafficTimeRange {
     TODAY,
     DAYS_7,
+    BILLING_CYCLE,
     DAYS_30,
     ALL
+}
+
+enum class ChannelCategory {
+    PHYSICAL,
+    VPN,
+    HOTSPOT
 }
 
 data class ChannelByteTotal(
@@ -26,7 +38,11 @@ data class ChannelByteTotal(
 
 data class AppByteTotal(
     val bytes: Long,
-    val packets: Long
+    val packets: Long,
+    val rxBytes: Long = 0L,
+    val txBytes: Long = bytes,
+    val rxPackets: Long = 0L,
+    val txPackets: Long = packets
 )
 
 data class ChannelTrafficMeta(
@@ -50,6 +66,15 @@ data class DailyChannelTraffic(
     val totalBytes: Long get() = rxBytes + txBytes
 }
 
+data class TrafficTrendPoint(
+    val key: String,
+    val label: String,
+    val rxBytes: Long,
+    val txBytes: Long
+) {
+    val totalBytes: Long get() = rxBytes + txBytes
+}
+
 data class AggregatedChannelTraffic(
     val key: String,
     val interfaceName: String,
@@ -58,7 +83,8 @@ data class AggregatedChannelTraffic(
     val rxBytes: Long,
     val txBytes: Long,
     val totalBytes: Long,
-    val sharePercent: Int
+    val sharePercent: Int,
+    val category: ChannelCategory = ChannelCategory.PHYSICAL
 )
 
 data class AggregatedAppTraffic(
@@ -67,16 +93,25 @@ data class AggregatedAppTraffic(
     val label: String,
     val totalBytes: Long,
     val totalPackets: Long,
-    val breakdown: List<AppInterfaceTraffic>
+    val breakdown: List<AppInterfaceTraffic>,
+    val rxBytes: Long = 0L,
+    val txBytes: Long = totalBytes
 )
 
 data class TrafficHistorySummary(
     val range: TrafficTimeRange = TrafficTimeRange.TODAY,
     val channels: List<AggregatedChannelTraffic> = emptyList(),
+    val physicalChannels: List<AggregatedChannelTraffic> = emptyList(),
+    val virtualChannels: List<AggregatedChannelTraffic> = emptyList(),
     val dailyTotals: List<DailyChannelTraffic> = emptyList(),
+    val trendPoints: List<TrafficTrendPoint> = emptyList(),
     val apps: List<AggregatedAppTraffic> = emptyList(),
     val totalChannelRxBytes: Long = 0L,
     val totalChannelTxBytes: Long = 0L,
+    val totalVpnRxBytes: Long = 0L,
+    val totalVpnTxBytes: Long = 0L,
+    val totalHotspotRxBytes: Long = 0L,
+    val totalHotspotTxBytes: Long = 0L,
     val totalAppOutboundBytes: Long = 0L,
     val lastRecordedAtMs: Long = 0L
 )
@@ -88,14 +123,17 @@ internal class TrafficHistoryState(
     val ifaceToChannelKey: LinkedHashMap<String, String> = LinkedHashMap(),
     val channelMeta: LinkedHashMap<String, ChannelTrafficMeta> = LinkedHashMap(),
     val channelDaily: LinkedHashMap<String, LinkedHashMap<String, ChannelByteTotal>> = LinkedHashMap(),
+    val channelHourly: LinkedHashMap<String, LinkedHashMap<String, ChannelByteTotal>> = LinkedHashMap(),
     val lastAppCounters: LinkedHashMap<String, AppByteTotal> = LinkedHashMap(),
     val appMeta: LinkedHashMap<String, AppTrafficMeta> = LinkedHashMap(),
     val appDaily: LinkedHashMap<String, LinkedHashMap<String, LinkedHashMap<String, AppByteTotal>>> = LinkedHashMap()
 )
 
 internal object TrafficHistoryCodec {
-    private const val VERSION = 1
-    const val MAX_RETENTION_DAYS = 30L
+    private const val VERSION = 2
+    const val MAX_RETENTION_DAYS = 90L
+    const val MAX_HOURLY_RETENTION_DAYS = 2L
+    private val HOUR_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH")
 
     private val IGNORED_IFACE_PREFIXES = listOf(
         "lo", "dummy", "ifb", "sit", "ip6tnl", "ip_vti",
@@ -109,6 +147,25 @@ internal object TrafficHistoryCodec {
         }
     }
 
+    fun classifyChannel(key: String, interfaceName: String, transportType: String): ChannelCategory = when {
+        key.startsWith("hotspot:") || transportType.equals("hotspot", ignoreCase = true) ||
+            interfaceName.startsWith("ap_br") || interfaceName.startsWith("swlan") -> ChannelCategory.HOTSPOT
+        VpnTargets.isVpn(key) || transportType.equals("vpn", ignoreCase = true) ||
+            RouteRuleBuilder.isTunnelInterface(interfaceName) -> ChannelCategory.VPN
+        else -> ChannelCategory.PHYSICAL
+    }
+
+    fun billingCycleStartDate(today: LocalDate, startDay: Int): LocalDate {
+        val safeDay = startDay.coerceIn(1, 31)
+        val clampedThisMonth = safeDay.coerceAtMost(today.lengthOfMonth())
+        return if (today.dayOfMonth >= clampedThisMonth) {
+            today.withDayOfMonth(clampedThisMonth)
+        } else {
+            val prevMonth = today.minusMonths(1L)
+            prevMonth.withDayOfMonth(safeDay.coerceAtMost(prevMonth.lengthOfMonth()))
+        }
+    }
+
     fun recordSnapshot(
         state: TrafficHistoryState,
         procCounters: Map<String, InterfaceByteCounters>,
@@ -119,7 +176,37 @@ internal object TrafficHistoryCodec {
         channelMetaByIface: Map<String, ChannelTrafficMeta> = emptyMap(),
         appMetaByUid: Map<Int, AppTrafficMeta> = emptyMap()
     ) {
+        val bidir = LinkedHashMap<Int, Map<String, BidirectionalCounter>>(appCounters.size)
+        for ((uid, ifaceMap) in appCounters) {
+            bidir[uid] = ifaceMap.mapValues { (_, counts) ->
+                BidirectionalCounter(txPackets = counts.first, txBytes = counts.second)
+            }
+        }
+        recordSnapshotBidirectional(
+            state = state,
+            procCounters = procCounters,
+            appCounters = bidir,
+            bootCount = bootCount,
+            today = today,
+            nowMs = nowMs,
+            channelMetaByIface = channelMetaByIface,
+            appMetaByUid = appMetaByUid
+        )
+    }
+
+    fun recordSnapshotBidirectional(
+        state: TrafficHistoryState,
+        procCounters: Map<String, InterfaceByteCounters>,
+        appCounters: Map<Int, Map<String, BidirectionalCounter>>,
+        bootCount: Int,
+        today: LocalDate = LocalDate.now(),
+        nowMs: Long = System.currentTimeMillis(),
+        channelMetaByIface: Map<String, ChannelTrafficMeta> = emptyMap(),
+        appMetaByUid: Map<Int, AppTrafficMeta> = emptyMap(),
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ) {
         val dateStr = today.toString()
+        val hourKey = Instant.ofEpochMilli(nowMs).atZone(zoneId).toLocalDateTime().format(HOUR_FORMAT)
         val rebooted = state.lastBootCount > 0 && bootCount > 0 && bootCount != state.lastBootCount
 
         if (procCounters.isNotEmpty()) {
@@ -180,6 +267,10 @@ internal object TrafficHistoryCodec {
                 val dayBucket = state.channelDaily.getOrPut(dateStr) { LinkedHashMap() }
                 val old = dayBucket[channelKey] ?: ChannelByteTotal(0L, 0L)
                 dayBucket[channelKey] = ChannelByteTotal(old.rxBytes + deltaRx, old.txBytes + deltaTx)
+
+                val hourBucket = state.channelHourly.getOrPut(hourKey) { LinkedHashMap() }
+                val oldHour = hourBucket[channelKey] ?: ChannelByteTotal(0L, 0L)
+                hourBucket[channelKey] = ChannelByteTotal(oldHour.rxBytes + deltaRx, oldHour.txBytes + deltaTx)
             }
         }
 
@@ -189,30 +280,55 @@ internal object TrafficHistoryCodec {
                 ?: AppTrafficMeta(key = "uid:$uid", uid = uid, label = "UID $uid")
             state.appMeta[meta.key] = meta
 
-            for ((iface, counts) in ifaceMap) {
-                val pkts = counts.first.coerceAtLeast(0L)
-                val bytes = counts.second.coerceAtLeast(0L)
+            for ((iface, curr) in ifaceMap) {
+                val currRxBytes = curr.rxBytes.coerceAtLeast(0L)
+                val currRxPkts = curr.rxPackets.coerceAtLeast(0L)
+                val currTxBytes = curr.txBytes.coerceAtLeast(0L)
+                val currTxPkts = curr.txPackets.coerceAtLeast(0L)
                 val baselineKey = "$uid:$iface"
                 val prev = state.lastAppCounters[baselineKey]
-                val deltaBytes: Long
-                val deltaPkts: Long
-                if (prev == null || rebooted) {
-                    deltaBytes = bytes
-                    deltaPkts = pkts
-                } else {
-                    deltaBytes = if (bytes >= prev.bytes) bytes - prev.bytes else bytes
-                    deltaPkts = if (pkts >= prev.packets) pkts - prev.packets else pkts
-                }
-                state.lastAppCounters[baselineKey] = AppByteTotal(bytes, pkts)
 
-                if (deltaBytes > 0L || deltaPkts > 0L) {
+                val deltaRxBytes: Long
+                val deltaRxPkts: Long
+                val deltaTxBytes: Long
+                val deltaTxPkts: Long
+                if (prev == null || rebooted) {
+                    deltaRxBytes = currRxBytes
+                    deltaRxPkts = currRxPkts
+                    deltaTxBytes = currTxBytes
+                    deltaTxPkts = currTxPkts
+                } else {
+                    deltaRxBytes = if (currRxBytes >= prev.rxBytes) currRxBytes - prev.rxBytes else currRxBytes
+                    deltaRxPkts = if (currRxPkts >= prev.rxPackets) currRxPkts - prev.rxPackets else currRxPkts
+                    deltaTxBytes = if (currTxBytes >= prev.txBytes) currTxBytes - prev.txBytes else currTxBytes
+                    deltaTxPkts = if (currTxPkts >= prev.txPackets) currTxPkts - prev.txPackets else currTxPkts
+                }
+                state.lastAppCounters[baselineKey] = AppByteTotal(
+                    bytes = currRxBytes + currTxBytes,
+                    packets = currRxPkts + currTxPkts,
+                    rxBytes = currRxBytes,
+                    txBytes = currTxBytes,
+                    rxPackets = currRxPkts,
+                    txPackets = currTxPkts
+                )
+
+                val deltaTotalBytes = deltaRxBytes + deltaTxBytes
+                val deltaTotalPkts = deltaRxPkts + deltaTxPkts
+                if (deltaTotalBytes > 0L || deltaTotalPkts > 0L) {
                     val bucketKey = channelMetaByIface[iface]?.key?.takeIf(VpnTargets::isVpn)
                         ?: state.ifaceToChannelKey[iface]?.takeIf(VpnTargets::isVpn)
                         ?: iface
                     val dayApps = state.appDaily.getOrPut(dateStr) { LinkedHashMap() }
                     val appBucket = dayApps.getOrPut(meta.key) { LinkedHashMap() }
                     val old = appBucket[bucketKey] ?: AppByteTotal(0L, 0L)
-                    appBucket[bucketKey] = AppByteTotal(old.bytes + deltaBytes, old.packets + deltaPkts)
+                    appBucket[bucketKey] = AppByteTotal(
+                        bytes = old.bytes + deltaTotalBytes,
+                        packets = old.packets + deltaTotalPkts,
+                        rxBytes = old.rxBytes + deltaRxBytes,
+                        txBytes = old.txBytes + deltaTxBytes,
+                        rxPackets = old.rxPackets + deltaRxPkts,
+                        txPackets = old.txPackets + deltaTxPkts
+                    )
                 }
             }
         }
@@ -231,6 +347,7 @@ internal object TrafficHistoryCodec {
         nowMs: Long = System.currentTimeMillis()
     ) {
         state.channelDaily.clear()
+        state.channelHourly.clear()
         state.appDaily.clear()
         state.lastAppCounters.clear()
         state.lastProcCounters.clear()
@@ -249,11 +366,13 @@ internal object TrafficHistoryCodec {
     fun querySummary(
         state: TrafficHistoryState,
         range: TrafficTimeRange,
-        today: LocalDate = LocalDate.now()
+        today: LocalDate = LocalDate.now(),
+        billingCycleStartDay: Int = 1
     ): TrafficHistorySummary {
         val minDate = when (range) {
             TrafficTimeRange.TODAY -> today
             TrafficTimeRange.DAYS_7 -> today.minusDays(6L)
+            TrafficTimeRange.BILLING_CYCLE -> billingCycleStartDate(today, billingCycleStartDay)
             TrafficTimeRange.DAYS_30 -> today.minusDays(29L)
             TrafficTimeRange.ALL -> LocalDate.MIN
         }
@@ -268,40 +387,96 @@ internal object TrafficHistoryCodec {
             }
         }
 
-        val totalRx = channelAcc.values.sumOf { it.rxBytes }
-        val totalTx = channelAcc.values.sumOf { it.txBytes }
-        val totalAllChannels = (totalRx + totalTx).toDouble()
-
-        val channels = channelAcc.entries
+        val rawItems = channelAcc.entries
             .filter { it.value.totalBytes > 0L }
             .sortedByDescending { it.value.totalBytes }
             .map { (key, total) ->
                 val meta = state.channelMeta[key]
                 val iface = meta?.interfaceName ?: key
-                val share = if (totalAllChannels > 0.0) {
-                    ((total.totalBytes.toDouble() * 100.0) / totalAllChannels).roundToInt().coerceIn(0, 100)
-                } else 0
-                AggregatedChannelTraffic(
-                    key = key,
-                    interfaceName = iface,
-                    label = meta?.label ?: iface,
-                    transportType = meta?.transportType ?: inferTransportType(iface),
-                    rxBytes = total.rxBytes,
-                    txBytes = total.txBytes,
-                    totalBytes = total.totalBytes,
-                    sharePercent = share
-                )
+                val type = meta?.transportType ?: inferTransportType(iface)
+                val cat = classifyChannel(key, iface, type)
+                Triple(key, meta, Pair(iface, type) to Pair(cat, total))
             }
 
+        val physicalOnly = rawItems.filter { it.third.second.first == ChannelCategory.PHYSICAL }
+        val virtualOnly = rawItems.filter { it.third.second.first != ChannelCategory.PHYSICAL }
+
+        val physicalRx = physicalOnly.sumOf { it.third.second.second.rxBytes }
+        val physicalTx = physicalOnly.sumOf { it.third.second.second.txBytes }
+        val totalPhysicalBytes = (physicalRx + physicalTx).toDouble()
+
+        val vpnRx = virtualOnly.filter { it.third.second.first == ChannelCategory.VPN }
+            .sumOf { it.third.second.second.rxBytes }
+        val vpnTx = virtualOnly.filter { it.third.second.first == ChannelCategory.VPN }
+            .sumOf { it.third.second.second.txBytes }
+        val hotspotRx = virtualOnly.filter { it.third.second.first == ChannelCategory.HOTSPOT }
+            .sumOf { it.third.second.second.rxBytes }
+        val hotspotTx = virtualOnly.filter { it.third.second.first == ChannelCategory.HOTSPOT }
+            .sumOf { it.third.second.second.txBytes }
+        val totalVirtualBytes = (vpnRx + vpnTx + hotspotRx + hotspotTx).toDouble()
+
+        val physicalChannels = physicalOnly.map { (key, meta, pair) ->
+            val iface = pair.first.first
+            val type = pair.first.second
+            val total = pair.second.second
+            val share = if (totalPhysicalBytes > 0.0) {
+                ((total.totalBytes.toDouble() * 100.0) / totalPhysicalBytes).roundToInt().coerceIn(0, 100)
+            } else 0
+            AggregatedChannelTraffic(
+                key = key,
+                interfaceName = iface,
+                label = meta?.label ?: iface,
+                transportType = type,
+                rxBytes = total.rxBytes,
+                txBytes = total.txBytes,
+                totalBytes = total.totalBytes,
+                sharePercent = share,
+                category = ChannelCategory.PHYSICAL
+            )
+        }
+
+        val virtualChannels = virtualOnly.map { (key, meta, pair) ->
+            val iface = pair.first.first
+            val type = pair.first.second
+            val cat = pair.second.first
+            val total = pair.second.second
+            val share = if (totalVirtualBytes > 0.0) {
+                ((total.totalBytes.toDouble() * 100.0) / totalVirtualBytes).roundToInt().coerceIn(0, 100)
+            } else 0
+            AggregatedChannelTraffic(
+                key = key,
+                interfaceName = iface,
+                label = meta?.label ?: iface,
+                transportType = type,
+                rxBytes = total.rxBytes,
+                txBytes = total.txBytes,
+                totalBytes = total.totalBytes,
+                sharePercent = share,
+                category = cat
+            )
+        }
+
+        val allChannels = physicalChannels + virtualChannels
+
+        // Daily totals (7d legacy + range-specific trendPoints using physical channels only)
         val dailyTotals = (6L downTo 0L).map { offset ->
             val d = today.minusDays(offset)
             val buckets = state.channelDaily[d.toString()].orEmpty()
-            DailyChannelTraffic(
-                date = d.toString(),
-                rxBytes = buckets.values.sumOf { it.rxBytes },
-                txBytes = buckets.values.sumOf { it.txBytes }
-            )
+            var rx = 0L
+            var tx = 0L
+            for ((key, v) in buckets) {
+                val meta = state.channelMeta[key]
+                val iface = meta?.interfaceName ?: key
+                val type = meta?.transportType ?: inferTransportType(iface)
+                if (classifyChannel(key, iface, type) == ChannelCategory.PHYSICAL) {
+                    rx += v.rxBytes
+                    tx += v.txBytes
+                }
+            }
+            DailyChannelTraffic(date = d.toString(), rxBytes = rx, txBytes = tx)
         }
+
+        val trendPoints = buildTrendPoints(state, range, today, billingCycleStartDay)
 
         val appAcc = LinkedHashMap<String, LinkedHashMap<String, AppByteTotal>>()
         for ((dateStr, appsMap) in state.appDaily) {
@@ -311,7 +486,14 @@ internal object TrafficHistoryCodec {
                 val target = appAcc.getOrPut(appKey) { LinkedHashMap() }
                 for ((iface, total) in ifacesMap) {
                     val old = target[iface] ?: AppByteTotal(0L, 0L)
-                    target[iface] = AppByteTotal(old.bytes + total.bytes, old.packets + total.packets)
+                    target[iface] = AppByteTotal(
+                        bytes = old.bytes + total.bytes,
+                        packets = old.packets + total.packets,
+                        rxBytes = old.rxBytes + total.rxBytes,
+                        txBytes = old.txBytes + total.txBytes,
+                        rxPackets = old.rxPackets + total.rxPackets,
+                        txPackets = old.txPackets + total.txPackets
+                    )
                 }
             }
         }
@@ -320,6 +502,8 @@ internal object TrafficHistoryCodec {
             .mapNotNull { (appKey, ifaceMap) ->
                 val totalBytes = ifaceMap.values.sumOf { it.bytes }
                 val totalPackets = ifaceMap.values.sumOf { it.packets }
+                val totalRx = ifaceMap.values.sumOf { it.rxBytes }
+                val totalTx = ifaceMap.values.sumOf { it.txBytes }
                 if (totalBytes <= 0L && totalPackets <= 0L) return@mapNotNull null
                 val meta = state.appMeta[appKey]
                 val denom = if (totalBytes > 0L) totalBytes.toDouble() else totalPackets.toDouble()
@@ -333,7 +517,11 @@ internal object TrafficHistoryCodec {
                             interfaceName = iface,
                             bytes = counts.bytes,
                             packets = counts.packets,
-                            sharePercent = share
+                            sharePercent = share,
+                            rxBytes = counts.rxBytes,
+                            txBytes = counts.txBytes,
+                            rxPackets = counts.rxPackets,
+                            txPackets = counts.txPackets
                         )
                     }
                 AggregatedAppTraffic(
@@ -342,22 +530,93 @@ internal object TrafficHistoryCodec {
                     label = meta?.label ?: appKey,
                     totalBytes = totalBytes,
                     totalPackets = totalPackets,
-                    breakdown = breakdown
+                    breakdown = breakdown,
+                    rxBytes = totalRx,
+                    txBytes = totalTx
                 )
             }
             .sortedWith(compareByDescending<AggregatedAppTraffic> { it.totalBytes }.thenByDescending { it.totalPackets })
 
-        val totalAppOutbound = apps.sumOf { it.totalBytes }
+        val totalAppOutbound = apps.sumOf { it.txBytes }
         return TrafficHistorySummary(
             range = range,
-            channels = channels,
+            channels = allChannels,
+            physicalChannels = physicalChannels,
+            virtualChannels = virtualChannels,
             dailyTotals = dailyTotals,
+            trendPoints = trendPoints,
             apps = apps,
-            totalChannelRxBytes = totalRx,
-            totalChannelTxBytes = totalTx,
+            totalChannelRxBytes = physicalRx,
+            totalChannelTxBytes = physicalTx,
+            totalVpnRxBytes = vpnRx,
+            totalVpnTxBytes = vpnTx,
+            totalHotspotRxBytes = hotspotRx,
+            totalHotspotTxBytes = hotspotTx,
             totalAppOutboundBytes = totalAppOutbound,
             lastRecordedAtMs = state.lastRecordedAtMs
         )
+    }
+
+    private fun buildTrendPoints(
+        state: TrafficHistoryState,
+        range: TrafficTimeRange,
+        today: LocalDate,
+        billingCycleStartDay: Int
+    ): List<TrafficTrendPoint> {
+        if (range == TrafficTimeRange.TODAY) {
+            val todayPrefix = today.toString()
+            return (0 until 24 step 2).map { startHour ->
+                var rx = 0L
+                var tx = 0L
+                for (h in startHour..(startHour + 1)) {
+                    val key = "${todayPrefix}T${h.toString().padStart(2, '0')}"
+                    val buckets = state.channelHourly[key].orEmpty()
+                    for ((chKey, v) in buckets) {
+                        val meta = state.channelMeta[chKey]
+                        val iface = meta?.interfaceName ?: chKey
+                        val type = meta?.transportType ?: inferTransportType(iface)
+                        if (classifyChannel(chKey, iface, type) == ChannelCategory.PHYSICAL) {
+                            rx += v.rxBytes
+                            tx += v.txBytes
+                        }
+                    }
+                }
+                TrafficTrendPoint(
+                    key = "${todayPrefix}T${startHour.toString().padStart(2, '0')}",
+                    label = "${startHour.toString().padStart(2, '0')}:00",
+                    rxBytes = rx,
+                    txBytes = tx
+                )
+            }
+        }
+        val startDate = when (range) {
+            TrafficTimeRange.DAYS_7 -> today.minusDays(6L)
+            TrafficTimeRange.BILLING_CYCLE -> billingCycleStartDate(today, billingCycleStartDay)
+            TrafficTimeRange.DAYS_30 -> today.minusDays(29L)
+            TrafficTimeRange.ALL -> today.minusDays(29L)
+            TrafficTimeRange.TODAY -> today
+        }
+        val days = generateSequence(startDate) { d -> if (d < today) d.plusDays(1L) else null }.toList()
+        return days.map { d ->
+            val buckets = state.channelDaily[d.toString()].orEmpty()
+            var rx = 0L
+            var tx = 0L
+            for ((chKey, v) in buckets) {
+                val meta = state.channelMeta[chKey]
+                val iface = meta?.interfaceName ?: chKey
+                val type = meta?.transportType ?: inferTransportType(iface)
+                if (classifyChannel(chKey, iface, type) == ChannelCategory.PHYSICAL) {
+                    rx += v.rxBytes
+                    tx += v.txBytes
+                }
+            }
+            TrafficTrendPoint(
+                key = d.toString(),
+                label = "${d.monthValue}/${d.dayOfMonth}",
+                rxBytes = rx,
+                txBytes = tx
+            )
+        }
     }
 
     private fun pruneOldDates(state: TrafficHistoryState, today: LocalDate) {
@@ -370,12 +629,18 @@ internal object TrafficHistoryCodec {
             val d = runCatching { LocalDate.parse(key) }.getOrNull()
             d == null || d < cutoff
         }
+        val hourCutoff = today.minusDays(MAX_HOURLY_RETENTION_DAYS - 1L)
+        state.channelHourly.keys.removeAll { key ->
+            val d = runCatching { LocalDateTime.parse(key, HOUR_FORMAT).toLocalDate() }.getOrNull()
+            d == null || d < hourCutoff
+        }
     }
 
-    private fun inferTransportType(iface: String): String = when {
+    internal fun inferTransportType(iface: String): String = when {
         iface.startsWith("wlan") -> "WLAN"
         iface.startsWith("rmnet") || iface.startsWith("ccmni") -> "cellular"
         iface.startsWith("tun") || iface.startsWith("wg") || iface.startsWith("ppp") || iface.startsWith("tap") -> "vpn"
+        iface.startsWith("ap_br") || iface.startsWith("swlan") -> "hotspot"
         iface.startsWith("eth") -> "ethernet"
         iface.startsWith("bt") -> "bluetooth"
         else -> "other"
@@ -419,9 +684,28 @@ internal object TrafficHistoryCodec {
         }
         root.put("channelDaily", chDailyObj)
 
+        val chHourlyObj = JSONObject()
+        state.channelHourly.forEach { (hour, map) ->
+            val hObj = JSONObject()
+            map.forEach { (key, v) ->
+                hObj.put(key, JSONObject().put("rx", v.rxBytes).put("tx", v.txBytes))
+            }
+            chHourlyObj.put(hour, hObj)
+        }
+        root.put("channelHourly", chHourlyObj)
+
         val lastAppObj = JSONObject()
         state.lastAppCounters.forEach { (key, v) ->
-            lastAppObj.put(key, JSONObject().put("b", v.bytes).put("p", v.packets))
+            lastAppObj.put(
+                key,
+                JSONObject()
+                    .put("b", v.bytes)
+                    .put("p", v.packets)
+                    .put("rb", v.rxBytes)
+                    .put("tb", v.txBytes)
+                    .put("rp", v.rxPackets)
+                    .put("tp", v.txPackets)
+            )
         }
         root.put("lastAppCounters", lastAppObj)
 
@@ -437,7 +721,16 @@ internal object TrafficHistoryCodec {
             appsMap.forEach { (appKey, ifacesMap) ->
                 val aObj = JSONObject()
                 ifacesMap.forEach { (iface, v) ->
-                    aObj.put(iface, JSONObject().put("b", v.bytes).put("p", v.packets))
+                    aObj.put(
+                        iface,
+                        JSONObject()
+                            .put("b", v.bytes)
+                            .put("p", v.packets)
+                            .put("rb", v.rxBytes)
+                            .put("tb", v.txBytes)
+                            .put("rp", v.rxPackets)
+                            .put("tp", v.txPackets)
+                    )
                 }
                 dObj.put(appKey, aObj)
             }
@@ -495,13 +788,24 @@ internal object TrafficHistoryCodec {
                     state.channelDaily[date] = dayMap
                 }
             }
+            root.optJSONObject("channelHourly")?.let { obj ->
+                obj.keys().forEach { hour ->
+                    val hObj = obj.optJSONObject(hour) ?: return@forEach
+                    val hourMap = LinkedHashMap<String, ChannelByteTotal>()
+                    hObj.keys().forEach { key ->
+                        val v = hObj.optJSONObject(key) ?: return@forEach
+                        hourMap[key] = ChannelByteTotal(
+                            v.optLong("rx", 0L).coerceAtLeast(0L),
+                            v.optLong("tx", 0L).coerceAtLeast(0L)
+                        )
+                    }
+                    state.channelHourly[hour] = hourMap
+                }
+            }
             root.optJSONObject("lastAppCounters")?.let { obj ->
                 obj.keys().forEach { key ->
                     val v = obj.optJSONObject(key) ?: return@forEach
-                    state.lastAppCounters[key] = AppByteTotal(
-                        v.optLong("b", 0L).coerceAtLeast(0L),
-                        v.optLong("p", 0L).coerceAtLeast(0L)
-                    )
+                    state.lastAppCounters[key] = decodeAppByteTotal(v)
                 }
             }
             root.optJSONObject("appMeta")?.let { obj ->
@@ -523,10 +827,7 @@ internal object TrafficHistoryCodec {
                         val ifacesMap = LinkedHashMap<String, AppByteTotal>()
                         aObj.keys().forEach { iface ->
                             val v = aObj.optJSONObject(iface) ?: return@forEach
-                            ifacesMap[iface] = AppByteTotal(
-                                v.optLong("b", 0L).coerceAtLeast(0L),
-                                v.optLong("p", 0L).coerceAtLeast(0L)
-                            )
+                            ifacesMap[iface] = decodeAppByteTotal(v)
                         }
                         appsMap[appKey] = ifacesMap
                     }
@@ -537,6 +838,23 @@ internal object TrafficHistoryCodec {
         } catch (_: Exception) {
             TrafficHistoryState()
         }
+    }
+
+    private fun decodeAppByteTotal(v: JSONObject): AppByteTotal {
+        val bytes = v.optLong("b", 0L).coerceAtLeast(0L)
+        val pkts = v.optLong("p", 0L).coerceAtLeast(0L)
+        val rb = if (v.has("rb")) v.optLong("rb", 0L).coerceAtLeast(0L) else 0L
+        val tb = if (v.has("tb")) v.optLong("tb", 0L).coerceAtLeast(0L) else bytes
+        val rp = if (v.has("rp")) v.optLong("rp", 0L).coerceAtLeast(0L) else 0L
+        val tp = if (v.has("tp")) v.optLong("tp", 0L).coerceAtLeast(0L) else pkts
+        return AppByteTotal(
+            bytes = bytes,
+            packets = pkts,
+            rxBytes = rb,
+            txBytes = tb,
+            rxPackets = rp,
+            txPackets = tp
+        )
     }
 }
 
@@ -565,6 +883,9 @@ object TrafficHistoryStore {
         }
     }
 
+    internal fun snapshotState(context: Context): TrafficHistoryState =
+        synchronized(lock) { loadStateLocked(context) }
+
     fun recordSnapshot(
         context: Context,
         procCounters: Map<String, InterfaceByteCounters>,
@@ -576,6 +897,28 @@ object TrafficHistoryStore {
         synchronized(lock) {
             val state = loadStateLocked(context)
             TrafficHistoryCodec.recordSnapshot(
+                state = state,
+                procCounters = procCounters,
+                appCounters = appCounters,
+                bootCount = bootCount,
+                channelMetaByIface = channelMetaByIface,
+                appMetaByUid = appMetaByUid
+            )
+            saveStateLocked(context, state)
+        }
+    }
+
+    fun recordSnapshotBidirectional(
+        context: Context,
+        procCounters: Map<String, InterfaceByteCounters>,
+        appCounters: Map<Int, Map<String, BidirectionalCounter>>,
+        bootCount: Int,
+        channelMetaByIface: Map<String, ChannelTrafficMeta> = emptyMap(),
+        appMetaByUid: Map<Int, AppTrafficMeta> = emptyMap()
+    ) {
+        synchronized(lock) {
+            val state = loadStateLocked(context)
+            TrafficHistoryCodec.recordSnapshotBidirectional(
                 state = state,
                 procCounters = procCounters,
                 appCounters = appCounters,
@@ -599,8 +942,16 @@ object TrafficHistoryStore {
         }
     }
 
-    fun querySummary(context: Context, range: TrafficTimeRange): TrafficHistorySummary =
+    fun querySummary(
+        context: Context,
+        range: TrafficTimeRange,
+        billingCycleStartDay: Int = 1
+    ): TrafficHistorySummary =
         synchronized(lock) {
-            TrafficHistoryCodec.querySummary(loadStateLocked(context), range)
+            TrafficHistoryCodec.querySummary(
+                state = loadStateLocked(context),
+                range = range,
+                billingCycleStartDay = billingCycleStartDay
+            )
         }
 }

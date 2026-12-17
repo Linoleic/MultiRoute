@@ -83,7 +83,7 @@ class TrafficHistoryStoreTest {
     @Test
     fun jsonRoundTripPruningAndClearHistoryWorkCorrectly() {
         val state = TrafficHistoryState()
-        val oldDay = LocalDate.of(2026, 10, 1)
+        val oldDay = LocalDate.of(2026, 8, 1)
         val currentDay = LocalDate.of(2026, 11, 29)
 
         state.channelDaily[oldDay.toString()] = linkedMapOf("wlan0" to ChannelByteTotal(999L, 999L))
@@ -186,16 +186,48 @@ class TrafficHistoryStoreTest {
         )
 
         val summary = TrafficHistoryCodec.querySummary(state, TrafficTimeRange.TODAY, day)
-        val tsAgg = summary.channels.single { it.key == tsKey }
-        val wgAgg = summary.channels.single { it.key == wgKey }
+        val tsAgg = summary.virtualChannels.single { it.key == tsKey }
+        val wgAgg = summary.virtualChannels.single { it.key == wgKey }
         assertEquals(2_500L, tsAgg.rxBytes)
         assertEquals(1_250L, tsAgg.txBytes)
         assertEquals(4_000L, wgAgg.rxBytes)
         assertEquals(1_000L, wgAgg.txBytes)
+        // Virtual VPN tunnels must NOT inflate physical totals
+        assertEquals(0L, summary.totalChannelRxBytes)
+        assertEquals(6_500L, summary.totalVpnRxBytes)
 
         val rustDesk = summary.apps.single { it.uid == 10568 }
         assertEquals(1_500L, rustDesk.totalBytes)
         assertEquals(1, rustDesk.breakdown.size)
         assertEquals(tsKey, rustDesk.breakdown.single().interfaceName)
+    }
+
+    @Test
+    fun billingCycleStartDateClampsEndOfMonthSafely() {
+        assertEquals(LocalDate.of(2026, 2, 28), TrafficHistoryCodec.billingCycleStartDate(LocalDate.of(2026, 3, 15), 31))
+        assertEquals(LocalDate.of(2024, 2, 29), TrafficHistoryCodec.billingCycleStartDate(LocalDate.of(2024, 3, 10), 31))
+        assertEquals(LocalDate.of(2026, 3, 31), TrafficHistoryCodec.billingCycleStartDate(LocalDate.of(2026, 3, 31), 31))
+        assertEquals(LocalDate.of(2026, 3, 15), TrafficHistoryCodec.billingCycleStartDate(LocalDate.of(2026, 3, 20), 15))
+    }
+
+    @Test
+    fun decodesV1JsonFormatAndSupports90DayRetention() {
+        val v1Json = """
+            {
+              "version": 1,
+              "lastBootCount": 3,
+              "lastRecordedAtMs": 1000,
+              "channelMeta": {"wlan0": {"iface": "wlan0", "label": "WLAN", "type": "WLAN"}},
+              "channelDaily": {"2026-10-15": {"wlan0": {"rx": 4000, "tx": 1000}}},
+              "appMeta": {"com.app": {"uid": 10250, "label": "App"}},
+              "appDaily": {"2026-10-15": {"com.app": {"wlan0": {"b": 800, "p": 4}}}}
+            }
+        """.trimIndent()
+        val decoded = TrafficHistoryCodec.decode(v1Json)
+        val summary = TrafficHistoryCodec.querySummary(decoded, TrafficTimeRange.ALL, LocalDate.of(2026, 12, 17))
+        assertEquals(4000L, summary.totalChannelRxBytes)
+        assertEquals(1000L, summary.totalChannelTxBytes)
+        assertEquals(800L, summary.apps.single().totalBytes)
+        assertEquals(800L, summary.apps.single().txBytes)
     }
 }

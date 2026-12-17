@@ -217,6 +217,11 @@ object SuHelper {
         executeCommand(RouteRuleBuilder.buildStatsResetCommands(), timeoutSeconds = 3)
     }
 
+    suspend fun readSystemNetStats(): NetStatsParseResult = withContext(Dispatchers.IO) {
+        val lines = executeShellWithOutput("dumpsys netstats --uid 2>/dev/null", timeoutSeconds = 5)
+        NetStatsParser.parse(lines)
+    }
+
     @Keep
     @JvmStatic
     fun isModuleActiveInLSPosed(): Boolean = false

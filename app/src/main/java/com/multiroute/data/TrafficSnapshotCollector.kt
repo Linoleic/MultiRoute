@@ -34,7 +34,7 @@ object TrafficSnapshotCollector {
                     RouteRuleBuilder.buildStatsReadCommand(),
                     timeoutSeconds = 3
                 )
-                val appCounters = AppTrafficStatsParser.parseChainOutput(statsLines)
+                val appCounters = AppTrafficStatsParser.parseBidirectionalChainOutput(statsLines)
                 if (procCounters.isEmpty() && appCounters.isEmpty()) return@withLock false
 
                 val bootCount = runCatching {
@@ -47,22 +47,23 @@ object TrafficSnapshotCollector {
 
                 val channelMetaByIface = LinkedHashMap<String, ChannelTrafficMeta>(channels.size)
                 for (ch in channels) {
-                    if (ch.isHotspot) continue
+                    val key = if (ch.isHotspot) "hotspot:${ch.interfaceName}" else ch.id
+                    val transportType = if (ch.isHotspot) "hotspot" else ch.transportType
                     val label = if (VpnTargets.isVpn(ch.id)) {
                         NetworkUtils.savedTargetLabel(context, ch.id)
                     } else {
                         NetworkUtils.channelLabel(context, ch)
                     }
                     channelMetaByIface[ch.interfaceName] = ChannelTrafficMeta(
-                        key = ch.id,
+                        key = key,
                         interfaceName = ch.interfaceName,
                         label = label,
-                        transportType = ch.transportType
+                        transportType = transportType
                     )
                 }
 
                 val resolvedAppMeta = appMetaByUid ?: resolveAppMetaFromRules(context, appCounters.keys)
-                TrafficHistoryStore.recordSnapshot(
+                TrafficHistoryStore.recordSnapshotBidirectional(
                     context = context,
                     procCounters = procCounters,
                     appCounters = appCounters,
@@ -90,7 +91,7 @@ object TrafficSnapshotCollector {
                 RouteRuleBuilder.buildStatsReadCommand(),
                 timeoutSeconds = 3
             )
-            val appCounters = AppTrafficStatsParser.parseChainOutput(statsLines)
+            val appCounters = AppTrafficStatsParser.parseBidirectionalChainOutput(statsLines)
             if (appCounters.isEmpty()) return
             val bootCount = runCatching {
                 Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
@@ -113,7 +114,7 @@ object TrafficSnapshotCollector {
                     }
             }.getOrDefault(emptyMap())
             val appMeta = resolveAppMetaFromRules(context, appCounters.keys)
-            TrafficHistoryStore.recordSnapshot(
+            TrafficHistoryStore.recordSnapshotBidirectional(
                 context = context,
                 procCounters = emptyMap(),
                 appCounters = appCounters,

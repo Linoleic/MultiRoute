@@ -54,9 +54,25 @@ internal class RouteSyncCoordinator(
     private val syncMutex = Mutex()
     private val _activeFailoverMap = MutableStateFlow<Map<String, String>>(emptyMap())
     val activeFailoverMap: StateFlow<Map<String, String>> = _activeFailoverMap.asStateFlow()
-    private var lastStatsSignature: Pair<List<Int>, List<String>>? = null
+    private data class StatsSyncSignature(
+        val uids: List<Int>,
+        val ifaces: List<String>,
+        val bidirectional: Boolean
+    )
+
+    private var lastStatsSignature: StatsSyncSignature? = null
     @Volatile
     private var cachedIpv6Capabilities: Ipv6KernelCapabilities? = null
+    @Volatile
+    private var cachedConnmarkSupport: Boolean? = null
+
+    fun probeConnmarkSupport(force: Boolean = false): Boolean {
+        val existing = cachedConnmarkSupport
+        if (!force && existing != null) return existing
+        val supported = shell.executeCommand(RouteRuleBuilder.buildConnmarkProbeCommand(), timeoutSeconds = 2)
+        cachedConnmarkSupport = supported
+        return supported
+    }
 
     fun probeIpv6Capabilities(force: Boolean = false): Ipv6KernelCapabilities {
         val existing = cachedIpv6Capabilities
@@ -949,19 +965,41 @@ internal class RouteSyncCoordinator(
             return
         }
 
-        val signature = safeUids to safeIfaces
+        val bidirectional = probeConnmarkSupport()
+        val signature = StatsSyncSignature(safeUids, safeIfaces, bidirectional)
         if (signature == lastStatsSignature) {
             val v4Present = shell.executeCommand(
                 "${RouteRuleBuilder.IPTABLES_BIN} -t mangle -C POSTROUTING -j ${RouteRuleBuilder.STATS_MANGLE_CHAIN} 2>/dev/null",
                 timeoutSeconds = 2
             )
-            if (v4Present) return
+            val inPresent = !bidirectional || shell.executeCommand(
+                "${RouteRuleBuilder.IPTABLES_BIN} -t mangle -C INPUT -j ${RouteRuleBuilder.STATS_IN_MANGLE_CHAIN} 2>/dev/null",
+                timeoutSeconds = 2
+            )
+            if (v4Present && inPresent) return
         }
 
         com.multiroute.data.TrafficSnapshotCollector.captureAppStatsBeforeFlushSync(context)
-        val cmd = RouteRuleBuilder.buildStatsAccountingCommands(safeUids, safeIfaces).joinToString(" ")
+        val cmd = RouteRuleBuilder.buildStatsAccountingCommands(
+            routedUids = safeUids,
+            accountingInterfaces = safeIfaces,
+            enableBidirectional = bidirectional
+        ).joinToString(" ")
         if (shell.executeCommand(cmd, timeoutSeconds = RULE_SCRIPT_TIMEOUT_SECONDS)) {
             lastStatsSignature = signature
+        } else if (bidirectional) {
+            Log.w(TAG, "Bidirectional CONNMARK stats sync failed; falling back to outbound-only stats")
+            cachedConnmarkSupport = false
+            val fallbackCmd = RouteRuleBuilder.buildStatsAccountingCommands(
+                routedUids = safeUids,
+                accountingInterfaces = safeIfaces,
+                enableBidirectional = false
+            ).joinToString(" ")
+            if (shell.executeCommand(fallbackCmd, timeoutSeconds = RULE_SCRIPT_TIMEOUT_SECONDS)) {
+                lastStatsSignature = StatsSyncSignature(safeUids, safeIfaces, false)
+            } else {
+                Log.w(TAG, "Failed to sync MULTIROUTE_STATS accounting chain")
+            }
         } else {
             Log.w(TAG, "Failed to sync MULTIROUTE_STATS accounting chain")
         }

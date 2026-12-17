@@ -57,6 +57,14 @@ object RouteRuleBuilder {
     /** Dedicated mangle POSTROUTING chain for per-UID × outgoing-interface accounting. */
     const val STATS_MANGLE_CHAIN = "MULTIROUTE_STATS"
 
+    /** Dedicated mangle INPUT chain for per-CONNMARK × incoming-interface RX accounting. */
+    const val STATS_IN_MANGLE_CHAIN = "MULTIROUTE_STATS_IN"
+
+    /** High-byte CONNMARK bitfield (bits 20..27) avoiding AOSP fwmark (0..19) & OEM tc_limiter (28..31). */
+    const val STATS_CONNMARK_SHIFT = 20
+    const val STATS_CONNMARK_MASK = 0x0ff00000
+    const val STATS_CONNMARK_MAX_UIDS = 254
+
     /** Dedicated NAT chain for the DNS redirect, so it can be flushed without touching anything else. */
     const val DNS_NAT_CHAIN = "MULTIROUTE_DNS"
 
@@ -381,14 +389,22 @@ object RouteRuleBuilder {
         iface.startsWith("tun") || iface.startsWith("tap") ||
             iface.startsWith("wg") || iface.startsWith("ppp")
 
+    fun buildConnmarkProbeCommand(): String =
+        "/system/bin/grep -qwi connmark /proc/net/ip_tables_matches 2>/dev/null && " +
+            "/system/bin/grep -qi CONNMARK /proc/net/ip_tables_targets 2>/dev/null && " +
+            "$IPTABLES_BIN -t mangle -m connmark -h >/dev/null 2>&1"
+
     /**
      * Builds IPv4 + IPv6 `mangle POSTROUTING` accounting commands in [STATS_MANGLE_CHAIN]
      * for [routedUids] across [accountingInterfaces], plus a non-loopback catch-all rule per UID.
-     * Drops and deletes the chain cleanly when [routedUids] has no valid entries.
+     * When [enableBidirectional] is true, also stamps CONNMARK bits 20..27 on outbound packets
+     * and creates [STATS_IN_MANGLE_CHAIN] in `mangle INPUT` for incoming RX accounting.
+     * Drops and deletes the chains cleanly when [routedUids] has no valid entries.
      */
     fun buildStatsAccountingCommands(
         routedUids: Collection<Int>,
-        accountingInterfaces: Collection<String>
+        accountingInterfaces: Collection<String>,
+        enableBidirectional: Boolean = false
     ): List<String> {
         val safeUids = routedUids.filter(::isValidUid).distinct().sorted()
         val safeIfaces = accountingInterfaces
@@ -398,7 +414,13 @@ object RouteRuleBuilder {
             .take(12)
 
         val commands = mutableListOf<String>()
+        val maskHex = "0x${STATS_CONNMARK_MASK.toString(16)}"
         for (bin in listOf(IPTABLES_BIN, IP6TABLES_BIN)) {
+            if (safeUids.isEmpty() || !enableBidirectional) {
+                commands.add("$bin -t mangle -D INPUT -j $STATS_IN_MANGLE_CHAIN 2>/dev/null || true;")
+                commands.add("$bin -t mangle -F $STATS_IN_MANGLE_CHAIN 2>/dev/null || true;")
+                commands.add("$bin -t mangle -X $STATS_IN_MANGLE_CHAIN 2>/dev/null || true;")
+            }
             if (safeUids.isEmpty()) {
                 commands.add("$bin -t mangle -D POSTROUTING -j $STATS_MANGLE_CHAIN 2>/dev/null || true;")
                 commands.add("$bin -t mangle -F $STATS_MANGLE_CHAIN 2>/dev/null || true;")
@@ -410,11 +432,38 @@ object RouteRuleBuilder {
                     "$bin -t mangle -C POSTROUTING -j $STATS_MANGLE_CHAIN 2>/dev/null || " +
                         "$bin -t mangle -A POSTROUTING -j $STATS_MANGLE_CHAIN;"
                 )
-                for (uid in safeUids) {
+                if (enableBidirectional) {
+                    commands.add("$bin -t mangle -N $STATS_IN_MANGLE_CHAIN 2>/dev/null || true;")
+                    commands.add("$bin -t mangle -F $STATS_IN_MANGLE_CHAIN;")
+                    commands.add(
+                        "$bin -t mangle -C INPUT -j $STATS_IN_MANGLE_CHAIN 2>/dev/null || " +
+                            "$bin -t mangle -A INPUT -j $STATS_IN_MANGLE_CHAIN;"
+                    )
+                }
+                safeUids.forEachIndexed { idx, uid ->
+                    val markHex = if (enableBidirectional && idx < STATS_CONNMARK_MAX_UIDS) {
+                        "0x${((idx + 1) shl STATS_CONNMARK_SHIFT).toString(16)}"
+                    } else null
+                    if (markHex != null) {
+                        commands.add(
+                            "$bin -t mangle -A $STATS_MANGLE_CHAIN -m owner --uid-owner $uid " +
+                                "-m connmark --mark 0x0/$maskHex -j CONNMARK --set-xmark $markHex/$maskHex;"
+                        )
+                    }
                     for (iface in safeIfaces) {
                         commands.add("$bin -t mangle -A $STATS_MANGLE_CHAIN -m owner --uid-owner $uid -o $iface -j RETURN;")
                     }
                     commands.add("$bin -t mangle -A $STATS_MANGLE_CHAIN -m owner --uid-owner $uid ! -o lo -j RETURN;")
+                    if (markHex != null) {
+                        for (iface in safeIfaces) {
+                            commands.add(
+                                "$bin -t mangle -A $STATS_IN_MANGLE_CHAIN -m connmark --mark $markHex/$maskHex -i $iface -j RETURN;"
+                            )
+                        }
+                        commands.add(
+                            "$bin -t mangle -A $STATS_IN_MANGLE_CHAIN -m connmark --mark $markHex/$maskHex ! -i lo -j RETURN;"
+                        )
+                    }
                 }
             }
         }
@@ -423,12 +472,18 @@ object RouteRuleBuilder {
 
     fun buildStatsResetCommands(): String =
         "$IPTABLES_BIN -t mangle -Z $STATS_MANGLE_CHAIN 2>/dev/null || true; " +
-            "$IP6TABLES_BIN -t mangle -Z $STATS_MANGLE_CHAIN 2>/dev/null || true;"
+            "$IP6TABLES_BIN -t mangle -Z $STATS_MANGLE_CHAIN 2>/dev/null || true; " +
+            "$IPTABLES_BIN -t mangle -Z $STATS_IN_MANGLE_CHAIN 2>/dev/null || true; " +
+            "$IP6TABLES_BIN -t mangle -Z $STATS_IN_MANGLE_CHAIN 2>/dev/null || true;"
 
     fun buildStatsReadCommand(): String =
         "$IPTABLES_BIN -t mangle -L $STATS_MANGLE_CHAIN -nvx 2>/dev/null; " +
             "echo '${AppTrafficStatsParser.V6_SEPARATOR}'; " +
-            "$IP6TABLES_BIN -t mangle -L $STATS_MANGLE_CHAIN -nvx 2>/dev/null"
+            "$IP6TABLES_BIN -t mangle -L $STATS_MANGLE_CHAIN -nvx 2>/dev/null; " +
+            "echo '${AppTrafficStatsParser.IN_V4_SEPARATOR}'; " +
+            "$IPTABLES_BIN -t mangle -L $STATS_IN_MANGLE_CHAIN -nvx 2>/dev/null; " +
+            "echo '${AppTrafficStatsParser.IN_V6_SEPARATOR}'; " +
+            "$IP6TABLES_BIN -t mangle -L $STATS_IN_MANGLE_CHAIN -nvx 2>/dev/null"
 
     internal fun buildRouteReadinessProbe(iface: String, splitVpn: Boolean): String {
         val routeArgs = if (splitVpn) "type unicast dev $iface" else ""

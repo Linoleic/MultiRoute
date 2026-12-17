@@ -79,4 +79,68 @@ class AppTrafficStatsTest {
         assertEquals(0L, noTraffic.totalBytes)
         assertTrue(noTraffic.breakdown.isEmpty())
     }
+
+    @Test
+    fun bidirectionalConnmarkCommandsUseHighByteMaskAndRespectCap() {
+        val cmds = RouteRuleBuilder.buildStatsAccountingCommands(
+            routedUids = listOf(10250, 10568),
+            accountingInterfaces = listOf("wlan0", "tun1"),
+            enableBidirectional = true
+        ).joinToString(" ")
+
+        assertTrue(cmds.contains("-A MULTIROUTE_STATS -m owner --uid-owner 10250 -m connmark --mark 0x0/0xff00000 -j CONNMARK --set-xmark 0x100000/0xff00000;"))
+        assertTrue(cmds.contains("-A MULTIROUTE_STATS -m owner --uid-owner 10568 -m connmark --mark 0x0/0xff00000 -j CONNMARK --set-xmark 0x200000/0xff00000;"))
+        assertTrue(cmds.contains("-A MULTIROUTE_STATS_IN -m connmark --mark 0x100000/0xff00000 -i wlan0 -j RETURN;"))
+        assertTrue(cmds.contains("-A MULTIROUTE_STATS_IN -m connmark --mark 0x200000/0xff00000 -i tun1 -j RETURN;"))
+        assertTrue(cmds.contains("-A MULTIROUTE_STATS_IN -m connmark --mark 0x200000/0xff00000 ! -i lo -j RETURN;"))
+
+        // Legacy default call tears down MULTIROUTE_STATS_IN
+        val legacyCmds = RouteRuleBuilder.buildStatsAccountingCommands(
+            routedUids = listOf(10250),
+            accountingInterfaces = listOf("wlan0")
+        ).joinToString(" ")
+        assertTrue(legacyCmds.contains("/system/bin/iptables -t mangle -D INPUT -j MULTIROUTE_STATS_IN"))
+    }
+
+    @Test
+    fun parseBidirectionalChainOutputSeparatesRxAndTxAndIgnoresConnmarkStamping() {
+        val lines = listOf(
+            "Chain MULTIROUTE_STATS (1 references)",
+            "    pkts      bytes target     prot opt in     out     source               destination",
+            "      10     2000 CONNMARK   all  --  *      *       0.0.0.0/0            0.0.0.0/0            owner UID match 10568 connmark match  0x0/0xff00000 CONNMARK xset 0x100000/0xff00000",
+            "      10     2000 RETURN     all  --  *      tun1    0.0.0.0/0            0.0.0.0/0            owner UID match 10568",
+            AppTrafficStatsParser.V6_SEPARATOR,
+            "Chain MULTIROUTE_STATS (1 references)",
+            "    pkts      bytes target     prot     in     out     source               destination",
+            "       2      500 CONNMARK   all      *      *       ::/0                 ::/0                 owner UID match 10568 connmark match  0x0/0xff00000 CONNMARK xset 0x100000/0xff00000",
+            "       2      500 RETURN     all      *      tun1    ::/0                 ::/0                 owner UID match 10568",
+            AppTrafficStatsParser.IN_V4_SEPARATOR,
+            "Chain MULTIROUTE_STATS_IN (1 references)",
+            "    pkts      bytes target     prot opt in     out     source               destination",
+            "      40    50000 RETURN     all  --  tun1   *       0.0.0.0/0            0.0.0.0/0            connmark match  0x100000/0xff00000",
+            AppTrafficStatsParser.IN_V6_SEPARATOR,
+            "Chain MULTIROUTE_STATS_IN (1 references)",
+            "    pkts      bytes target     prot     in     out     source               destination",
+            "       5     5000 RETURN     all      tun1   *       ::/0                 ::/0                 connmark match  0x100000/0xff00000"
+        )
+
+        val summary = AppTrafficStatsParser.parseAndSummarize(
+            lines = lines,
+            expectedInterfacesByUid = mapOf(10568 to "tun1")
+        )
+
+        val rustDesk = summary.getValue(10568)
+        assertEquals(AppEgressVerificationState.VERIFIED, rustDesk.verification)
+        assertEquals(55_000L, rustDesk.rxBytes)
+        assertEquals(2_500L, rustDesk.txBytes)
+        assertEquals(57_500L, rustDesk.totalBytes)
+        assertEquals(57L, rustDesk.totalPackets)
+        assertEquals(1, rustDesk.breakdown.size)
+        assertEquals(55_000L, rustDesk.breakdown[0].rxBytes)
+        assertEquals(2_500L, rustDesk.breakdown[0].txBytes)
+
+        // Legacy TX-only parseChainOutput must ignore CONNMARK and INBOUND lines
+        val txOnly = AppTrafficStatsParser.parseChainOutput(lines)
+        assertEquals(12L to 2_500L, txOnly.getValue(10568).getValue("tun1"))
+    }
 }
