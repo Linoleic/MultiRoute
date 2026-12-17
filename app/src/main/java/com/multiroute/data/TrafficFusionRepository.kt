@@ -12,6 +12,7 @@ import com.multiroute.util.NetStatsTransport
 import com.multiroute.util.NetworkUtils
 import com.multiroute.util.RouteRuleBuilder
 import com.multiroute.util.SuHelper
+import com.multiroute.util.SystemUidCatalog
 import com.multiroute.util.VpnTargets
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -706,12 +707,46 @@ object TrafficFusionRepository {
             )
         }
 
+        val resolvedDescriptors = LinkedHashMap(appDescriptorsByUid)
+        val observedUids = LinkedHashSet<Int>()
+        for (b in netStats.buckets) {
+            if (b.uid >= 0) observedUids.add(b.uid)
+        }
+        for (meta in historyState.appMeta.values) {
+            if (meta.uid >= 0) observedUids.add(meta.uid)
+        }
+        val pm = context.packageManager
+        for (uid in observedUids) {
+            if (resolvedDescriptors.containsKey(uid)) continue
+            val sysInfo = SystemUidCatalog.find(uid)
+            if (sysInfo != null) {
+                resolvedDescriptors[uid] = TrafficAppDescriptor(
+                    appKey = "uid:$uid",
+                    uid = uid,
+                    label = context.getString(sysInfo.titleRes)
+                )
+            } else if (uid >= 1000) {
+                val pkg = runCatching { pm.getPackagesForUid(uid)?.firstOrNull() }.getOrNull()
+                if (!pkg.isNullOrBlank()) {
+                    val label = runCatching {
+                        val ai = pm.getApplicationInfo(pkg, 0)
+                        pm.getApplicationLabel(ai).toString()
+                    }.getOrNull()?.takeIf { it.isNotBlank() } ?: pkg
+                    resolvedDescriptors[uid] = TrafficAppDescriptor(
+                        appKey = "uid:$uid",
+                        uid = uid,
+                        label = label
+                    )
+                }
+            }
+        }
+
         TrafficFusionEngine.fuse(
             range = range,
             netStats = netStats,
             historyState = historyState,
             liveChannels = descriptors,
-            appDescriptorsByUid = appDescriptorsByUid,
+            appDescriptorsByUid = resolvedDescriptors,
             liveAppStats = liveAppStats,
             hotspotClients = hotspotClients,
             billingCycleStartDay = billingCycleStartDay
