@@ -115,23 +115,14 @@ private fun LiveDualSpeedColumn(
     txColor: Color,
     modifier: Modifier = Modifier
 ) {
-    val hasSample = stats != null && stats.hasSpeedSample
-    val animatedRx = rememberAnimatedSpeedBytes(
-        targetBytesPerSec = if (hasSample) stats.rxBytesPerSec else 0L,
-        label = "dual_rx_speed"
-    )
-    val animatedTx = rememberAnimatedSpeedBytes(
-        targetBytesPerSec = if (hasSample) stats.txBytesPerSec else 0L,
-        label = "dual_tx_speed"
-    )
     Box(
         modifier = modifier.heightIn(min = 34.dp),
         contentAlignment = Alignment.CenterEnd
     ) {
-        if (hasSample) {
+        if (stats != null && stats.hasSpeedSample) {
             Column(horizontalAlignment = Alignment.End) {
                 Text(
-                    text = "↓ ${TrafficRateFormatter.formatSpeed(animatedRx)}",
+                    text = "↓ ${TrafficRateFormatter.formatSpeed(stats.rxBytesPerSec)}",
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontWeight = FontWeight.SemiBold,
                         fontFeatureSettings = "tnum"
@@ -141,7 +132,7 @@ private fun LiveDualSpeedColumn(
                     softWrap = false
                 )
                 Text(
-                    text = "↑ ${TrafficRateFormatter.formatSpeed(animatedTx)}",
+                    text = "↑ ${TrafficRateFormatter.formatSpeed(stats.txBytesPerSec)}",
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontWeight = FontWeight.SemiBold,
                         fontFeatureSettings = "tnum"
@@ -330,9 +321,6 @@ internal fun LiveTrafficOverviewView(
                         }
                     }
 
-                    val animatedCombined = rememberAnimatedSpeedBytes(physCombined, label = "live_hero_total")
-                    val animatedRx = rememberAnimatedSpeedBytes(physRxSec, label = "live_hero_rx")
-                    val animatedTx = rememberAnimatedSpeedBytes(physTxSec, label = "live_hero_tx")
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -340,20 +328,29 @@ internal fun LiveTrafficOverviewView(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.Bottom
                     ) {
-                        Text(
-                            text = TrafficRateFormatter.formatSpeed(animatedCombined),
-                            style = MaterialTheme.typography.headlineMedium.copy(
-                                fontWeight = FontWeight.Bold,
-                                fontFeatureSettings = "tnum"
-                            ),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp)
-                        )
+                        AnimatedContent(
+                            targetState = TrafficRateFormatter.formatSpeed(physCombined),
+                            modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp),
+                            transitionSpec = {
+                                fadeIn(tween(120)).togetherWith(fadeOut(tween(90))).using(null)
+                            },
+                            contentAlignment = Alignment.CenterStart,
+                            label = "live_hero_total"
+                        ) { formatted ->
+                            Text(
+                                text = formatted,
+                                style = MaterialTheme.typography.headlineMedium.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                         Column(horizontalAlignment = Alignment.End) {
                             Text(
-                                text = "↓ ${TrafficRateFormatter.formatSpeed(animatedRx)} · ↑ ${TrafficRateFormatter.formatSpeed(animatedTx)}",
+                                text = "↓ ${TrafficRateFormatter.formatSpeed(physRxSec)} · ↑ ${TrafficRateFormatter.formatSpeed(physTxSec)}",
                                 style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -1179,11 +1176,9 @@ private fun LiveProcessRow(
             contentAlignment = Alignment.CenterEnd
         ) {
             if (proc.combinedBytesPerSec > 0L) {
-                val animatedProcRx = rememberAnimatedSpeedBytes(proc.rxBytesPerSec, label = "proc_rx_speed")
-                val animatedProcTx = rememberAnimatedSpeedBytes(proc.txBytesPerSec, label = "proc_tx_speed")
                 Column(horizontalAlignment = Alignment.End) {
                     Text(
-                        text = "↓ ${TrafficRateFormatter.formatSpeed(animatedProcRx)}",
+                        text = "↓ ${TrafficRateFormatter.formatSpeed(proc.rxBytesPerSec)}",
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontWeight = FontWeight.SemiBold,
                             fontFeatureSettings = "tnum"
@@ -1193,7 +1188,7 @@ private fun LiveProcessRow(
                         softWrap = false
                     )
                     Text(
-                        text = "↑ ${TrafficRateFormatter.formatSpeed(animatedProcTx)}",
+                        text = "↑ ${TrafficRateFormatter.formatSpeed(proc.txBytesPerSec)}",
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontWeight = FontWeight.SemiBold,
                             fontFeatureSettings = "tnum"

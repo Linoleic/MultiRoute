@@ -1,8 +1,5 @@
 package com.multiroute.ui.main
 
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -42,20 +39,6 @@ import com.multiroute.util.TrafficRateFormatter
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import kotlin.math.roundToLong
-
-@Composable
-internal fun rememberAnimatedSpeedBytes(
-    targetBytesPerSec: Long,
-    label: String = "live_speed_bytes"
-): Long {
-    val animated by animateFloatAsState(
-        targetValue = targetBytesPerSec.coerceAtLeast(0L).toFloat(),
-        animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
-        label = label
-    )
-    return animated.roundToLong().coerceAtLeast(0L)
-}
 
 /**
  * Starts live interface traffic sampling while the Channels tab is visible and STARTED.
@@ -203,17 +186,16 @@ fun ChannelTrafficRateRow(
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val rxColor = if (isDark) Color(0xFF60A5FA) else Color(0xFF2563EB)
     val txColor = if (isDark) Color(0xFFFB923C) else Color(0xFFEA580C)
-    val hasSample = currentStats != null && currentStats.hasSpeedSample
-    val animatedRx = rememberAnimatedSpeedBytes(
-        targetBytesPerSec = if (hasSample) currentStats.rxBytesPerSec else 0L,
-        label = "channel_row_rx"
-    )
-    val animatedTx = rememberAnimatedSpeedBytes(
-        targetBytesPerSec = if (hasSample) currentStats.txBytesPerSec else 0L,
-        label = "channel_row_tx"
-    )
-    val rxSpeedText = if (hasSample) TrafficRateFormatter.formatSpeed(animatedRx) else "--"
-    val txSpeedText = if (hasSample) TrafficRateFormatter.formatSpeed(animatedTx) else "--"
+    val rxSpeedText = if (currentStats != null && currentStats.hasSpeedSample) {
+        TrafficRateFormatter.formatSpeed(currentStats.rxBytesPerSec)
+    } else {
+        "--"
+    }
+    val txSpeedText = if (currentStats != null && currentStats.hasSpeedSample) {
+        TrafficRateFormatter.formatSpeed(currentStats.txBytesPerSec)
+    } else {
+        "--"
+    }
     Row(
         modifier = modifier,
         horizontalArrangement = Arrangement.spacedBy(if (dense) 8.dp else 10.dp),
