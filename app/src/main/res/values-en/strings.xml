@@ -25,10 +25,10 @@
     <string name="settings_auto_failover_note"></string>
     <string name="settings_failover_holdoff">Network recovery hold-off: %1$d s</string>
     <string name="settings_failover_holdoff_desc">Switches routing or scenario after network stabilizes to prevent flapping</string>
-    <string name="settings_failover_probe_internet">Internet connectivity check (204 probe)</string>
-    <string name="settings_failover_probe_internet_desc">Detects offline Wi-Fi or captive portals via lightweight 204 probe</string>
+    <string name="settings_failover_probe_internet">Internet connectivity check</string>
+    <string name="settings_failover_probe_internet_desc">Detects offline Wi-Fi or captive portals via lightweight HTTP probe</string>
     <string name="settings_failover_probe_internet_note"></string>
-    <string name="settings_failover_probe_url_title">App 204 probe URL</string>
+    <string name="settings_failover_probe_url_title">App probe URL</string>
     <string name="settings_failover_probe_url_default">Built-in concurrent endpoints (MIUI / Huawei / Cloudflare / Google)</string>
     <string name="settings_failover_probe_url_hint">Used only by MultiRoute failover and latency probes (does not modify Android system settings).</string>
     <string name="settings_failover_probe_url_label">Custom probe URL</string>
@@ -1174,13 +1174,13 @@
     <string name="tile_adb_no_wifi">No Wi-Fi</string>
     <string name="tile_action_failed">Failed</string>
     <string name="settings_health_auto_probe">Auto-probe RTT on Channels tab</string>
-    <string name="settings_health_auto_probe_desc">Off by default; sends 0-byte HTTP 204 probes every 12s only while viewing Channels tab (zero automatic requests when off)</string>
+    <string name="settings_health_auto_probe_desc">Off by default; sends lightweight connectivity probes every 12s only while viewing Channels tab (zero automatic requests when off)</string>
     <string name="channel_health_section">Link health (RTT)</string>
     <string name="channel_health_check_now">Check RTT</string>
     <string name="channel_health_rtt_ms">%1$d ms</string>
     <string name="channel_health_timeout">Timeout</string>
     <string name="channel_health_no_internet">No Internet</string>
-    <string name="channel_health_quick_204">Connectivity &amp; RTT only (204)</string>
+    <string name="channel_health_quick_204">Connectivity &amp; RTT only</string>
     <string name="channel_health_not_probed">Not probed yet (tap below or run an egress test to measure RTT)</string>
     <string name="channel_health_tier_good">Good</string>
     <string name="channel_health_tier_fair">Fair</string>
@@ -1572,7 +1572,7 @@
     <string name="diag_timeline_cat_failover">Failover</string>
     <string name="diag_timeline_cat_dualsim">Dual SIM</string>
     <string name="diag_timeline_cat_other">Other</string>
-    <string name="diag_timeline_empty">No runtime events yet (syncs, 204 probes, and dual-SIM recovery events appear here)</string>
+    <string name="diag_timeline_empty">No runtime events yet (syncs, connectivity probes, and dual-SIM recovery events appear here)</string>
     <string name="diag_timeline_clear">Clear</string>
     <string name="egress_stack_v4">v4</string>
     <string name="egress_stack_v6">v6</string>
@@ -1585,9 +1585,9 @@
     <string name="egress_cap_geo">Geo</string>
     <string name="test_server_tab_direct_short">Direct</string>
     <string name="test_server_tab_vpn_short">VPN</string>
-    <string name="test_server_tab_probe204">204 Probe</string>
-    <string name="channel_egress_endpoints_summary">Direct %1$s · 204 %2$s</string>
-    <string name="channel_egress_endpoints_summary_with_vpn">Direct %1$s · VPN %2$s · 204 %3$s</string>
+    <string name="test_server_tab_probe204">Connectivity</string>
+    <string name="channel_egress_endpoints_summary">Direct %1$s · Probe %2$s</string>
+    <string name="channel_egress_endpoints_summary_with_vpn">Direct %1$s · VPN %2$s · Probe %3$s</string>
     <string name="test_server_copy_url_cd">Copy endpoint URL</string>
     <string name="test_server_url_copied">Endpoint URL copied</string>
 </resources>

@@ -25,10 +25,10 @@
     <string name="settings_auto_failover_note"></string>
     <string name="settings_failover_holdoff">网络恢复防抖延迟: %1$d 秒</string>
     <string name="settings_failover_holdoff_desc">通道或情景网络稳定后再切换规则，防止边缘频繁震荡</string>
-    <string name="settings_failover_probe_internet">外网连通性校验 (204 探测)</string>
-    <string name="settings_failover_probe_internet_desc">使用轻量 204 探针识别断网 Wi-Fi 或待认证门户（纯内网分流请关闭）</string>
+    <string name="settings_failover_probe_internet">外网连通性校验</string>
+    <string name="settings_failover_probe_internet_desc">使用轻量 HTTP 探测识别断网 Wi-Fi 或待认证门户（纯内网分流请关闭）</string>
     <string name="settings_failover_probe_internet_note"></string>
-    <string name="settings_failover_probe_url_title">应用 204 探测地址</string>
+    <string name="settings_failover_probe_url_title">应用连通探测地址</string>
     <string name="settings_failover_probe_url_default">内置多端点并发（小米 / 华为 / Cloudflare / Google）</string>
     <string name="settings_failover_probe_url_hint">仅用于本应用通道容灾与延迟探测，不修改 Android 系统设置。</string>
     <string name="settings_failover_probe_url_label">自定义探针地址</string>
@@ -1169,13 +1169,13 @@
     <string name="tile_adb_no_wifi">未连接 Wi-Fi</string>
     <string name="tile_action_failed">操作失败</string>
     <string name="settings_health_auto_probe">通道页自动探测延迟</string>
-    <string name="settings_health_auto_probe_desc">默认关闭；开启后仅在停留于「网络通道」页时每 12 秒发送 0 字节 204 探针检测 RTT，关闭后零自动请求</string>
+    <string name="settings_health_auto_probe_desc">默认关闭；开启后仅在停留于「网络通道」页时每 12 秒发送轻量连通探测以检测延迟，关闭后零自动请求</string>
     <string name="channel_health_section">链路健康度 (RTT)</string>
     <string name="channel_health_check_now">快速测延迟</string>
     <string name="channel_health_rtt_ms">%1$d ms</string>
     <string name="channel_health_timeout">超时</string>
     <string name="channel_health_no_internet">无外网</string>
-    <string name="channel_health_quick_204">仅测连通与延迟 (204)</string>
+    <string name="channel_health_quick_204">仅测连通与延迟</string>
     <string name="channel_health_not_probed">尚未探测（点击下方按钮或运行出口测试即可测算延迟）</string>
     <string name="channel_health_tier_good">流畅</string>
     <string name="channel_health_tier_fair">一般</string>
@@ -1567,7 +1567,7 @@
     <string name="diag_timeline_cat_failover">容灾探针</string>
     <string name="diag_timeline_cat_dualsim">双卡</string>
     <string name="diag_timeline_cat_other">其他</string>
-    <string name="diag_timeline_empty">暂无应用内事件记录（触发分流同步、204 探测或双卡自愈后会显示于此）</string>
+    <string name="diag_timeline_empty">暂无应用内事件记录（触发分流同步、连通探测或双卡自愈后会显示于此）</string>
     <string name="diag_timeline_clear">清空</string>
     <string name="egress_stack_v4">v4</string>
     <string name="egress_stack_v6">v6</string>
@@ -1580,9 +1580,9 @@
     <string name="egress_cap_geo">归属地</string>
     <string name="test_server_tab_direct_short">直连</string>
     <string name="test_server_tab_vpn_short">VPN</string>
-    <string name="test_server_tab_probe204">204 探测</string>
-    <string name="channel_egress_endpoints_summary">直连 %1$s · 204 %2$s</string>
-    <string name="channel_egress_endpoints_summary_with_vpn">直连 %1$s · VPN %2$s · 204 %3$s</string>
+    <string name="test_server_tab_probe204">连通探测</string>
+    <string name="channel_egress_endpoints_summary">直连 %1$s · 连通 %2$s</string>
+    <string name="channel_egress_endpoints_summary_with_vpn">直连 %1$s · VPN %2$s · 连通 %3$s</string>
     <string name="test_server_copy_url_cd">复制节点地址</string>
     <string name="test_server_url_copied">已复制节点地址</string>
 </resources>
