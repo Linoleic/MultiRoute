@@ -652,8 +652,9 @@ private fun OverviewSubView(
                         transitionSpec = {
                             (fadeIn(tween(180)) + slideInVertically(tween(180)) { it / 5 })
                                 .togetherWith(fadeOut(tween(130)) + slideOutVertically(tween(130)) { -it / 5 })
-                                .using(SizeTransform(clip = false))
+                                .using(null)
                         },
+                        contentAlignment = Alignment.CenterStart,
                         label = "hero_eyebrow"
                     ) { (text, isSlot) ->
                         Text(
@@ -695,8 +696,9 @@ private fun OverviewSubView(
                         transitionSpec = {
                             (fadeIn(tween(180)) + slideInVertically(tween(180)) { it / 4 })
                                 .togetherWith(fadeOut(tween(130)) + slideOutVertically(tween(130)) { -it / 4 })
-                                .using(SizeTransform(clip = false))
+                                .using(null)
                         },
+                        contentAlignment = Alignment.CenterStart,
                         label = "hero_total"
                     ) { formatted ->
                         Text(
@@ -713,8 +715,9 @@ private fun OverviewSubView(
                         targetState = rxTxDisplayText,
                         transitionSpec = {
                             fadeIn(tween(180)).togetherWith(fadeOut(tween(130)))
-                                .using(SizeTransform(clip = false))
+                                .using(null)
                         },
+                        contentAlignment = Alignment.CenterEnd,
                         label = "hero_rx_tx"
                     ) { formatted ->
                         Text(

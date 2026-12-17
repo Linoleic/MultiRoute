@@ -2,7 +2,6 @@ package com.multiroute.ui.main
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -19,8 +18,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -112,64 +109,46 @@ private fun formatLiveProcessSubtitle(proc: LiveProcessTrafficEntry, appItem: Ap
 }
 
 @Composable
-private fun AnimatedSpeedText(
-    speedBytesPerSec: Long,
-    prefix: String,
-    color: Color,
-    label: String
-) {
-    AnimatedContent(
-        targetState = speedBytesPerSec,
-        contentKey = { TrafficRateFormatter.formatSpeed(it) },
-        transitionSpec = {
-            val increasing = targetState >= initialState
-            val enter = fadeIn(tween(160)) + slideInVertically(tween(160)) {
-                if (increasing) it / 3 else -it / 3
-            }
-            val exit = fadeOut(tween(120)) + slideOutVertically(tween(120)) {
-                if (increasing) -it / 3 else it / 3
-            }
-            enter.togetherWith(exit).using(SizeTransform(clip = false))
-        },
-        label = label
-    ) { speed ->
-        Text(
-            text = "$prefix${TrafficRateFormatter.formatSpeed(speed)}",
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontWeight = FontWeight.SemiBold,
-                fontFeatureSettings = "tnum"
-            ),
-            color = color,
-            maxLines = 1,
-            softWrap = false
-        )
-    }
-}
-
-@Composable
 private fun LiveDualSpeedColumn(
     stats: ChannelTrafficStats?,
     rxColor: Color,
     txColor: Color,
     modifier: Modifier = Modifier
 ) {
+    val hasSample = stats != null && stats.hasSpeedSample
+    val animatedRx = rememberAnimatedSpeedBytes(
+        targetBytesPerSec = if (hasSample) stats.rxBytesPerSec else 0L,
+        label = "dual_rx_speed"
+    )
+    val animatedTx = rememberAnimatedSpeedBytes(
+        targetBytesPerSec = if (hasSample) stats.txBytesPerSec else 0L,
+        label = "dual_tx_speed"
+    )
     Box(
         modifier = modifier.heightIn(min = 34.dp),
         contentAlignment = Alignment.CenterEnd
     ) {
-        if (stats != null && stats.hasSpeedSample) {
+        if (hasSample) {
             Column(horizontalAlignment = Alignment.End) {
-                AnimatedSpeedText(
-                    speedBytesPerSec = stats.rxBytesPerSec,
-                    prefix = "↓ ",
+                Text(
+                    text = "↓ ${TrafficRateFormatter.formatSpeed(animatedRx)}",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        fontFeatureSettings = "tnum"
+                    ),
                     color = rxColor,
-                    label = "channel_rx_speed"
+                    maxLines = 1,
+                    softWrap = false
                 )
-                AnimatedSpeedText(
-                    speedBytesPerSec = stats.txBytesPerSec,
-                    prefix = "↑ ",
+                Text(
+                    text = "↑ ${TrafficRateFormatter.formatSpeed(animatedTx)}",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        fontFeatureSettings = "tnum"
+                    ),
                     color = txColor,
-                    label = "channel_tx_speed"
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
         } else {
@@ -351,70 +330,49 @@ internal fun LiveTrafficOverviewView(
                         }
                     }
 
+                    val animatedCombined = rememberAnimatedSpeedBytes(physCombined, label = "live_hero_total")
+                    val animatedRx = rememberAnimatedSpeedBytes(physRxSec, label = "live_hero_rx")
+                    val animatedTx = rememberAnimatedSpeedBytes(physTxSec, label = "live_hero_tx")
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 44.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.Bottom
                     ) {
-                        AnimatedContent(
-                            targetState = physCombined,
-                            contentKey = { TrafficRateFormatter.formatSpeed(it) },
-                            modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp),
-                            transitionSpec = {
-                                val increasing = targetState >= initialState
-                                val enter = fadeIn(tween(160)) + slideInVertically(tween(160)) {
-                                    if (increasing) it / 4 else -it / 4
-                                }
-                                val exit = fadeOut(tween(130)) + slideOutVertically(tween(130)) {
-                                    if (increasing) -it / 4 else it / 4
-                                }
-                                enter.togetherWith(exit).using(SizeTransform(clip = false))
-                            },
-                            label = "live_hero_total"
-                        ) { speed ->
-                            Text(
-                                text = TrafficRateFormatter.formatSpeed(speed),
-                                style = MaterialTheme.typography.headlineMedium.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    fontFeatureSettings = "tnum"
-                                ),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                        Text(
+                            text = TrafficRateFormatter.formatSpeed(animatedCombined),
+                            style = MaterialTheme.typography.headlineMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp)
+                        )
                         Column(horizontalAlignment = Alignment.End) {
-                            AnimatedContent(
-                                targetState = physRxSec to physTxSec,
-                                contentKey = { (rx, tx) ->
-                                    TrafficRateFormatter.formatSpeed(rx) to TrafficRateFormatter.formatSpeed(tx)
-                                },
-                                transitionSpec = {
-                                    fadeIn(tween(160)).togetherWith(fadeOut(tween(130)))
-                                        .using(SizeTransform(clip = false))
-                                },
-                                label = "live_hero_rx_tx"
-                            ) { (rx, tx) ->
-                                Text(
-                                    text = "↓ ${TrafficRateFormatter.formatSpeed(rx)} · ↑ ${TrafficRateFormatter.formatSpeed(tx)}",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                            if (peakCombined > 0L) {
-                                Text(
-                                    text = stringResource(
+                            Text(
+                                text = "↓ ${TrafficRateFormatter.formatSpeed(animatedRx)} · ↑ ${TrafficRateFormatter.formatSpeed(animatedTx)}",
+                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                            Text(
+                                text = if (peakCombined > 0L) {
+                                    stringResource(
                                         R.string.traffic_live_peak_inline,
                                         TrafficRateFormatter.formatSpeed(peakCombined)
-                                    ),
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                    color = MaterialTheme.colorScheme.outline,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
+                                    )
+                                } else {
+                                    " "
+                                },
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                color = if (peakCombined > 0L) MaterialTheme.colorScheme.outline else Color.Transparent,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                     }
 
@@ -1221,9 +1179,11 @@ private fun LiveProcessRow(
             contentAlignment = Alignment.CenterEnd
         ) {
             if (proc.combinedBytesPerSec > 0L) {
+                val animatedProcRx = rememberAnimatedSpeedBytes(proc.rxBytesPerSec, label = "proc_rx_speed")
+                val animatedProcTx = rememberAnimatedSpeedBytes(proc.txBytesPerSec, label = "proc_tx_speed")
                 Column(horizontalAlignment = Alignment.End) {
                     Text(
-                        text = "↓ ${TrafficRateFormatter.formatSpeed(proc.rxBytesPerSec)}",
+                        text = "↓ ${TrafficRateFormatter.formatSpeed(animatedProcRx)}",
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontWeight = FontWeight.SemiBold,
                             fontFeatureSettings = "tnum"
@@ -1233,7 +1193,7 @@ private fun LiveProcessRow(
                         softWrap = false
                     )
                     Text(
-                        text = "↑ ${TrafficRateFormatter.formatSpeed(proc.txBytesPerSec)}",
+                        text = "↑ ${TrafficRateFormatter.formatSpeed(animatedProcTx)}",
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontWeight = FontWeight.SemiBold,
                             fontFeatureSettings = "tnum"
