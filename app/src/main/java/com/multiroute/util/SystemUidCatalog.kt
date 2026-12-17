@@ -1,20 +1,38 @@
 package com.multiroute.util
 
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
 import androidx.annotation.StringRes
 import com.multiroute.R
+import java.util.Locale
 
 data class SystemUidInfo(
     val uid: Int,
     val posixName: String,
-    @StringRes val titleRes: Int,
-    @StringRes val descriptionRes: Int,
-    val isMultiProcessShared: Boolean
+    @param:StringRes val titleRes: Int,
+    @param:StringRes val descriptionRes: Int,
+    val isMultiProcessShared: Boolean,
+    val fixedProcessName: String? = null
+)
+
+data class StaticUidPackage(
+    val packageName: String,
+    val appLabel: String?,
+    val hasInternetPermission: Boolean
+)
+
+data class StaticUidAttribution(
+    val uid: Int,
+    val systemInfo: SystemUidInfo?,
+    val totalPackageCount: Int,
+    val internetPackages: List<StaticUidPackage>
 )
 
 /**
  * Authoritative mapping of AOSP `android_filesystem_config.h` fixed system UIDs and
- * `android.net.TrafficStats` pseudo-UIDs. OEM-specific UIDs (e.g. 6xxx/9xxx) are intentionally
- * omitted and resolved dynamically via PackageManager or live process probing.
+ * `android.net.TrafficStats` pseudo-UIDs, plus deterministic static `PackageManager`
+ * attribution (no live `ps` / `ss` probing).
  */
 object SystemUidCatalog {
     private val entries: Map<Int, SystemUidInfo> = listOf(
@@ -58,14 +76,16 @@ object SystemUidCatalog {
             posixName = "dhcp",
             titleRes = R.string.sys_uid_1014_title,
             descriptionRes = R.string.sys_uid_1014_desc,
-            isMultiProcessShared = false
+            isMultiProcessShared = false,
+            fixedProcessName = "dhcp"
         ),
         SystemUidInfo(
             uid = 1020,
             posixName = "mdnsr",
             titleRes = R.string.sys_uid_1020_title,
             descriptionRes = R.string.sys_uid_1020_desc,
-            isMultiProcessShared = false
+            isMultiProcessShared = false,
+            fixedProcessName = "mdnsd"
         ),
         SystemUidInfo(
             uid = 1021,
@@ -86,14 +106,16 @@ object SystemUidCatalog {
             posixName = "clat",
             titleRes = R.string.sys_uid_1029_title,
             descriptionRes = R.string.sys_uid_1029_desc,
-            isMultiProcessShared = false
+            isMultiProcessShared = false,
+            fixedProcessName = "clatd"
         ),
         SystemUidInfo(
             uid = 1051,
             posixName = "netd",
             titleRes = R.string.sys_uid_1051_title,
             descriptionRes = R.string.sys_uid_1051_desc,
-            isMultiProcessShared = false
+            isMultiProcessShared = false,
+            fixedProcessName = "netd"
         ),
         SystemUidInfo(
             uid = 1068,
@@ -107,7 +129,8 @@ object SystemUidCatalog {
             posixName = "network_stack",
             titleRes = R.string.sys_uid_1073_title,
             descriptionRes = R.string.sys_uid_1073_desc,
-            isMultiProcessShared = false
+            isMultiProcessShared = false,
+            fixedProcessName = "NetworkStack"
         ),
         SystemUidInfo(
             uid = 2000,
@@ -142,4 +165,60 @@ object SystemUidCatalog {
     fun find(uid: Int): SystemUidInfo? = entries[uid]
 
     fun isSystemOrSpecialUid(uid: Int): Boolean = uid < 10000
+
+    internal fun filterAndSortInternetPackages(packages: List<StaticUidPackage>): List<StaticUidPackage> {
+        val seen = HashSet<String>()
+        return packages.asSequence()
+            .filter { it.hasInternetPermission && it.packageName.isNotBlank() && seen.add(it.packageName) }
+            .sortedWith(
+                compareBy<StaticUidPackage>(
+                    { (it.appLabel?.takeIf { lbl -> lbl.isNotBlank() } ?: it.packageName).lowercase(Locale.ROOT) },
+                    { it.packageName.lowercase(Locale.ROOT) }
+                )
+            )
+            .toList()
+    }
+
+    fun resolveStaticAttribution(context: Context, uid: Int): StaticUidAttribution {
+        val sysInfo = find(uid)
+        if (uid < 0) {
+            return StaticUidAttribution(
+                uid = uid,
+                systemInfo = sysInfo,
+                totalPackageCount = 0,
+                internetPackages = emptyList()
+            )
+        }
+        val pm = context.packageManager
+        val pkgs = runCatching { pm.getPackagesForUid(uid)?.toList().orEmpty() }
+            .getOrDefault(emptyList())
+            .filter { it.isNotBlank() }
+            .distinct()
+
+        val rawPackages = pkgs.map { pkg ->
+            val hasInternet = runCatching {
+                @Suppress("DEPRECATION")
+                val pkgInfo = pm.getPackageInfo(pkg, PackageManager.GET_PERMISSIONS)
+                pkgInfo.requestedPermissions?.contains(Manifest.permission.INTERNET) == true
+            }.getOrDefault(false)
+
+            val label = runCatching {
+                val ai = pm.getApplicationInfo(pkg, 0)
+                pm.getApplicationLabel(ai).toString()
+            }.getOrNull()?.takeIf { it.isNotBlank() && it != pkg }
+
+            StaticUidPackage(
+                packageName = pkg,
+                appLabel = label,
+                hasInternetPermission = hasInternet
+            )
+        }
+
+        return StaticUidAttribution(
+            uid = uid,
+            systemInfo = sysInfo,
+            totalPackageCount = pkgs.size,
+            internetPackages = filterAndSortInternetPackages(rawPackages)
+        )
+    }
 }

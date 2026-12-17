@@ -47,10 +47,11 @@ import com.multiroute.data.TrafficTimeRange
 import com.multiroute.data.TrafficTrendPoint
 import com.multiroute.theme.RoutingDimensions
 import com.multiroute.util.AppEgressVerificationState
+import com.multiroute.util.StaticUidAttribution
 import com.multiroute.util.SystemUidCatalog
 import com.multiroute.util.TrafficRateFormatter
-import com.multiroute.util.UidActiveSocketProcess
-import com.multiroute.util.UidProcessInspectionResult
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -76,7 +77,6 @@ internal fun TrafficStatsActionsMenu(
     val range by viewModel.trafficTimeRange.collectAsState()
     val dashboard by viewModel.trafficDashboard.collectAsState()
     val simQuotas by viewModel.simTrafficQuotas.collectAsState()
-    val uidInspectionState by viewModel.uidProcessInspection.collectAsState()
     var showMenu by remember { mutableStateOf(false) }
     var showQuotaDialog by rememberSaveable { mutableStateOf(false) }
     var showClearConfirm by rememberSaveable { mutableStateOf(false) }
@@ -235,7 +235,6 @@ internal fun TrafficStatsTab(
     val range by viewModel.trafficTimeRange.collectAsState()
     val dashboard by viewModel.trafficDashboard.collectAsState()
     val simQuotas by viewModel.simTrafficQuotas.collectAsState()
-    val uidInspectionState by viewModel.uidProcessInspection.collectAsState()
 
     var subView by rememberSaveable { mutableStateOf(TrafficSubView.OVERVIEW) }
     var inspectedChannelKey by rememberSaveable { mutableStateOf<String?>(null) }
@@ -396,9 +395,6 @@ internal fun TrafficStatsTab(
             app = inspectedApp,
             appItem = appItem,
             trend = dashboard.appTrends[inspectedApp.appKey].orEmpty(),
-            uidInspectionState = uidInspectionState,
-            onInspectUid = { viewModel.inspectUidProcesses(it) },
-            onClearUidInspection = { viewModel.clearUidProcessInspection() },
             onDismiss = { inspectedAppKey = null },
             onSelectChannel = { channelKey ->
                 inspectedAppKey = null
@@ -1466,23 +1462,26 @@ private fun AppDetailSheet(
     app: AppUsageSummary,
     appItem: com.multiroute.model.AppItem?,
     trend: List<TrafficTrendPoint>,
-    uidInspectionState: UidProcessInspectionState,
-    onInspectUid: (Int) -> Unit,
-    onClearUidInspection: () -> Unit,
     onDismiss: () -> Unit,
     onSelectChannel: (String) -> Unit,
     onEditRoutingRule: (() -> Unit)?
 ) {
-    val shouldInspectUid = app.uid >= 0 && (SystemUidCatalog.isSystemOrSpecialUid(app.uid) || appItem == null)
-    if (shouldInspectUid) {
-        LaunchedEffect(app.uid) {
-            onInspectUid(app.uid)
-        }
-        DisposableEffect(app.uid) {
-            onDispose { onClearUidInspection() }
+    val context = LocalContext.current
+    val staticAttribution by produceState<StaticUidAttribution?>(initialValue = null, key1 = app.uid) {
+        value = if (app.uid >= 0) {
+            withContext(Dispatchers.IO) {
+                SystemUidCatalog.resolveStaticAttribution(context, app.uid)
+            }
+        } else {
+            null
         }
     }
     val sysUidInfo = remember(app.uid) { SystemUidCatalog.find(app.uid) }
+    val showStaticAttribution = app.uid >= 0 && (
+        SystemUidCatalog.isSystemOrSpecialUid(app.uid) ||
+            appItem == null ||
+            (staticAttribution?.totalPackageCount ?: 0) > 1
+        )
 
     val sheetState = rememberBottomSheetState(
         initialValue = SheetValue.Hidden,
@@ -1670,12 +1669,14 @@ private fun AppDetailSheet(
                 }
             }
 
-            if (shouldInspectUid) {
-                SystemUidProcessInspectionCard(
-                    uid = app.uid,
-                    sysUidInfo = sysUidInfo,
-                    inspectionState = uidInspectionState,
-                    onRefresh = { onInspectUid(app.uid) }
+            if (showStaticAttribution) {
+                StaticUidAttributionCard(
+                    attribution = staticAttribution ?: StaticUidAttribution(
+                        uid = app.uid,
+                        systemInfo = sysUidInfo,
+                        totalPackageCount = 0,
+                        internetPackages = emptyList()
+                    )
                 )
             }
 
@@ -1930,17 +1931,14 @@ private fun SystemUidBadge(uid: Int) {
 }
 
 @Composable
-private fun SystemUidProcessInspectionCard(
-    uid: Int,
-    sysUidInfo: com.multiroute.util.SystemUidInfo?,
-    inspectionState: UidProcessInspectionState,
-    onRefresh: () -> Unit
-) {
-    val isLoading = inspectionState is UidProcessInspectionState.Loading && inspectionState.uid == uid
-    val loaded: UidProcessInspectionResult? = (inspectionState as? UidProcessInspectionState.Loaded)
-        ?.result
-        ?.takeIf { it.uid == uid }
-    var expandOtherProcesses by remember(uid) { mutableStateOf(false) }
+private fun StaticUidAttributionCard(attribution: StaticUidAttribution) {
+    val sysInfo = attribution.systemInfo
+    val isSingleFixed = (sysInfo?.isMultiProcessShared == false &&
+        (sysInfo.fixedProcessName != null || attribution.totalPackageCount == 1)) ||
+        (sysInfo == null && attribution.totalPackageCount == 1)
+    val isShared = sysInfo?.isMultiProcessShared == true || attribution.totalPackageCount > 1
+
+    var expandAllPackages by remember(attribution.uid) { mutableStateOf(false) }
 
     Surface(
         shape = MaterialTheme.shapes.large,
@@ -1957,244 +1955,124 @@ private fun SystemUidProcessInspectionCard(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = stringResource(R.string.traffic_uid_inspect_title),
+                    text = stringResource(R.string.traffic_uid_attr_title),
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.primary
                 )
-                if (isLoading) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp
-                    )
-                } else {
-                    IconButton(
-                        onClick = onRefresh,
-                        modifier = Modifier.size(28.dp)
+                if (isSingleFixed || isShared) {
+                    val badgeColor = if (isSingleFixed) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(4.dp),
+                        color = badgeColor.copy(alpha = 0.12f)
                     ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_symbol_refresh),
-                            contentDescription = stringResource(R.string.traffic_uid_inspect_refresh_cd),
-                            modifier = Modifier.size(18.dp),
-                            tint = MaterialTheme.colorScheme.primary
+                        Text(
+                            text = stringResource(
+                                if (isSingleFixed) R.string.traffic_uid_attr_badge_fixed
+                                else R.string.traffic_uid_attr_badge_shared
+                            ),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = badgeColor,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
                 }
             }
 
-            if (sysUidInfo != null) {
+            if (sysInfo?.fixedProcessName != null) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                ) {
+                    Text(
+                        text = stringResource(R.string.traffic_uid_attr_fixed_process, sysInfo.fixedProcessName),
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+            }
+
+            if (sysInfo != null) {
                 Text(
-                    text = stringResource(sysUidInfo.descriptionRes),
+                    text = stringResource(sysInfo.descriptionRes),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
 
-            if (loaded == null) {
-                if (isLoading) {
-                    Text(
-                        text = stringResource(R.string.traffic_uid_inspect_loading),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.outline
+            if (attribution.totalPackageCount > 0) {
+                val internetPkgs = attribution.internetPackages
+                val headerText = if (internetPkgs.size == attribution.totalPackageCount) {
+                    stringResource(R.string.traffic_uid_attr_packages_all, attribution.totalPackageCount)
+                } else {
+                    stringResource(
+                        R.string.traffic_uid_attr_packages_internet,
+                        internetPkgs.size,
+                        attribution.totalPackageCount
                     )
                 }
-            } else if (!loaded.hasRootAccess) {
                 Text(
-                    text = stringResource(R.string.traffic_uid_inspect_need_root),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.outline
+                    text = headerText,
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface
                 )
-            } else {
-                if (!loaded.socketProbeAvailable) {
+
+                if (internetPkgs.isEmpty()) {
                     Text(
-                        text = stringResource(R.string.traffic_uid_inspect_no_ss),
+                        text = stringResource(R.string.traffic_uid_attr_packages_no_internet, attribution.totalPackageCount),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.outline
                     )
                 } else {
-                    Text(
-                        text = stringResource(R.string.traffic_uid_inspect_sockets_header),
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    if (loaded.activeSocketProcesses.isEmpty()) {
-                        Text(
-                            text = stringResource(R.string.traffic_uid_inspect_no_sockets),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.outline
-                        )
-                    } else {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            loaded.activeSocketProcesses.forEachIndexed { idx, proc ->
-                                if (idx > 0) {
-                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
-                                }
-                                ActiveSocketProcessRow(proc = proc)
+                    val displayed = if (expandAllPackages) internetPkgs else internetPkgs.take(6)
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        displayed.forEach { pkg ->
+                            val line = if (!pkg.appLabel.isNullOrBlank() && pkg.appLabel != pkg.packageName) {
+                                "${pkg.appLabel} (${pkg.packageName})"
+                            } else {
+                                pkg.packageName
                             }
-                        }
-                    }
-                }
-
-                if (loaded.associatedPackages.isNotEmpty()) {
-                    Text(
-                        text = stringResource(R.string.traffic_uid_inspect_packages_header),
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = loaded.associatedPackages.joinToString("\n"),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                val distinctOtherNames = remember(loaded.otherRunningProcesses) {
-                    loaded.otherRunningProcesses.map { it.name }.distinct()
-                }
-                if (loaded.activeSocketProcesses.isEmpty() && distinctOtherNames.isNotEmpty()) {
-                    Text(
-                        text = stringResource(R.string.traffic_uid_inspect_other_procs_header),
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    val shown = distinctOtherNames.take(6)
-                    val extra = (distinctOtherNames.size - shown.size).coerceAtLeast(0)
-                    val summary = if (extra > 0) {
-                        "${shown.joinToString(", ")} (+$extra)"
-                    } else {
-                        shown.joinToString(", ")
-                    }
-                    Text(
-                        text = summary,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    if (loaded.kernelThreadCount > 0) {
-                        Text(
-                            text = stringResource(R.string.traffic_uid_inspect_other_procs_note, loaded.kernelThreadCount),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.outline
-                        )
-                    }
-                } else if (loaded.totalOtherRunningProcessCount > 0) {
-                    Text(
-                        text = stringResource(
-                            R.string.traffic_uid_inspect_other_procs_collapsed,
-                            loaded.totalOtherRunningProcessCount
-                        ),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .clickable { expandOtherProcesses = !expandOtherProcesses }
-                            .padding(vertical = 2.dp)
-                    )
-                    if (expandOtherProcesses) {
-                        val shown = distinctOtherNames.take(12)
-                        val extra = (distinctOtherNames.size - shown.size).coerceAtLeast(0)
-                        val summary = if (extra > 0) {
-                            "${shown.joinToString(", ")} (+$extra)"
-                        } else {
-                            shown.joinToString(", ")
-                        }
-                        Text(
-                            text = summary,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        if (loaded.kernelThreadCount > 0) {
                             Text(
-                                text = stringResource(R.string.traffic_uid_inspect_other_procs_note, loaded.kernelThreadCount),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.outline
+                                text = "• $line",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
+                    if (internetPkgs.size > 6) {
+                        Text(
+                            text = if (expandAllPackages) {
+                                stringResource(R.string.traffic_uid_attr_collapse)
+                            } else {
+                                stringResource(R.string.traffic_uid_attr_expand_all, internetPkgs.size)
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { expandAllPackages = !expandAllPackages }
+                                .padding(vertical = 2.dp)
+                        )
+                    }
                 }
             }
 
             Text(
-                text = stringResource(R.string.traffic_uid_inspect_disclaimer),
+                text = stringResource(
+                    if (isSingleFixed) R.string.traffic_uid_attr_note_fixed
+                    else R.string.traffic_uid_attr_note_shared
+                ),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.outline
-            )
-        }
-    }
-}
-
-@Composable
-private fun ActiveSocketProcessRow(proc: UidActiveSocketProcess) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 2.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Text(
-                text = proc.processName,
-                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                modifier = Modifier.weight(1f, fill = false),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (proc.pid > 0) {
-                Text(
-                    text = "PID ${proc.pid}",
-                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                    color = MaterialTheme.colorScheme.outline
-                )
-            }
-            val badgeColor = if (proc.hasExternalActivity) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.outline
-            }
-            Surface(
-                shape = RoundedCornerShape(4.dp),
-                color = badgeColor.copy(alpha = 0.14f)
-            ) {
-                Text(
-                    text = stringResource(
-                        if (proc.hasExternalActivity) R.string.traffic_uid_inspect_external
-                        else R.string.traffic_uid_inspect_loopback
-                    ),
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold
-                    ),
-                    color = badgeColor,
-                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                )
-            }
-        }
-        val parts = buildList {
-            if (proc.tcpCount > 0) add("TCP ${proc.tcpCount}")
-            if (proc.udpCount > 0) add("UDP ${proc.udpCount}")
-            if (proc.listenCount > 0) add("LISTEN ${proc.listenCount}")
-            if (proc.samplePorts.isNotEmpty()) {
-                add(stringResource(R.string.traffic_uid_inspect_ports, proc.samplePorts.joinToString(",")))
-            }
-        }
-        if (parts.isNotEmpty()) {
-            Text(
-                text = parts.joinToString(" · "),
-                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        if (proc.tcpRxBytes > 0L || proc.tcpTxBytes > 0L) {
-            Text(
-                text = stringResource(
-                    R.string.traffic_uid_inspect_tcp_bytes,
-                    TrafficRateFormatter.formatTotalBytes(proc.tcpRxBytes),
-                    TrafficRateFormatter.formatTotalBytes(proc.tcpTxBytes)
-                ),
-                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                color = MaterialTheme.colorScheme.primary
             )
         }
     }

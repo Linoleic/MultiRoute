@@ -33,8 +33,6 @@ import com.multiroute.util.ChannelHealthStatus
 import com.multiroute.util.ChannelTrafficStats
 import com.multiroute.util.RouteRuleBuilder
 import com.multiroute.util.SuHelper
-import com.multiroute.util.UidProcessInspectionResult
-import com.multiroute.util.UidProcessInspector
 import com.multiroute.wifi.DualWifiManager
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -56,12 +54,6 @@ import kotlinx.coroutines.launch
  * - [ConfigTransferDelegate]: Backup JSON export, validation, and transactional import
  * - [EnvironmentAndChannelDelegate]: Network status monitoring, diagnostics, egress tests, and cellular SIM control
  */
-sealed interface UidProcessInspectionState {
-    data object Idle : UidProcessInspectionState
-    data class Loading(val uid: Int) : UidProcessInspectionState
-    data class Loaded(val result: UidProcessInspectionResult) : UidProcessInspectionState
-}
-
 class MainScreenViewModel(application: Application) : AndroidViewModel(application) {
 
     private val supportsCellular =
@@ -107,10 +99,6 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
 
     private val _simTrafficQuotas = MutableStateFlow(RouteConfigProvider.getSimTrafficQuotas(application))
     val simTrafficQuotas: StateFlow<Map<String, SimTrafficQuota>> = _simTrafficQuotas.asStateFlow()
-
-    private val _uidProcessInspection = MutableStateFlow<UidProcessInspectionState>(UidProcessInspectionState.Idle)
-    val uidProcessInspection: StateFlow<UidProcessInspectionState> = _uidProcessInspection.asStateFlow()
-    private var uidProcessInspectionJob: kotlinx.coroutines.Job? = null
 
     internal val proxyUpstream = ProxyUpstreamController(application, viewModelScope, { _uiState.value.channels }) {
         refreshTransparentProxyDiagnostics(force = true)
@@ -352,25 +340,6 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
                 it.copy(snackBarMessage = app.getString(com.multiroute.R.string.traffic_quota_saved))
             }
         }
-    }
-
-    fun inspectUidProcesses(uid: Int) {
-        if (uid < 0) {
-            _uidProcessInspection.value = UidProcessInspectionState.Idle
-            return
-        }
-        uidProcessInspectionJob?.cancel()
-        _uidProcessInspection.value = UidProcessInspectionState.Loading(uid)
-        uidProcessInspectionJob = viewModelScope.launch {
-            val result = UidProcessInspector.inspect(getApplication(), uid)
-            _uidProcessInspection.value = UidProcessInspectionState.Loaded(result)
-        }
-    }
-
-    fun clearUidProcessInspection() {
-        uidProcessInspectionJob?.cancel()
-        uidProcessInspectionJob = null
-        _uidProcessInspection.value = UidProcessInspectionState.Idle
     }
 
     fun exportTrafficCsvToUri(uri: Uri) {
