@@ -15,7 +15,7 @@ object LiveRankStabilizer {
         keyOf: (T) -> K,
         primaryMetric: (T) -> Long,
         secondaryComparator: Comparator<T>,
-        minAbsoluteDelta: Long = 1024L,
+        minAbsoluteDelta: Long = 256L,
         minRelativeMargin: Double = 0.15
     ): List<T> {
         if (items.size <= 1) return items
@@ -86,6 +86,8 @@ object LiveRankStabilizer {
 
         if (leftPrevIdx != null && rightPrevIdx != null && leftPrevIdx < rightPrevIdx) {
             if (rightMetric <= leftMetric) return false
+            // Never trap an actively transmitting item behind an idle (0 B/s) incumbent.
+            if (leftMetric == 0L && rightMetric > 0L) return true
             val requiredGain = maxOf(minAbsoluteDelta, (leftMetric * minRelativeMargin).toLong())
             return (rightMetric - leftMetric) >= requiredGain
         }

@@ -16,6 +16,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
@@ -82,6 +84,7 @@ private enum class LiveProcessFilterMode {
 }
 
 private enum class LiveProcessSortMode {
+    ACTIVE,
     TOTAL_SPEED,
     RX_SPEED,
     TX_SPEED,
@@ -109,6 +112,41 @@ private fun formatLiveProcessSubtitle(proc: LiveProcessTrafficEntry, appItem: Ap
 }
 
 @Composable
+private fun AnimatedSpeedText(
+    speedBytesPerSec: Long,
+    prefix: String,
+    color: Color,
+    label: String
+) {
+    AnimatedContent(
+        targetState = speedBytesPerSec,
+        contentKey = { TrafficRateFormatter.formatSpeed(it) },
+        transitionSpec = {
+            val increasing = targetState >= initialState
+            val enter = fadeIn(tween(160)) + slideInVertically(tween(160)) {
+                if (increasing) it / 3 else -it / 3
+            }
+            val exit = fadeOut(tween(120)) + slideOutVertically(tween(120)) {
+                if (increasing) -it / 3 else it / 3
+            }
+            enter.togetherWith(exit).using(SizeTransform(clip = false))
+        },
+        label = label
+    ) { speed ->
+        Text(
+            text = "$prefix${TrafficRateFormatter.formatSpeed(speed)}",
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = FontWeight.SemiBold,
+                fontFeatureSettings = "tnum"
+            ),
+            color = color,
+            maxLines = 1,
+            softWrap = false
+        )
+    }
+}
+
+@Composable
 private fun LiveDualSpeedColumn(
     stats: ChannelTrafficStats?,
     rxColor: Color,
@@ -121,25 +159,17 @@ private fun LiveDualSpeedColumn(
     ) {
         if (stats != null && stats.hasSpeedSample) {
             Column(horizontalAlignment = Alignment.End) {
-                Text(
-                    text = "↓ ${TrafficRateFormatter.formatSpeed(stats.rxBytesPerSec)}",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontWeight = FontWeight.SemiBold,
-                        fontFeatureSettings = "tnum"
-                    ),
+                AnimatedSpeedText(
+                    speedBytesPerSec = stats.rxBytesPerSec,
+                    prefix = "↓ ",
                     color = rxColor,
-                    maxLines = 1,
-                    softWrap = false
+                    label = "channel_rx_speed"
                 )
-                Text(
-                    text = "↑ ${TrafficRateFormatter.formatSpeed(stats.txBytesPerSec)}",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontWeight = FontWeight.SemiBold,
-                        fontFeatureSettings = "tnum"
-                    ),
+                AnimatedSpeedText(
+                    speedBytesPerSec = stats.txBytesPerSec,
+                    prefix = "↑ ",
                     color = txColor,
-                    maxLines = 1,
-                    softWrap = false
+                    label = "channel_tx_speed"
                 )
             }
         } else {
@@ -317,7 +347,7 @@ internal fun LiveTrafficOverviewView(
                         ) {
                             ChartLegendDot(color = rxColor, label = stringResource(R.string.traffic_download_short))
                             ChartLegendDot(color = txColor, label = stringResource(R.string.traffic_upload_short))
-                            LivePausePill(isPaused = isPaused, onClick = onTogglePause)
+                            LivePauseIconButton(isPaused = isPaused, onClick = onTogglePause, size = 28.dp)
                         }
                     }
 
@@ -743,7 +773,7 @@ internal fun LiveTrafficProcessesView(
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var searchExpanded by rememberSaveable { mutableStateOf(false) }
     var filterMode by rememberSaveable { mutableStateOf(LiveProcessFilterMode.EXTERNAL_ONLY) }
-    var sortMode by rememberSaveable { mutableStateOf(LiveProcessSortMode.TOTAL_SPEED) }
+    var sortMode by rememberSaveable { mutableStateOf(LiveProcessSortMode.ACTIVE) }
     var showSortMenu by remember { mutableStateOf(false) }
 
     val listState = rememberLazyListState()
@@ -775,12 +805,20 @@ internal fun LiveTrafficProcessesView(
             }
             .toList()
 
-        val secondaryCmp = compareByDescending<LiveProcessTrafficEntry> { it.hasExternalActivity }
+        val secondaryCmp = compareByDescending<LiveProcessTrafficEntry> { it.lastActiveAtMs }
+            .thenByDescending { it.hasExternalActivity }
             .thenByDescending { it.openTcpRxBytes + it.openTcpTxBytes }
             .thenByDescending { it.tcpCount + it.udpCount + it.listenCount }
             .thenBy { it.pid }
 
         when (sortMode) {
+            LiveProcessSortMode.ACTIVE -> LiveRankStabilizer.stabilizeOrder(
+                items = base,
+                previousOrder = prevProcOrder,
+                keyOf = { it.stableKey() },
+                primaryMetric = { it.combinedBytesPerSec },
+                secondaryComparator = secondaryCmp
+            )
             LiveProcessSortMode.TOTAL_SPEED -> LiveRankStabilizer.stabilizeOrder(
                 items = base,
                 previousOrder = prevProcOrder,
@@ -863,6 +901,7 @@ internal fun LiveTrafficProcessesView(
             Row(
                 modifier = Modifier
                     .weight(1f)
+                    .consumeHorizontalNestedScroll()
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -886,6 +925,7 @@ internal fun LiveTrafficProcessesView(
 
             Box {
                 val currentSortRes = when (sortMode) {
+                    LiveProcessSortMode.ACTIVE -> R.string.traffic_live_sort_active
                     LiveProcessSortMode.TOTAL_SPEED -> R.string.traffic_live_sort_speed
                     LiveProcessSortMode.RX_SPEED -> R.string.traffic_live_sort_rx
                     LiveProcessSortMode.TX_SPEED -> R.string.traffic_live_sort_tx
@@ -894,14 +934,14 @@ internal fun LiveTrafficProcessesView(
                 }
                 Surface(
                     modifier = Modifier
-                        .height(28.dp)
-                        .clip(RoundedCornerShape(9.dp))
+                        .height(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
                         .clickable { showSortMenu = true },
-                    shape = RoundedCornerShape(9.dp),
+                    shape = RoundedCornerShape(10.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh
                 ) {
                     Row(
-                        modifier = Modifier.padding(start = 8.dp, end = 2.dp),
+                        modifier = Modifier.padding(start = 10.dp, end = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
@@ -924,6 +964,7 @@ internal fun LiveTrafficProcessesView(
                     onDismissRequest = { showSortMenu = false }
                 ) {
                     listOf(
+                        LiveProcessSortMode.ACTIVE to R.string.traffic_live_sort_active,
                         LiveProcessSortMode.TOTAL_SPEED to R.string.traffic_live_sort_speed,
                         LiveProcessSortMode.RX_SPEED to R.string.traffic_live_sort_rx,
                         LiveProcessSortMode.TX_SPEED to R.string.traffic_live_sort_tx,
@@ -951,7 +992,7 @@ internal fun LiveTrafficProcessesView(
                 }
             }
 
-            LivePausePill(isPaused = isPaused, onClick = onTogglePause)
+            LivePauseIconButton(isPaused = isPaused, onClick = onTogglePause, size = 34.dp)
         }
 
         val searchFocusRequester = remember { FocusRequester() }
@@ -1399,9 +1440,10 @@ private fun LiveSocketConnectionRow(
 }
 
 @Composable
-private fun LivePausePill(
+private fun LivePauseIconButton(
     isPaused: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    size: Dp = 30.dp
 ) {
     val bgColor by animateColorAsState(
         targetValue = if (isPaused) {
@@ -1423,25 +1465,33 @@ private fun LivePausePill(
     )
     Surface(
         modifier = Modifier
-            .height(28.dp)
-            .clip(RoundedCornerShape(9.dp))
+            .size(size)
+            .clip(CircleShape)
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(9.dp),
+        shape = CircleShape,
         color = bgColor
     ) {
-        Box(
-            modifier = Modifier.padding(horizontal = 10.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = stringResource(
-                    if (isPaused) R.string.traffic_live_resume_action
-                    else R.string.traffic_live_pause_action
-                ),
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = contentColor,
-                maxLines = 1
-            )
+        Box(contentAlignment = Alignment.Center) {
+            AnimatedContent(
+                targetState = isPaused,
+                transitionSpec = {
+                    (fadeIn(tween(160)) + scaleIn(initialScale = 0.8f, animationSpec = tween(160)))
+                        .togetherWith(fadeOut(tween(120)) + scaleOut(targetScale = 0.8f, animationSpec = tween(120)))
+                },
+                label = "live_pause_icon"
+            ) { paused ->
+                Icon(
+                    painter = painterResource(
+                        if (paused) R.drawable.ic_symbol_play_arrow else R.drawable.ic_symbol_pause
+                    ),
+                    contentDescription = stringResource(
+                        if (paused) R.string.traffic_live_resume_action
+                        else R.string.traffic_live_pause_action
+                    ),
+                    modifier = Modifier.size(size * 0.56f),
+                    tint = contentColor
+                )
+            }
         }
     }
 }

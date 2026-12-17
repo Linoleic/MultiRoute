@@ -57,15 +57,17 @@ class LiveProcessTrafficMonitorTest {
         assertEquals(0L, s0.processes[0].rxBytesPerSec)
         assertEquals(0L, s0.processes[0].txBytesPerSec)
 
-        // +2s, +20_000 RX, +4_000 TX => 10_000 B/s RX, 2_000 B/s TX
+        // +2s, +20_000 RX, +4_000 TX => 10_000 B/s RX, 2_000 B/s TX, records lastActiveAtMs
         val s1 = tracker.processSample(sampleLines(rx = 30_000L, tx = 6_000L), nowMs = 3_000L)
         assertEquals(10_000L, s1.processes[0].rxBytesPerSec)
         assertEquals(2_000L, s1.processes[0].txBytesPerSec)
+        assertEquals(3_000L, s1.processes[0].lastActiveAtMs)
 
-        // Counter reset/decrease => clamped to 0
+        // Counter reset/decrease => clamped to 0, preserves lastActiveAtMs = 3_000L
         val s2 = tracker.processSample(sampleLines(rx = 500L, tx = 100L), nowMs = 5_000L)
         assertEquals(0L, s2.processes[0].rxBytesPerSec)
         assertEquals(0L, s2.processes[0].txBytesPerSec)
+        assertEquals(3_000L, s2.processes[0].lastActiveAtMs)
 
         // Stale gap (> 10s) => baseline reset, rates 0
         val s3 = tracker.processSample(sampleLines(rx = 50_000L, tx = 10_000L), nowMs = 20_000L)

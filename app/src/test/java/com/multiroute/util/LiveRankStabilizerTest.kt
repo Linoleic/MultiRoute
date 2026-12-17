@@ -83,7 +83,7 @@ class LiveRankStabilizerTest {
         val items = listOf(
             Item("idle1", speed = 0L, tieBreak = 1),
             Item("idle2", speed = 0L, tieBreak = 99),
-            Item("idle3", speed = 2_048L, tieBreak = 1)
+            Item("idle3", speed = 28L, tieBreak = 1)
         )
         val result = LiveRankStabilizer.stabilizeOrder(
             items = items,
@@ -92,7 +92,8 @@ class LiveRankStabilizerTest {
             primaryMetric = { it.speed },
             secondaryComparator = secondary
         )
-        // idle3 (2048 B/s) overtakes both idle1 & idle2; idle1 & idle2 remain in incumbent order
+        // Even 28 B/s (< minAbsoluteDelta) immediately overtakes 0 B/s idle incumbents;
+        // idle1 & idle2 remain in incumbent order.
         assertEquals(listOf("idle3", "idle1", "idle2"), result.map { it.id })
     }
 

@@ -1709,7 +1709,7 @@
     <string name="traffic_live_no_processes">No active network sockets right now</string>
     <string name="traffic_live_filter_external">External</string>
     <string name="traffic_live_filter_all">All + listen</string>
-    <string name="traffic_live_filter_active">Active rate</string>
+    <string name="traffic_live_filter_active">Active</string>
     <string name="traffic_live_search_hint">Search process, package, or PID</string>
     <string name="traffic_live_need_root">Root access is required to inspect live process sockets.</string>
     <string name="traffic_live_no_ss">/system/bin/ss is unavailable on this device.</string>
@@ -1717,6 +1717,7 @@
     <string name="traffic_live_open_tcp_total">Open sockets ↓ %1$s · ↑ %2$s</string>
     <string name="traffic_live_peak_inline">Peak %1$s</string>
     <string name="traffic_live_loopback_badge">Loopback</string>
+    <string name="traffic_live_sort_active">Active first</string>
     <string name="traffic_live_sort_speed">Total speed</string>
     <string name="traffic_live_sort_rx">Download</string>
     <string name="traffic_live_sort_tx">Upload</string>

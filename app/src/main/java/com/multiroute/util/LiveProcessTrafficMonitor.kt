@@ -32,7 +32,8 @@ data class LiveProcessTrafficEntry(
     val udpCount: Int,
     val listenCount: Int,
     val hasExternalActivity: Boolean,
-    val connections: List<LiveSocketConnection>
+    val connections: List<LiveSocketConnection>,
+    val lastActiveAtMs: Long = 0L
 ) {
     val combinedBytesPerSec: Long get() = rxBytesPerSec + txBytesPerSec
 }
@@ -205,11 +206,13 @@ class LiveProcessTrafficTracker(
     )
 
     private val prevBySocket = HashMap<String, PrevSocketReading>()
+    private val lastActiveAtByProc = HashMap<Pair<Int, Int>, Long>()
     private var lastSampleAtMs: Long = Long.MIN_VALUE
 
     @Synchronized
     fun reset() {
         prevBySocket.clear()
+        lastActiveAtByProc.clear()
         lastSampleAtMs = Long.MIN_VALUE
     }
 
@@ -312,6 +315,10 @@ class LiveProcessTrafficTracker(
                 }
                 if (!c.isLoopbackListen) hasExternal = true
             }
+            if (rxSec + txSec > 0L) {
+                lastActiveAtByProc[pid to uid] = nowMs
+            }
+            val lastActive = lastActiveAtByProc[pid to uid] ?: 0L
             LiveProcessTrafficEntry(
                 pid = pid,
                 uid = uid,
@@ -324,15 +331,20 @@ class LiveProcessTrafficTracker(
                 udpCount = udpCount,
                 listenCount = listenCount,
                 hasExternalActivity = hasExternal,
-                connections = sortedConns
+                connections = sortedConns,
+                lastActiveAtMs = lastActive
             )
         }.sortedWith(
             compareByDescending<LiveProcessTrafficEntry> { it.combinedBytesPerSec }
+                .thenByDescending { it.lastActiveAtMs }
                 .thenByDescending { it.hasExternalActivity }
                 .thenByDescending { it.openTcpRxBytes + it.openTcpTxBytes }
                 .thenByDescending { it.tcpCount + it.udpCount + it.listenCount }
                 .thenBy { it.pid }
         )
+
+        val liveProcKeys = connsByProc.keys.mapTo(HashSet(connsByProc.size)) { it.first to it.second }
+        lastActiveAtByProc.keys.retainAll(liveProcKeys)
 
         return LiveProcessSnapshot(
             processes = entries,

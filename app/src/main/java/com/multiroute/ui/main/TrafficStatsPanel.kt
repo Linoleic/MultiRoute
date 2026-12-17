@@ -65,7 +65,11 @@ import com.multiroute.util.LiveProcessTrafficEntry
 import com.multiroute.util.NetStatsParser
 import com.multiroute.util.TrafficPoint
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.lifecycle.Lifecycle
@@ -258,6 +262,21 @@ internal fun TrafficStatsActionsMenu(
         )
     }
 }
+
+internal fun Modifier.consumeHorizontalNestedScroll(): Modifier = nestedScroll(
+    object : NestedScrollConnection {
+        override fun onPostScroll(
+            consumed: Offset,
+            available: Offset,
+            source: NestedScrollSource
+        ): Offset = Offset(x = available.x, y = 0f)
+
+        override suspend fun onPostFling(
+            consumed: Velocity,
+            available: Velocity
+        ): Velocity = Velocity(x = available.x, y = 0f)
+    }
+)
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -1049,6 +1068,7 @@ private fun AppsSubView(
             Row(
                 modifier = Modifier
                     .weight(1f)
+                    .consumeHorizontalNestedScroll()
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically

@@ -1704,7 +1704,7 @@
     <string name="traffic_live_no_processes">当前暂无活跃网络连接</string>
     <string name="traffic_live_filter_external">仅外联</string>
     <string name="traffic_live_filter_all">全部含监听</string>
-    <string name="traffic_live_filter_active">仅活跃速率</string>
+    <string name="traffic_live_filter_active">仅活跃</string>
     <string name="traffic_live_search_hint">搜索进程名、包名或 PID</string>
     <string name="traffic_live_need_root">需要 Root 权限才能实时探测进程与连接速率。</string>
     <string name="traffic_live_no_ss">当前系统未提供 /system/bin/ss，无法读取进程级连接。</string>
@@ -1712,6 +1712,7 @@
     <string name="traffic_live_open_tcp_total">当前连接累计 ↓ %1$s · ↑ %2$s</string>
     <string name="traffic_live_peak_inline">峰值 %1$s</string>
     <string name="traffic_live_loopback_badge">本地监听</string>
+    <string name="traffic_live_sort_active">活跃优先</string>
     <string name="traffic_live_sort_speed">总速率</string>
     <string name="traffic_live_sort_rx">下载速率</string>
     <string name="traffic_live_sort_tx">上传速率</string>
