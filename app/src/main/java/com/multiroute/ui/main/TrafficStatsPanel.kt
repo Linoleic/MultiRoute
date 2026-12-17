@@ -7,10 +7,12 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -26,8 +28,8 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -301,34 +303,19 @@ internal fun TrafficStatsTab(
                 .padding(horizontal = RoutingDimensions.contentPadding),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Time-range chips
+            // Animated sliding-pill time-range switcher
             val timeOptions = listOf(
                 TrafficTimeRange.TODAY to R.string.traffic_range_today,
                 TrafficTimeRange.DAYS_7 to R.string.traffic_range_7d,
                 TrafficTimeRange.BILLING_CYCLE to R.string.traffic_range_billing_cycle,
                 TrafficTimeRange.DAYS_30 to R.string.traffic_range_30d
             )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 6.dp)
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                timeOptions.forEach { (itemRange, labelRes) ->
-                    FilterChip(
-                        selected = range == itemRange,
-                        onClick = { viewModel.setTrafficTimeRange(itemRange) },
-                        label = {
-                            Text(
-                                text = stringResource(labelRes),
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    )
-                }
-            }
+            AnimatedTimeRangeBar(
+                options = timeOptions,
+                selected = range,
+                onSelect = { viewModel.setTrafficTimeRange(it) },
+                modifier = Modifier.padding(top = 6.dp)
+            )
 
             // 3-segment view switcher: Overview | Channels | Apps
             val toggleColors = ToggleButtonDefaults.colors(
@@ -731,13 +718,28 @@ private fun ChannelsSubView(
     simQuotas: Map<String, SimTrafficQuota>,
     onOpenChannel: (String) -> Unit
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(bottom = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
+    AnimatedContent(
+        targetState = dashboard.range,
+        modifier = Modifier.fillMaxSize(),
+        transitionSpec = {
+            val forward = targetState.ordinal > initialState.ordinal
+            val enter = slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) {
+                if (forward) it / 16 else -it / 16
+            } + fadeIn(tween(200))
+            val exit = slideOutHorizontally(tween(150, easing = FastOutSlowInEasing)) {
+                if (forward) -it / 16 else it / 16
+            } + fadeOut(tween(140))
+            enter togetherWith exit
+        },
+        label = "channels_range"
+    ) { _ ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
         // Section 1: Physical Channels
         Card(
             modifier = Modifier.fillMaxWidth(),
@@ -801,6 +803,7 @@ private fun ChannelsSubView(
                     }
                 }
             }
+        }
         }
     }
 }
@@ -2035,7 +2038,6 @@ private fun InteractiveTrendBarChart(
 
     val rxColor = MaterialTheme.colorScheme.primary
     val txColor = MaterialTheme.colorScheme.tertiary
-    val separatorColor = MaterialTheme.colorScheme.surfaceContainerLow
     val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
     val guideColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.38f)
     val selectedBgColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
@@ -2122,21 +2124,46 @@ private fun InteractiveTrendBarChart(
                     .weight(1f)
                     .height(chartHeight)
                     .pointerInput(points) {
-                        detectTapGestures { offset ->
-                            val slotW = size.width.toFloat() / points.size.toFloat()
-                            val idx = (offset.x / slotW).toInt().coerceIn(0, points.lastIndex)
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            currentSetActiveIdx(if (currentActiveIdx == idx) null else idx)
-                        }
-                    }
-                    .pointerInput(points) {
-                        detectHorizontalDragGestures { change, _ ->
-                            change.consume()
-                            val slotW = size.width.toFloat() / points.size.toFloat()
-                            val idx = (change.position.x / slotW).toInt().coerceIn(0, points.lastIndex)
-                            if (idx != currentActiveIdx) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                currentSetActiveIdx(idx)
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val startPos = down.position
+                            var mode = 0 // 0 = undecided, 1 = scrubbing, -1 = verticalScroll
+                            var dragged = false
+
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) {
+                                    if (!dragged) {
+                                        val slotW = size.width.toFloat() / points.size.toFloat()
+                                        val idx = (change.position.x / slotW).toInt().coerceIn(0, points.lastIndex)
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        currentSetActiveIdx(if (currentActiveIdx == idx) null else idx)
+                                    }
+                                    break
+                                }
+
+                                val dx = change.position.x - startPos.x
+                                val dy = change.position.y - startPos.y
+                                if (mode == 0) {
+                                    if (kotlin.math.abs(dx) > 6f && kotlin.math.abs(dx) >= kotlin.math.abs(dy)) {
+                                        mode = 1
+                                        dragged = true
+                                    } else if (kotlin.math.abs(dy) > 12f && kotlin.math.abs(dy) > kotlin.math.abs(dx)) {
+                                        mode = -1
+                                        break
+                                    }
+                                }
+
+                                if (mode == 1) {
+                                    change.consume()
+                                    val slotW = size.width.toFloat() / points.size.toFloat()
+                                    val idx = (change.position.x / slotW).toInt().coerceIn(0, points.lastIndex)
+                                    if (idx != currentActiveIdx) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        currentSetActiveIdx(idx)
+                                    }
+                                }
                             }
                         }
                     }
@@ -2162,7 +2189,6 @@ private fun InteractiveTrendBarChart(
                     val barW = (slotW * 0.56f).coerceIn(3.5.dp.toPx(), 11.dp.toPx())
                     val topCorner = CornerRadius(3.5.dp.toPx(), 3.5.dp.toPx())
                     val bottomCorner = CornerRadius(1.5.dp.toPx(), 1.5.dp.toPx())
-                    val sepH = 1.dp.toPx()
                     val globalProg = growProgress.value
 
                     if (cursorAlpha > 0.01f) {
@@ -2242,13 +2268,6 @@ private fun InteractiveTrendBarChart(
                                     size = Size(barW, txH)
                                 )
                             }
-                            if (rxH > 2.dp.toPx() && txH > 2.dp.toPx()) {
-                                drawRect(
-                                    color = separatorColor,
-                                    topLeft = Offset(barLeft, h - rxH - sepH * 0.5f),
-                                    size = Size(barW, sepH)
-                                )
-                            }
                         }
 
                         if (isSelected && cursorAlpha > 0.01f) {
@@ -2324,6 +2343,88 @@ private fun InteractiveTrendBarChart(
                     maxLines = 1,
                     softWrap = false
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AnimatedTimeRangeBar(
+    options: List<Pair<TrafficTimeRange, Int>>,
+    selected: TrafficTimeRange,
+    onSelect: (TrafficTimeRange) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val haptic = LocalHapticFeedback.current
+    val selectedIndex = options.indexOfFirst { it.first == selected }.coerceAtLeast(0)
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(36.dp),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh
+    ) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(3.dp)
+        ) {
+            val slotWidth = maxWidth / options.size.coerceAtLeast(1)
+            val indicatorOffset by animateDpAsState(
+                targetValue = slotWidth * selectedIndex,
+                animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMedium),
+                label = "time_range_indicator"
+            )
+
+            Surface(
+                modifier = Modifier
+                    .offset(x = indicatorOffset)
+                    .width(slotWidth)
+                    .fillMaxHeight(),
+                shape = RoundedCornerShape(9.dp),
+                color = MaterialTheme.colorScheme.primaryContainer
+            ) {}
+
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                options.forEach { (itemRange, labelRes) ->
+                    val isSelected = itemRange == selected
+                    val textColor by animateColorAsState(
+                        targetValue = if (isSelected) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        animationSpec = tween(180),
+                        label = "time_range_text_${itemRange.name}"
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(9.dp))
+                            .clickable {
+                                if (!isSelected) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSelect(itemRange)
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = stringResource(labelRes),
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
+                            ),
+                            color = textColor,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
             }
         }
     }
