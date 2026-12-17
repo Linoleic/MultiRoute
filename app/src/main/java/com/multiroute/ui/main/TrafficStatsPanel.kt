@@ -41,6 +41,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -59,11 +60,18 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.luminance
+import com.multiroute.util.ChannelTrafficTracker
+import com.multiroute.util.LiveProcessTrafficEntry
 import com.multiroute.util.NetStatsParser
+import com.multiroute.util.TrafficPoint
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.launch
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -94,7 +102,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private enum class TrafficSubView {
+internal enum class TrafficSubView {
     OVERVIEW,
     CHANNELS,
     APPS
@@ -128,19 +136,6 @@ internal fun TrafficStatsActionsMenu(
     }
 
     Row(verticalAlignment = Alignment.CenterVertically) {
-        IconButton(
-            onClick = { viewModel.refreshTrafficHistory(captureNow = true) },
-            enabled = !isRefreshing
-        ) {
-            if (isRefreshing) {
-                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-            } else {
-                Icon(
-                    painter = painterResource(R.drawable.ic_symbol_refresh),
-                    contentDescription = stringResource(R.string.app_traffic_refresh_cd)
-                )
-            }
-        }
         Box {
             IconButton(onClick = { showMenu = true }) {
                 Icon(
@@ -264,7 +259,7 @@ internal fun TrafficStatsActionsMenu(
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
 @Composable
 internal fun TrafficStatsTab(
     uiState: MainUiState,
@@ -273,13 +268,51 @@ internal fun TrafficStatsTab(
     val range by viewModel.trafficTimeRange.collectAsState()
     val dashboard by viewModel.trafficDashboard.collectAsState()
     val simQuotas by viewModel.simTrafficQuotas.collectAsState()
+    val isRefreshing by viewModel.isRefreshingTrafficHistory.collectAsState()
+    val channelTraffic by viewModel.channelTraffic.collectAsState()
+    val liveProcessSnapshot by viewModel.liveProcessSnapshot.collectAsState()
 
+    var isRealtimeMode by rememberSaveable { mutableStateOf(false) }
+    var isRealtimePaused by rememberSaveable { mutableStateOf(false) }
     var subView by rememberSaveable { mutableStateOf(TrafficSubView.OVERVIEW) }
     var inspectedChannelKey by rememberSaveable { mutableStateOf<String?>(null) }
     var inspectedAppKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var inspectedLiveProcess by remember { mutableStateOf<LiveProcessTrafficEntry?>(null) }
 
     LaunchedEffect(Unit) {
         viewModel.refreshTrafficHistory(captureNow = true)
+    }
+
+    val lifecycle = LocalLifecycleOwner.current
+    LaunchedEffect(isRealtimeMode, isRealtimePaused, lifecycle) {
+        if (!isRealtimeMode || isRealtimePaused) return@LaunchedEffect
+        lifecycle.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            launch { viewModel.observeChannelTraffic() }
+            launch { viewModel.observeLiveProcessTraffic() }
+        }
+    }
+
+    val physicalSpeedHistory = remember { mutableStateListOf<TrafficPoint>() }
+    LaunchedEffect(channelTraffic, isRealtimeMode, isRealtimePaused) {
+        if (!isRealtimeMode || isRealtimePaused || channelTraffic.isEmpty()) return@LaunchedEffect
+        var rx = 0L
+        var tx = 0L
+        var hasAnySample = false
+        for (ch in uiState.channels) {
+            if (ch.isVpn || ch.isHotspot) continue
+            val st = channelTraffic[ch.interfaceName] ?: continue
+            if (st.hasSpeedSample) {
+                hasAnySample = true
+                rx += st.rxBytesPerSec
+                tx += st.txBytesPerSec
+            }
+        }
+        if (hasAnySample) {
+            if (physicalSpeedHistory.size >= ChannelTrafficTracker.DEFAULT_HISTORY_POINTS) {
+                physicalSpeedHistory.removeAt(0)
+            }
+            physicalSpeedHistory.add(TrafficPoint(rxBytesPerSec = rx, txBytesPerSec = tx))
+        }
     }
 
     val installedByRuleKey = remember(uiState.routing.baseApps) {
@@ -305,31 +338,41 @@ internal fun TrafficStatsTab(
                 .padding(horizontal = RoutingDimensions.contentPadding),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Animated sliding-pill time-range switcher
+            // Animated 5-slot sliding-pill time-range switcher (Realtime | Today | 7d | Cycle | 30d)
             val timeOptions = listOf(
+                null to R.string.traffic_range_realtime,
                 TrafficTimeRange.TODAY to R.string.traffic_range_today,
-                TrafficTimeRange.DAYS_7 to R.string.traffic_range_7d,
-                TrafficTimeRange.BILLING_CYCLE to R.string.traffic_range_billing_cycle,
-                TrafficTimeRange.DAYS_30 to R.string.traffic_range_30d
+                TrafficTimeRange.DAYS_7 to R.string.traffic_range_7d_short,
+                TrafficTimeRange.BILLING_CYCLE to R.string.traffic_range_billing_short,
+                TrafficTimeRange.DAYS_30 to R.string.traffic_range_30d_short
             )
             AnimatedTimeRangeBar(
                 options = timeOptions,
-                selected = range,
-                onSelect = { viewModel.setTrafficTimeRange(it) },
+                selectedIndex = if (isRealtimeMode) 0 else timeOptions.indexOfFirst { it.first == range }.coerceAtLeast(1),
+                onSelect = { idx ->
+                    val target = timeOptions[idx].first
+                    if (target == null) {
+                        isRealtimeMode = true
+                    } else {
+                        isRealtimeMode = false
+                        viewModel.setTrafficTimeRange(target)
+                    }
+                },
                 modifier = Modifier.padding(top = 6.dp)
             )
 
-            // 3-segment view switcher: Overview | Channels | Apps
+            // 3-segment view switcher: Overview | Channels | (Apps or Processes)
             val toggleColors = ToggleButtonDefaults.colors(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                 contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 checkedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                 checkedContentColor = MaterialTheme.colorScheme.onPrimaryContainer
             )
+            val thirdLabelRes = if (isRealtimeMode) R.string.traffic_tab_processes else R.string.traffic_tab_apps
             val tabs = listOf(
                 Triple(TrafficSubView.OVERVIEW, R.string.traffic_tab_overview, ButtonGroupDefaults.connectedLeadingButtonShapes()),
                 Triple(TrafficSubView.CHANNELS, R.string.traffic_tab_channels, ButtonGroupDefaults.connectedMiddleButtonShapes()),
-                Triple(TrafficSubView.APPS, R.string.traffic_tab_apps, ButtonGroupDefaults.connectedTrailingButtonShapes())
+                Triple(TrafficSubView.APPS, thirdLabelRes, ButtonGroupDefaults.connectedTrailingButtonShapes())
             )
             ButtonGroup(
                 overflowIndicator = { ButtonGroupDefaults.OverflowIndicator(it) },
@@ -364,42 +407,92 @@ internal fun TrafficStatsTab(
                 }
             }
 
-            AnimatedContent(
-                targetState = subView,
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                transitionSpec = {
-                    val forward = targetState.ordinal > initialState.ordinal
-                    val slideIn = slideInHorizontally(
-                        animationSpec = tween(220, easing = FastOutSlowInEasing)
-                    ) { if (forward) it / 14 else -it / 14 } + fadeIn(tween(220))
-                    val slideOut = slideOutHorizontally(
-                        animationSpec = tween(160, easing = FastOutSlowInEasing)
-                    ) { if (forward) -it / 14 else it / 14 } + fadeOut(tween(150))
-                    slideIn togetherWith slideOut
-                },
-                label = "traffic_subview"
-            ) { targetView ->
-                when (targetView) {
-                    TrafficSubView.OVERVIEW -> OverviewSubView(
-                        dashboard = dashboard,
-                        simQuotas = simQuotas,
-                        installedByRuleKey = installedByRuleKey,
-                        installedByUid = installedByUid,
-                        onOpenChannel = { inspectedChannelKey = it },
-                        onOpenApp = { inspectedAppKey = it },
-                        onSwitchView = { subView = it }
-                    )
-                    TrafficSubView.CHANNELS -> ChannelsSubView(
-                        dashboard = dashboard,
-                        simQuotas = simQuotas,
-                        onOpenChannel = { inspectedChannelKey = it }
-                    )
-                    TrafficSubView.APPS -> AppsSubView(
-                        dashboard = dashboard,
-                        installedByRuleKey = installedByRuleKey,
-                        installedByUid = installedByUid,
-                        onOpenApp = { inspectedAppKey = it }
-                    )
+            if (isRealtimeMode) {
+                AnimatedContent(
+                    targetState = subView,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    transitionSpec = {
+                        val forward = targetState.ordinal > initialState.ordinal
+                        val slideIn = slideInHorizontally(
+                            animationSpec = tween(220, easing = FastOutSlowInEasing)
+                        ) { if (forward) it / 14 else -it / 14 } + fadeIn(tween(220))
+                        val slideOut = slideOutHorizontally(
+                            animationSpec = tween(160, easing = FastOutSlowInEasing)
+                        ) { if (forward) -it / 14 else it / 14 } + fadeOut(tween(150))
+                        slideIn togetherWith slideOut
+                    },
+                    label = "live_subview"
+                ) { targetView ->
+                    when (targetView) {
+                        TrafficSubView.OVERVIEW -> LiveTrafficOverviewView(
+                            channels = uiState.channels,
+                            channelTraffic = channelTraffic,
+                            physicalSpeedHistory = physicalSpeedHistory,
+                            processSnapshot = liveProcessSnapshot,
+                            isPaused = isRealtimePaused,
+                            onTogglePause = { isRealtimePaused = !isRealtimePaused },
+                            installedByUid = installedByUid,
+                            onSwitchToChannels = { subView = TrafficSubView.CHANNELS },
+                            onSwitchToProcesses = { subView = TrafficSubView.APPS },
+                            onInspectProcess = { inspectedLiveProcess = it }
+                        )
+                        TrafficSubView.CHANNELS -> LiveTrafficChannelsView(
+                            channels = uiState.channels,
+                            channelTraffic = channelTraffic
+                        )
+                        TrafficSubView.APPS -> LiveTrafficProcessesView(
+                            processSnapshot = liveProcessSnapshot,
+                            installedByUid = installedByUid,
+                            isPaused = isRealtimePaused,
+                            onTogglePause = { isRealtimePaused = !isRealtimePaused },
+                            onInspectProcess = { inspectedLiveProcess = it }
+                        )
+                    }
+                }
+            } else {
+                PullToRefreshBox(
+                    isRefreshing = isRefreshing,
+                    onRefresh = { viewModel.refreshTrafficHistory(captureNow = true) },
+                    modifier = Modifier.weight(1f).fillMaxWidth()
+                ) {
+                    AnimatedContent(
+                        targetState = subView,
+                        modifier = Modifier.fillMaxSize(),
+                        transitionSpec = {
+                            val forward = targetState.ordinal > initialState.ordinal
+                            val slideIn = slideInHorizontally(
+                                animationSpec = tween(220, easing = FastOutSlowInEasing)
+                            ) { if (forward) it / 14 else -it / 14 } + fadeIn(tween(220))
+                            val slideOut = slideOutHorizontally(
+                                animationSpec = tween(160, easing = FastOutSlowInEasing)
+                            ) { if (forward) -it / 14 else it / 14 } + fadeOut(tween(150))
+                            slideIn togetherWith slideOut
+                        },
+                        label = "traffic_subview"
+                    ) { targetView ->
+                        when (targetView) {
+                            TrafficSubView.OVERVIEW -> OverviewSubView(
+                                dashboard = dashboard,
+                                simQuotas = simQuotas,
+                                installedByRuleKey = installedByRuleKey,
+                                installedByUid = installedByUid,
+                                onOpenChannel = { inspectedChannelKey = it },
+                                onOpenApp = { inspectedAppKey = it },
+                                onSwitchView = { subView = it }
+                            )
+                            TrafficSubView.CHANNELS -> ChannelsSubView(
+                                dashboard = dashboard,
+                                simQuotas = simQuotas,
+                                onOpenChannel = { inspectedChannelKey = it }
+                            )
+                            TrafficSubView.APPS -> AppsSubView(
+                                dashboard = dashboard,
+                                installedByRuleKey = installedByRuleKey,
+                                installedByUid = installedByUid,
+                                onOpenApp = { inspectedAppKey = it }
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -450,6 +543,15 @@ internal fun TrafficStatsTab(
                     viewModel.openAppSheet(appItem)
                 }
             } else null
+        )
+    }
+
+    val liveProc = inspectedLiveProcess
+    if (liveProc != null) {
+        LiveProcessConnectionsSheet(
+            process = liveProc,
+            appItem = installedByUid[liveProc.uid],
+            onDismiss = { inspectedLiveProcess = null }
         )
     }
 }
@@ -1979,7 +2081,7 @@ private fun TrafficStatMetricBox(
 }
 
 @Composable
-private fun CompactFilterPill(
+internal fun CompactFilterPill(
     label: String,
     selected: Boolean,
     onClick: () -> Unit
@@ -2034,7 +2136,7 @@ internal fun computeStaggeredBarProgress(globalProgress: Float, index: Int, coun
 }
 
 @Composable
-private fun rememberTrafficSemanticColors(): Pair<Color, Color> {
+internal fun rememberTrafficSemanticColors(): Pair<Color, Color> {
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     return if (isDark) {
         Color(0xFF60A5FA) to Color(0xFFFB923C)
@@ -2366,13 +2468,13 @@ private fun InteractiveTrendBarChart(
 
 @Composable
 private fun AnimatedTimeRangeBar(
-    options: List<Pair<TrafficTimeRange, Int>>,
-    selected: TrafficTimeRange,
-    onSelect: (TrafficTimeRange) -> Unit,
+    options: List<Pair<TrafficTimeRange?, Int>>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
-    val selectedIndex = options.indexOfFirst { it.first == selected }.coerceAtLeast(0)
+    val safeIndex = selectedIndex.coerceIn(0, (options.size - 1).coerceAtLeast(0))
 
     Surface(
         modifier = modifier
@@ -2388,7 +2490,7 @@ private fun AnimatedTimeRangeBar(
         ) {
             val slotWidth = maxWidth / options.size.coerceAtLeast(1)
             val indicatorOffset by animateDpAsState(
-                targetValue = slotWidth * selectedIndex,
+                targetValue = slotWidth * safeIndex,
                 animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMedium),
                 label = "time_range_indicator"
             )
@@ -2406,8 +2508,8 @@ private fun AnimatedTimeRangeBar(
                 modifier = Modifier.fillMaxSize(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                options.forEach { (itemRange, labelRes) ->
-                    val isSelected = itemRange == selected
+                options.forEachIndexed { idx, (_, labelRes) ->
+                    val isSelected = idx == safeIndex
                     val textColor by animateColorAsState(
                         targetValue = if (isSelected) {
                             MaterialTheme.colorScheme.onPrimaryContainer
@@ -2415,7 +2517,7 @@ private fun AnimatedTimeRangeBar(
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
                         animationSpec = tween(180),
-                        label = "time_range_text_${itemRange.name}"
+                        label = "time_range_text_$idx"
                     )
                     Box(
                         modifier = Modifier
@@ -2425,7 +2527,7 @@ private fun AnimatedTimeRangeBar(
                             .clickable {
                                 if (!isSelected) {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onSelect(itemRange)
+                                    onSelect(idx)
                                 }
                             },
                         contentAlignment = Alignment.Center
@@ -2447,7 +2549,7 @@ private fun AnimatedTimeRangeBar(
 }
 
 @Composable
-private fun ChartLegendDot(color: Color, label: String) {
+internal fun ChartLegendDot(color: Color, label: String) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -2498,7 +2600,7 @@ private fun VerificationStatusPill(state: AppEgressVerificationState) {
 }
 
 @Composable
-private fun SystemUidBadge(uid: Int) {
+internal fun SystemUidBadge(uid: Int) {
     Surface(
         shape = RoundedCornerShape(4.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHighest

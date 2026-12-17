@@ -111,7 +111,7 @@ class ChannelTrafficTracker(
     }
 ) {
     companion object {
-        const val DEFAULT_HISTORY_POINTS = 30
+        const val DEFAULT_HISTORY_POINTS = 60
         const val DEFAULT_PROC_COOLDOWN_MS = 15_000L
         const val DEFAULT_STALE_HISTORY_GAP_MS = 15_000L
     }

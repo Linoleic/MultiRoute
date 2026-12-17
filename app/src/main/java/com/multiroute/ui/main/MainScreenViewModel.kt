@@ -32,6 +32,9 @@ import com.multiroute.util.AppTrafficSnapshot
 import com.multiroute.util.ChannelDnsDiagnosticResult
 import com.multiroute.util.ChannelHealthStatus
 import com.multiroute.util.ChannelTrafficStats
+import com.multiroute.util.LiveProcessSnapshot
+import com.multiroute.util.LiveProcessTrafficMonitor
+import com.multiroute.util.LiveProcessTrafficTracker
 import com.multiroute.util.RouteRuleBuilder
 import com.multiroute.util.SuHelper
 import com.multiroute.util.SystemUidCatalog
@@ -101,6 +104,10 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
 
     private val _simTrafficQuotas = MutableStateFlow(RouteConfigProvider.getSimTrafficQuotas(application))
     val simTrafficQuotas: StateFlow<Map<String, SimTrafficQuota>> = _simTrafficQuotas.asStateFlow()
+
+    private val liveProcessTracker = LiveProcessTrafficTracker()
+    private val _liveProcessSnapshot = MutableStateFlow(LiveProcessSnapshot())
+    val liveProcessSnapshot: StateFlow<LiveProcessSnapshot> = _liveProcessSnapshot.asStateFlow()
 
     internal val proxyUpstream = ProxyUpstreamController(application, viewModelScope, { _uiState.value.channels }) {
         refreshTransparentProxyDiagnostics(force = true)
@@ -215,6 +222,17 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
 
     // ------------------------------------------------------------------ Cellular Control
     suspend fun observeChannelTraffic() = envDelegate.observeChannelTraffic()
+
+    suspend fun observeLiveProcessTraffic() {
+        liveProcessTracker.reset()
+        while (kotlinx.coroutines.currentCoroutineContext().isActive) {
+            val startedAt = android.os.SystemClock.elapsedRealtime()
+            _liveProcessSnapshot.value = LiveProcessTrafficMonitor.sampleLiveProcesses(liveProcessTracker)
+            val elapsed = android.os.SystemClock.elapsedRealtime() - startedAt
+            val waitMs = (2_000L - elapsed).coerceAtLeast(300L)
+            kotlinx.coroutines.delay(waitMs)
+        }
+    }
     suspend fun observeChannelHealth() = envDelegate.observeChannelHealth()
 
     private fun resolveExpectedInterfaceMap(): Map<Int, String> {

@@ -318,18 +318,6 @@ internal fun ChannelDetailContent(
                 )
             }
 
-            if (trafficFlow != null) {
-                Text(
-                    text = stringResource(com.multiroute.R.string.traffic_section_title),
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.primary
-                )
-                ChannelTrafficDetailCard(
-                    interfaceName = channel.interfaceName,
-                    trafficFlow = trafficFlow
-                )
-            }
-
             // 1. 网络链路与拓扑参数
             Text(
                 text = stringResource(com.multiroute.R.string.ui_topology),

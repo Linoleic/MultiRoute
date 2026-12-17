@@ -1574,14 +1574,12 @@ fun ChannelDetailCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (compact) {
-                    if (trafficFlow != null) {
-                        ChannelTrafficRateRow(
-                            interfaceName = channel.interfaceName,
-                            trafficFlow = trafficFlow
-                        )
-                    }
-                } else {
+                if (trafficFlow != null) {
+                    ChannelTrafficRateRow(
+                        interfaceName = channel.interfaceName,
+                        trafficFlow = trafficFlow
+                    )
+                } else if (!compact) {
                     Text(
                         text = stringResource(R.string.ui_tap_details),
                         style = MaterialTheme.typography.labelSmall,
@@ -1614,14 +1612,6 @@ fun ChannelDetailCard(
                     },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            // 实时吞吐与速率波形（单栏下展示迷你波形；双栏左侧仅留紧凑速率，完整波形在右侧详情面板展示）
-            if (!compact && trafficFlow != null) {
-                ChannelTrafficCardSection(
-                    interfaceName = channel.interfaceName,
-                    trafficFlow = trafficFlow
                 )
             }
 
