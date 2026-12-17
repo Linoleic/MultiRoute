@@ -71,4 +71,28 @@ class LiveProcessTrafficMonitorTest {
         val s3 = tracker.processSample(sampleLines(rx = 50_000L, tx = 10_000L), nowMs = 20_000L)
         assertEquals(0L, s3.processes[0].rxBytesPerSec)
     }
+
+    @Test
+    fun parser_prefersFullPsNameOverTruncatedSsComm() {
+        val psLines = listOf(
+            "  UID USER           PID NAME",
+            "10398 u0_a398      15670 com.follow.clash"
+        )
+        val psMap = LiveProcessTrafficParser.parsePsProcessMap(psLines)
+        assertEquals("com.follow.clash", psMap[15670]?.name)
+        assertEquals(10398, psMap[15670]?.uid)
+
+        val ssLines = listOf(
+            "tcp    ESTAB      0      0   10.0.0.2:44321 1.1.1.1:443 users:((\"om.follow.clash\",pid=15670,fd=42)) ino:555 sk:12 <->",
+            "\t bytes_acked:1200 bytes_received:3400"
+        )
+        val sockets = LiveProcessTrafficParser.parseSsSockets(
+            lines = ssLines,
+            uidByPid = psMap.mapValues { it.value.uid },
+            nameByPid = psMap.mapValues { it.value.name }
+        )
+        assertEquals(1, sockets.size)
+        assertEquals("com.follow.clash", sockets[0].processName)
+        assertEquals(10398, sockets[0].uid)
+    }
 }

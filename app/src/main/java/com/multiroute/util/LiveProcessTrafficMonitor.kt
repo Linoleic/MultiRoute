@@ -60,6 +60,11 @@ internal data class RawLiveSocket(
     val socketKey: String
 )
 
+internal data class PsProcessInfo(
+    val uid: Int,
+    val name: String
+)
+
 /**
  * Pure parser for `/system/bin/ps` and `/system/bin/ss -tunapei` socket-level traffic.
  */
@@ -73,18 +78,27 @@ object LiveProcessTrafficParser {
     private val BYTES_ACKED_REGEX = Regex("""\bbytes_acked:(\d+)\b""")
     private val BYTES_SENT_REGEX = Regex("""\bbytes_sent:(\d+)\b""")
 
-    fun parsePsUidMap(lines: List<String>): Map<Int, Int> {
-        val uidByPid = HashMap<Int, Int>()
+    internal fun parsePsProcessMap(lines: List<String>): Map<Int, PsProcessInfo> {
+        val infoByPid = HashMap<Int, PsProcessInfo>()
         for (rawLine in lines) {
             val match = PS_LINE_REGEX.matchEntire(rawLine) ?: continue
             val uid = match.groupValues[1].toIntOrNull() ?: continue
             val pid = match.groupValues[2].toIntOrNull() ?: continue
-            uidByPid[pid] = uid
+            val name = match.groupValues[3].trim()
+            infoByPid[pid] = PsProcessInfo(uid = uid, name = name)
         }
-        return uidByPid
+        return infoByPid
     }
 
-    internal fun parseSsSockets(lines: List<String>, uidByPid: Map<Int, Int>): List<RawLiveSocket> {
+    fun parsePsUidMap(lines: List<String>): Map<Int, Int> {
+        return parsePsProcessMap(lines).mapValues { (_, info) -> info.uid }
+    }
+
+    internal fun parseSsSockets(
+        lines: List<String>,
+        uidByPid: Map<Int, Int>,
+        nameByPid: Map<Int, String> = emptyMap()
+    ): List<RawLiveSocket> {
         val sockets = ArrayList<RawLiveSocket>()
         var pending: RawLiveSocket? = null
 
@@ -120,8 +134,11 @@ object LiveProcessTrafficParser {
             // Ignore orphan kernel TIME-WAIT sockets with neither `users:` nor `uid:`.
             if (userMatch == null && uidMatch == null) continue
 
-            val processName = userMatch?.groupValues?.get(1)?.takeIf { it.isNotBlank() } ?: "kernel"
             val pid = userMatch?.groupValues?.get(2)?.toIntOrNull() ?: -1
+            val ssProcName = userMatch?.groupValues?.get(1)?.takeIf { it.isNotBlank() }
+            val fullPsName = if (pid > 0) nameByPid[pid]?.takeIf { it.isNotBlank() } else null
+            // Prefer full `ps` NAME over `ss` 15-byte truncated task comm (e.g. `om.follow.clash`).
+            val processName = fullPsName ?: ssProcName ?: "kernel"
             val explicitUid = uidMatch?.groupValues?.get(1)?.toIntOrNull()
 
             val resolvedUid = when {
@@ -224,8 +241,10 @@ class LiveProcessTrafficTracker(
         }
 
         val ssLines = if (ssOkIdx + 1 < ssSection.size) ssSection.subList(ssOkIdx + 1, ssSection.size) else emptyList()
-        val uidByPid = LiveProcessTrafficParser.parsePsUidMap(psLines)
-        val rawSockets = LiveProcessTrafficParser.parseSsSockets(ssLines, uidByPid)
+        val psInfoByPid = LiveProcessTrafficParser.parsePsProcessMap(psLines)
+        val uidByPid = psInfoByPid.mapValues { (_, info) -> info.uid }
+        val nameByPid = psInfoByPid.mapValues { (_, info) -> info.name }
+        val rawSockets = LiveProcessTrafficParser.parseSsSockets(ssLines, uidByPid, nameByPid)
 
         val nextPrev = HashMap<String, PrevSocketReading>(rawSockets.size)
         val connsByProc = LinkedHashMap<Triple<Int, Int, String>, MutableList<LiveSocketConnection>>()

@@ -390,11 +390,19 @@ internal fun TrafficStatsTab(
                                 colors = toggleColors,
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
                             ) {
-                                Text(
-                                    text = stringResource(labelRes),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    maxLines = 1
-                                )
+                                AnimatedContent(
+                                    targetState = labelRes,
+                                    transitionSpec = {
+                                        fadeIn(tween(180)).togetherWith(fadeOut(tween(130)))
+                                    },
+                                    label = "subview_tab_label"
+                                ) { targetLabelRes ->
+                                    Text(
+                                        text = stringResource(targetLabelRes),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        maxLines = 1
+                                    )
+                                }
                             }
                         },
                         menuContent = {
@@ -407,54 +415,22 @@ internal fun TrafficStatsTab(
                 }
             }
 
-            if (isRealtimeMode) {
-                AnimatedContent(
-                    targetState = subView,
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                    transitionSpec = {
-                        val forward = targetState.ordinal > initialState.ordinal
-                        val slideIn = slideInHorizontally(
-                            animationSpec = tween(220, easing = FastOutSlowInEasing)
-                        ) { if (forward) it / 14 else -it / 14 } + fadeIn(tween(220))
-                        val slideOut = slideOutHorizontally(
-                            animationSpec = tween(160, easing = FastOutSlowInEasing)
-                        ) { if (forward) -it / 14 else it / 14 } + fadeOut(tween(150))
-                        slideIn togetherWith slideOut
-                    },
-                    label = "live_subview"
-                ) { targetView ->
-                    when (targetView) {
-                        TrafficSubView.OVERVIEW -> LiveTrafficOverviewView(
-                            channels = uiState.channels,
-                            channelTraffic = channelTraffic,
-                            physicalSpeedHistory = physicalSpeedHistory,
-                            processSnapshot = liveProcessSnapshot,
-                            isPaused = isRealtimePaused,
-                            onTogglePause = { isRealtimePaused = !isRealtimePaused },
-                            installedByUid = installedByUid,
-                            onSwitchToChannels = { subView = TrafficSubView.CHANNELS },
-                            onSwitchToProcesses = { subView = TrafficSubView.APPS },
-                            onInspectProcess = { inspectedLiveProcess = it }
-                        )
-                        TrafficSubView.CHANNELS -> LiveTrafficChannelsView(
-                            channels = uiState.channels,
-                            channelTraffic = channelTraffic
-                        )
-                        TrafficSubView.APPS -> LiveTrafficProcessesView(
-                            processSnapshot = liveProcessSnapshot,
-                            installedByUid = installedByUid,
-                            isPaused = isRealtimePaused,
-                            onTogglePause = { isRealtimePaused = !isRealtimePaused },
-                            onInspectProcess = { inspectedLiveProcess = it }
-                        )
-                    }
-                }
-            } else {
-                PullToRefreshBox(
-                    isRefreshing = isRefreshing,
-                    onRefresh = { viewModel.refreshTrafficHistory(captureNow = true) },
-                    modifier = Modifier.weight(1f).fillMaxWidth()
-                ) {
+            AnimatedContent(
+                targetState = isRealtimeMode,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                transitionSpec = {
+                    val toHistorical = !targetState && initialState
+                    val slideIn = slideInHorizontally(
+                        animationSpec = tween(220, easing = FastOutSlowInEasing)
+                    ) { if (toHistorical) it / 14 else -it / 14 } + fadeIn(tween(220))
+                    val slideOut = slideOutHorizontally(
+                        animationSpec = tween(160, easing = FastOutSlowInEasing)
+                    ) { if (toHistorical) -it / 14 else it / 14 } + fadeOut(tween(150))
+                    slideIn togetherWith slideOut
+                },
+                label = "traffic_mode"
+            ) { realtime ->
+                if (realtime) {
                     AnimatedContent(
                         targetState = subView,
                         modifier = Modifier.fillMaxSize(),
@@ -468,29 +444,78 @@ internal fun TrafficStatsTab(
                             ) { if (forward) -it / 14 else it / 14 } + fadeOut(tween(150))
                             slideIn togetherWith slideOut
                         },
-                        label = "traffic_subview"
+                        label = "live_subview"
                     ) { targetView ->
                         when (targetView) {
-                            TrafficSubView.OVERVIEW -> OverviewSubView(
-                                dashboard = dashboard,
-                                simQuotas = simQuotas,
-                                installedByRuleKey = installedByRuleKey,
+                            TrafficSubView.OVERVIEW -> LiveTrafficOverviewView(
+                                channels = uiState.channels,
+                                channelTraffic = channelTraffic,
+                                physicalSpeedHistory = physicalSpeedHistory,
+                                processSnapshot = liveProcessSnapshot,
+                                isPaused = isRealtimePaused,
+                                onTogglePause = { isRealtimePaused = !isRealtimePaused },
                                 installedByUid = installedByUid,
-                                onOpenChannel = { inspectedChannelKey = it },
-                                onOpenApp = { inspectedAppKey = it },
-                                onSwitchView = { subView = it }
+                                onSwitchToChannels = { subView = TrafficSubView.CHANNELS },
+                                onSwitchToProcesses = { subView = TrafficSubView.APPS },
+                                onInspectProcess = { inspectedLiveProcess = it }
                             )
-                            TrafficSubView.CHANNELS -> ChannelsSubView(
-                                dashboard = dashboard,
-                                simQuotas = simQuotas,
-                                onOpenChannel = { inspectedChannelKey = it }
+                            TrafficSubView.CHANNELS -> LiveTrafficChannelsView(
+                                channels = uiState.channels,
+                                channelTraffic = channelTraffic,
+                                isPaused = isRealtimePaused
                             )
-                            TrafficSubView.APPS -> AppsSubView(
-                                dashboard = dashboard,
-                                installedByRuleKey = installedByRuleKey,
+                            TrafficSubView.APPS -> LiveTrafficProcessesView(
+                                processSnapshot = liveProcessSnapshot,
                                 installedByUid = installedByUid,
-                                onOpenApp = { inspectedAppKey = it }
+                                isPaused = isRealtimePaused,
+                                onTogglePause = { isRealtimePaused = !isRealtimePaused },
+                                onInspectProcess = { inspectedLiveProcess = it }
                             )
+                        }
+                    }
+                } else {
+                    PullToRefreshBox(
+                        isRefreshing = isRefreshing,
+                        onRefresh = { viewModel.refreshTrafficHistory(captureNow = true) },
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        AnimatedContent(
+                            targetState = subView,
+                            modifier = Modifier.fillMaxSize(),
+                            transitionSpec = {
+                                val forward = targetState.ordinal > initialState.ordinal
+                                val slideIn = slideInHorizontally(
+                                    animationSpec = tween(220, easing = FastOutSlowInEasing)
+                                ) { if (forward) it / 14 else -it / 14 } + fadeIn(tween(220))
+                                val slideOut = slideOutHorizontally(
+                                    animationSpec = tween(160, easing = FastOutSlowInEasing)
+                                ) { if (forward) -it / 14 else it / 14 } + fadeOut(tween(150))
+                                slideIn togetherWith slideOut
+                            },
+                            label = "traffic_subview"
+                        ) { targetView ->
+                            when (targetView) {
+                                TrafficSubView.OVERVIEW -> OverviewSubView(
+                                    dashboard = dashboard,
+                                    simQuotas = simQuotas,
+                                    installedByRuleKey = installedByRuleKey,
+                                    installedByUid = installedByUid,
+                                    onOpenChannel = { inspectedChannelKey = it },
+                                    onOpenApp = { inspectedAppKey = it },
+                                    onSwitchView = { subView = it }
+                                )
+                                TrafficSubView.CHANNELS -> ChannelsSubView(
+                                    dashboard = dashboard,
+                                    simQuotas = simQuotas,
+                                    onOpenChannel = { inspectedChannelKey = it }
+                                )
+                                TrafficSubView.APPS -> AppsSubView(
+                                    dashboard = dashboard,
+                                    installedByRuleKey = installedByRuleKey,
+                                    installedByUid = installedByUid,
+                                    onOpenApp = { inspectedAppKey = it }
+                                )
+                            }
                         }
                     }
                 }

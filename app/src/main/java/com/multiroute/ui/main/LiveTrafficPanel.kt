@@ -3,7 +3,14 @@ package com.multiroute.ui.main
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -20,6 +27,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -58,6 +66,7 @@ import com.multiroute.util.ChannelTrafficStats
 import com.multiroute.util.ChannelTrafficTracker
 import com.multiroute.util.LiveProcessSnapshot
 import com.multiroute.util.LiveProcessTrafficEntry
+import com.multiroute.util.LiveRankStabilizer
 import com.multiroute.util.LiveSocketConnection
 import com.multiroute.util.NetworkUtils
 import com.multiroute.util.SystemUidCatalog
@@ -70,6 +79,89 @@ private enum class LiveProcessFilterMode {
     EXTERNAL_ONLY,
     ALL_WITH_LISTEN,
     ACTIVE_RATE_ONLY
+}
+
+private enum class LiveProcessSortMode {
+    TOTAL_SPEED,
+    RX_SPEED,
+    TX_SPEED,
+    OPEN_BYTES,
+    CONNECTIONS
+}
+
+private fun LiveProcessTrafficEntry.stableKey(): String =
+    if (pid > 0) "$pid:$uid" else "$pid:$uid:$processName"
+
+private fun formatLiveProcessSubtitle(proc: LiveProcessTrafficEntry, appItem: AppItem?): String {
+    val pkg = appItem?.packageName
+    val procDisplay = when {
+        pkg != null && proc.processName == pkg -> null
+        pkg != null && proc.processName.startsWith("$pkg:") -> proc.processName.removePrefix(pkg)
+        else -> proc.processName
+    }
+    return buildList {
+        if (procDisplay != null) add(procDisplay)
+        add("PID ${proc.pid}")
+        if (proc.tcpCount > 0) add("TCP ${proc.tcpCount}")
+        if (proc.udpCount > 0) add("UDP ${proc.udpCount}")
+        if (proc.listenCount > 0) add("LISTEN ${proc.listenCount}")
+    }.joinToString(" · ")
+}
+
+@Composable
+private fun LiveDualSpeedColumn(
+    stats: ChannelTrafficStats?,
+    rxColor: Color,
+    txColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier.heightIn(min = 34.dp),
+        contentAlignment = Alignment.CenterEnd
+    ) {
+        if (stats != null && stats.hasSpeedSample) {
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    text = "↓ ${TrafficRateFormatter.formatSpeed(stats.rxBytesPerSec)}",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    color = rxColor,
+                    maxLines = 1,
+                    softWrap = false
+                )
+                Text(
+                    text = "↑ ${TrafficRateFormatter.formatSpeed(stats.txBytesPerSec)}",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    color = txColor,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        } else {
+            Text(
+                text = "--",
+                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                color = MaterialTheme.colorScheme.outline,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
+}
+
+private fun groupedCardShape(isFirst: Boolean, isLast: Boolean): RoundedCornerShape {
+    val r = 16.dp
+    return RoundedCornerShape(
+        topStart = if (isFirst) r else 0.dp,
+        topEnd = if (isFirst) r else 0.dp,
+        bottomStart = if (isLast) r else 0.dp,
+        bottomEnd = if (isLast) r else 0.dp
+    )
 }
 
 @Composable
@@ -99,144 +191,226 @@ internal fun LiveTrafficOverviewView(
     val physCombined = physRxSec + physTxSec
     val peakCombined = physicalSpeedHistory.maxOfOrNull { it.rxBytesPerSec + it.txBytesPerSec } ?: 0L
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(bottom = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+    val listState = rememberLazyListState()
+    var prevChannelOrder by remember { mutableStateOf<List<String>>(emptyList()) }
+    val sortedChannels = remember(channels, channelTraffic) {
+        LiveRankStabilizer.stabilizeOrder(
+            items = channels,
+            previousOrder = prevChannelOrder,
+            keyOf = { it.interfaceName },
+            primaryMetric = { ch ->
+                val st = channelTraffic[ch.interfaceName]
+                (st?.rxBytesPerSec ?: 0L) + (st?.txBytesPerSec ?: 0L)
+            },
+            secondaryComparator = compareBy<NetworkChannel> { it.isVpn || it.isHotspot }
+                .thenBy { it.interfaceName }
+        )
+    }
+    SideEffect {
+        prevChannelOrder = sortedChannels.map { it.interfaceName }
+    }
+    val topChannels = remember(sortedChannels) { sortedChannels.take(4) }
+
+    var prevProcessOrder by remember { mutableStateOf<List<String>>(emptyList()) }
+    val topProcs = remember(processSnapshot.processes) {
+        val external = processSnapshot.processes.filter { it.hasExternalActivity }
+        LiveRankStabilizer.stabilizeOrder(
+            items = external,
+            previousOrder = prevProcessOrder,
+            keyOf = { it.stableKey() },
+            primaryMetric = { it.combinedBytesPerSec },
+            secondaryComparator = compareByDescending<LiveProcessTrafficEntry> {
+                it.openTcpRxBytes + it.openTcpTxBytes
+            }.thenByDescending { it.tcpCount + it.udpCount + it.listenCount }
+                .thenBy { it.pid }
+        )
+    }
+    SideEffect {
+        prevProcessOrder = topProcs.map { it.stableKey() }
+    }
+    val topProcessesPreview = remember(topProcs) { topProcs.take(5) }
+
+    val cardColor = MaterialTheme.colorScheme.surfaceContainerLow
+    val statusDotColor by animateColorAsState(
+        targetValue = if (isPaused) MaterialTheme.colorScheme.outline else Color(0xFF22C55E),
+        animationSpec = tween(220),
+        label = "live_status_dot"
+    )
+    val pulseAlpha = if (!isPaused) {
+        val inf = rememberInfiniteTransition(label = "live_status_pulse")
+        val a by inf.animateFloat(
+            initialValue = 0.45f,
+            targetValue = 0.10f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(1100, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "live_status_alpha"
+        )
+        a
+    } else {
+        0f
+    }
+
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = 20.dp)
     ) {
-        // 1. Live Hero Card (60s rolling area chart)
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = MaterialTheme.shapes.large,
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .background(
-                                    color = if (isPaused) MaterialTheme.colorScheme.outline else Color(0xFF22C55E),
-                                    shape = CircleShape
-                                )
-                        )
-                        Text(
-                            text = stringResource(
-                                if (isPaused) R.string.traffic_live_paused
-                                else R.string.traffic_live_physical_rate
-                            ),
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        ChartLegendDot(color = rxColor, label = stringResource(R.string.traffic_download_short))
-                        ChartLegendDot(color = txColor, label = stringResource(R.string.traffic_upload_short))
-                        LivePausePill(isPaused = isPaused, onClick = onTogglePause)
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Bottom
-                ) {
-                    AnimatedContent(
-                        targetState = physCombined,
-                        contentKey = { TrafficRateFormatter.formatSpeed(it) },
-                        transitionSpec = {
-                            val increasing = targetState >= initialState
-                            val enter = fadeIn(tween(160)) + slideInVertically(tween(160)) {
-                                if (increasing) it / 4 else -it / 4
-                            }
-                            val exit = fadeOut(tween(130)) + slideOutVertically(tween(130)) {
-                                if (increasing) -it / 4 else it / 4
-                            }
-                            enter.togetherWith(exit).using(SizeTransform(clip = false))
-                        },
-                        label = "live_hero_total"
-                    ) { speed ->
-                        Text(
-                            text = TrafficRateFormatter.formatSpeed(speed),
-                            style = MaterialTheme.typography.headlineMedium.copy(
-                                fontWeight = FontWeight.Bold,
-                                fontFeatureSettings = "tnum"
-                            ),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1
-                        )
-                    }
-                    Column(horizontalAlignment = Alignment.End) {
-                        AnimatedContent(
-                            targetState = physRxSec to physTxSec,
-                            contentKey = { (rx, tx) ->
-                                TrafficRateFormatter.formatSpeed(rx) to TrafficRateFormatter.formatSpeed(tx)
-                            },
-                            transitionSpec = {
-                                fadeIn(tween(160)).togetherWith(fadeOut(tween(130)))
-                                    .using(SizeTransform(clip = false))
-                            },
-                            label = "live_hero_rx_tx"
-                        ) { (rx, tx) ->
-                            Text(
-                                text = "↓ ${TrafficRateFormatter.formatSpeed(rx)} · ↑ ${TrafficRateFormatter.formatSpeed(tx)}",
-                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1
-                            )
-                        }
-                        if (peakCombined > 0L) {
-                            Text(
-                                text = stringResource(
-                                    R.string.traffic_live_peak_inline,
-                                    TrafficRateFormatter.formatSpeed(peakCombined)
-                                ),
-                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                color = MaterialTheme.colorScheme.outline,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
-
-                LiveSpeedAreaChart(
-                    history = physicalSpeedHistory,
-                    rxColor = rxColor,
-                    txColor = txColor,
-                    height = 128.dp
-                )
-            }
+        item(key = "__overview_top_anchor__") {
+            Spacer(Modifier.height(0.dp))
         }
 
-        // 2. Live active channels preview
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = MaterialTheme.shapes.large,
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+        // 1. Live Hero Card (60s rolling area chart)
+        item(key = "hero_card") {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = cardColor)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier.size(12.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (!isPaused) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(12.dp)
+                                            .background(
+                                                color = statusDotColor.copy(alpha = pulseAlpha),
+                                                shape = CircleShape
+                                            )
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .background(color = statusDotColor, shape = CircleShape)
+                                )
+                            }
+                            Text(
+                                text = stringResource(
+                                    if (isPaused) R.string.traffic_live_paused
+                                    else R.string.traffic_live_physical_rate
+                                ),
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            ChartLegendDot(color = rxColor, label = stringResource(R.string.traffic_download_short))
+                            ChartLegendDot(color = txColor, label = stringResource(R.string.traffic_upload_short))
+                            LivePausePill(isPaused = isPaused, onClick = onTogglePause)
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Bottom
+                    ) {
+                        AnimatedContent(
+                            targetState = physCombined,
+                            contentKey = { TrafficRateFormatter.formatSpeed(it) },
+                            modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp),
+                            transitionSpec = {
+                                val increasing = targetState >= initialState
+                                val enter = fadeIn(tween(160)) + slideInVertically(tween(160)) {
+                                    if (increasing) it / 4 else -it / 4
+                                }
+                                val exit = fadeOut(tween(130)) + slideOutVertically(tween(130)) {
+                                    if (increasing) -it / 4 else it / 4
+                                }
+                                enter.togetherWith(exit).using(SizeTransform(clip = false))
+                            },
+                            label = "live_hero_total"
+                        ) { speed ->
+                            Text(
+                                text = TrafficRateFormatter.formatSpeed(speed),
+                                style = MaterialTheme.typography.headlineMedium.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            AnimatedContent(
+                                targetState = physRxSec to physTxSec,
+                                contentKey = { (rx, tx) ->
+                                    TrafficRateFormatter.formatSpeed(rx) to TrafficRateFormatter.formatSpeed(tx)
+                                },
+                                transitionSpec = {
+                                    fadeIn(tween(160)).togetherWith(fadeOut(tween(130)))
+                                        .using(SizeTransform(clip = false))
+                                },
+                                label = "live_hero_rx_tx"
+                            ) { (rx, tx) ->
+                                Text(
+                                    text = "↓ ${TrafficRateFormatter.formatSpeed(rx)} · ↑ ${TrafficRateFormatter.formatSpeed(tx)}",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                            if (peakCombined > 0L) {
+                                Text(
+                                    text = stringResource(
+                                        R.string.traffic_live_peak_inline,
+                                        TrafficRateFormatter.formatSpeed(peakCombined)
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                    color = MaterialTheme.colorScheme.outline,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+
+                    LiveSpeedAreaChart(
+                        history = physicalSpeedHistory,
+                        rxColor = rxColor,
+                        txColor = txColor,
+                        height = 128.dp,
+                        isPaused = isPaused
+                    )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+
+        // 2. Live active channels preview (seamless grouped card items with animateItem)
+        item(key = "ch_header") {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = groupedCardShape(isFirst = true, isLast = false),
+                color = cardColor
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 10.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -257,28 +431,58 @@ internal fun LiveTrafficOverviewView(
                         )
                     }
                 }
-                if (channels.isEmpty()) {
+            }
+        }
+        if (topChannels.isEmpty()) {
+            item(key = "ch_empty") {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = groupedCardShape(isFirst = false, isLast = true),
+                    color = cardColor
+                ) {
                     Text(
                         text = stringResource(R.string.traffic_no_channel_data),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.outline
+                        color = MaterialTheme.colorScheme.outline,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
                     )
-                } else {
-                    val sorted = remember(channels, channelTraffic) {
-                        channels.sortedByDescending { ch ->
-                            val st = channelTraffic[ch.interfaceName]
-                            (st?.rxBytesPerSec ?: 0L) + (st?.txBytesPerSec ?: 0L)
-                        }.take(4)
-                    }
-                    sorted.forEachIndexed { idx, ch ->
+                }
+            }
+        } else {
+            itemsIndexed(
+                items = topChannels,
+                key = { _, ch -> "ch_${ch.interfaceName}" }
+            ) { idx, ch ->
+                val isLast = idx == topChannels.lastIndex
+                val label = remember(ch.id, ch.interfaceName) {
+                    if (VpnTargets.isVpn(ch.id)) NetworkUtils.savedTargetLabel(context, ch.id)
+                    else NetworkUtils.channelLabel(context, ch)
+                }
+                val st = channelTraffic[ch.interfaceName]
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .animateItem(
+                            fadeInSpec = tween(180),
+                            placementSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+                            fadeOutSpec = tween(150)
+                        ),
+                    shape = groupedCardShape(isFirst = false, isLast = isLast),
+                    color = cardColor
+                ) {
+                    Column(
+                        modifier = Modifier.padding(
+                            start = 16.dp,
+                            end = 16.dp,
+                            bottom = if (isLast) 12.dp else 0.dp
+                        )
+                    ) {
                         if (idx > 0) {
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                            HorizontalDivider(
+                                modifier = Modifier.padding(vertical = 4.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                            )
                         }
-                        val label = remember(ch.id, ch.interfaceName) {
-                            if (VpnTargets.isVpn(ch.id)) NetworkUtils.savedTargetLabel(context, ch.id)
-                            else NetworkUtils.channelLabel(context, ch)
-                        }
-                        val st = channelTraffic[ch.interfaceName]
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -301,34 +505,28 @@ internal fun LiveTrafficOverviewView(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            Text(
-                                text = if (st != null && st.hasSpeedSample) {
-                                    "↓ ${TrafficRateFormatter.formatSpeed(st.rxBytesPerSec)} · ↑ ${TrafficRateFormatter.formatSpeed(st.txBytesPerSec)}"
-                                } else {
-                                    "--"
-                                },
-                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1
-                            )
+                            LiveDualSpeedColumn(stats = st, rxColor = rxColor, txColor = txColor)
                         }
                     }
                 }
             }
         }
 
-        // 3. Top active processes preview
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = MaterialTheme.shapes.large,
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+        item(key = "gap_channels_procs") {
+            Spacer(Modifier.height(12.dp))
+        }
+
+        // 3. Top active processes preview (seamless grouped card items with animateItem)
+        item(key = "proc_header") {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = groupedCardShape(isFirst = true, isLast = false),
+                color = cardColor
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 10.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -347,42 +545,67 @@ internal fun LiveTrafficOverviewView(
                             .padding(horizontal = 6.dp, vertical = 2.dp)
                     )
                 }
+            }
+        }
 
-                when {
-                    !processSnapshot.hasRootAccess -> Text(
-                        text = stringResource(R.string.traffic_live_need_root),
+        val procEmptyMsg = when {
+            !processSnapshot.hasRootAccess -> R.string.traffic_live_need_root
+            !processSnapshot.socketProbeAvailable -> R.string.traffic_live_no_ss
+            topProcessesPreview.isEmpty() -> R.string.traffic_live_no_processes
+            else -> null
+        }
+        if (procEmptyMsg != null) {
+            item(key = "proc_empty") {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = groupedCardShape(isFirst = false, isLast = true),
+                    color = cardColor
+                ) {
+                    Text(
+                        text = stringResource(procEmptyMsg),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.outline
+                        color = MaterialTheme.colorScheme.outline,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
                     )
-                    !processSnapshot.socketProbeAvailable -> Text(
-                        text = stringResource(R.string.traffic_live_no_ss),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.outline
-                    )
-                    else -> {
-                        val topProcs = remember(processSnapshot.processes) {
-                            processSnapshot.processes.filter { it.hasExternalActivity }.take(5)
-                        }
-                        if (topProcs.isEmpty()) {
-                            Text(
-                                text = stringResource(R.string.traffic_live_no_processes),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.outline
+                }
+            }
+        } else {
+            itemsIndexed(
+                items = topProcessesPreview,
+                key = { _, proc -> "proc_${proc.stableKey()}" }
+            ) { idx, proc ->
+                val isLast = idx == topProcessesPreview.lastIndex
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .animateItem(
+                            fadeInSpec = tween(180),
+                            placementSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+                            fadeOutSpec = tween(150)
+                        ),
+                    shape = groupedCardShape(isFirst = false, isLast = isLast),
+                    color = cardColor
+                ) {
+                    Column(
+                        modifier = Modifier.padding(
+                            start = 16.dp,
+                            end = 16.dp,
+                            bottom = if (isLast) 12.dp else 0.dp
+                        )
+                    ) {
+                        if (idx > 0) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(vertical = 4.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
                             )
-                        } else {
-                            topProcs.forEachIndexed { idx, proc ->
-                                if (idx > 0) {
-                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-                                }
-                                LiveProcessRow(
-                                    proc = proc,
-                                    appItem = installedByUid[proc.uid],
-                                    rxColor = rxColor,
-                                    txColor = txColor,
-                                    onClick = { onInspectProcess(proc) }
-                                )
-                            }
                         }
+                        LiveProcessRow(
+                            proc = proc,
+                            appItem = installedByUid[proc.uid],
+                            rxColor = rxColor,
+                            txColor = txColor,
+                            onClick = { onInspectProcess(proc) }
+                        )
                     }
                 }
             }
@@ -393,7 +616,8 @@ internal fun LiveTrafficOverviewView(
 @Composable
 internal fun LiveTrafficChannelsView(
     channels: List<NetworkChannel>,
-    channelTraffic: Map<String, ChannelTrafficStats>
+    channelTraffic: Map<String, ChannelTrafficStats>,
+    isPaused: Boolean = false
 ) {
     val context = LocalContext.current
     val (rxColor, txColor) = rememberTrafficSemanticColors()
@@ -413,6 +637,7 @@ internal fun LiveTrafficChannelsView(
             channelTraffic = channelTraffic,
             rxColor = rxColor,
             txColor = txColor,
+            isPaused = isPaused,
             context = context
         )
         if (virtual.isNotEmpty()) {
@@ -422,6 +647,7 @@ internal fun LiveTrafficChannelsView(
                 channelTraffic = channelTraffic,
                 rxColor = rxColor,
                 txColor = txColor,
+                isPaused = isPaused,
                 context = context
             )
         }
@@ -435,6 +661,7 @@ private fun LiveChannelsSectionCard(
     channelTraffic: Map<String, ChannelTrafficStats>,
     rxColor: Color,
     txColor: Color,
+    isPaused: Boolean,
     context: android.content.Context
 ) {
     Card(
@@ -486,22 +713,15 @@ private fun LiveChannelsSectionCard(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            Text(
-                                text = if (st != null && st.hasSpeedSample) {
-                                    "↓ ${TrafficRateFormatter.formatSpeed(st.rxBytesPerSec)} · ↑ ${TrafficRateFormatter.formatSpeed(st.txBytesPerSec)}"
-                                } else {
-                                    "--"
-                                },
-                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
+                            LiveDualSpeedColumn(stats = st, rxColor = rxColor, txColor = txColor)
                         }
                         LiveSpeedAreaChart(
                             history = st?.history.orEmpty(),
                             rxColor = rxColor,
                             txColor = txColor,
                             height = 76.dp,
-                            showXAxis = false
+                            showXAxis = false,
+                            isPaused = isPaused
                         )
                     }
                 }
@@ -523,10 +743,18 @@ internal fun LiveTrafficProcessesView(
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var searchExpanded by rememberSaveable { mutableStateOf(false) }
     var filterMode by rememberSaveable { mutableStateOf(LiveProcessFilterMode.EXTERNAL_ONLY) }
+    var sortMode by rememberSaveable { mutableStateOf(LiveProcessSortMode.TOTAL_SPEED) }
+    var showSortMenu by remember { mutableStateOf(false) }
 
-    val filtered = remember(processSnapshot.processes, searchQuery, filterMode, installedByUid) {
+    val listState = rememberLazyListState()
+    var prevProcOrder by remember(sortMode, filterMode) { mutableStateOf<List<String>>(emptyList()) }
+    LaunchedEffect(sortMode, filterMode) {
+        listState.scrollToItem(0)
+    }
+
+    val filtered = remember(processSnapshot.processes, searchQuery, filterMode, sortMode, installedByUid) {
         val q = searchQuery.trim().lowercase(Locale.ROOT)
-        processSnapshot.processes.asSequence()
+        val base = processSnapshot.processes.asSequence()
             .filter { proc ->
                 when (filterMode) {
                     LiveProcessFilterMode.EXTERNAL_ONLY -> proc.hasExternalActivity
@@ -546,6 +774,48 @@ internal fun LiveTrafficProcessesView(
                     proc.uid.toString().contains(q)
             }
             .toList()
+
+        val secondaryCmp = compareByDescending<LiveProcessTrafficEntry> { it.hasExternalActivity }
+            .thenByDescending { it.openTcpRxBytes + it.openTcpTxBytes }
+            .thenByDescending { it.tcpCount + it.udpCount + it.listenCount }
+            .thenBy { it.pid }
+
+        when (sortMode) {
+            LiveProcessSortMode.TOTAL_SPEED -> LiveRankStabilizer.stabilizeOrder(
+                items = base,
+                previousOrder = prevProcOrder,
+                keyOf = { it.stableKey() },
+                primaryMetric = { it.combinedBytesPerSec },
+                secondaryComparator = secondaryCmp
+            )
+            LiveProcessSortMode.RX_SPEED -> LiveRankStabilizer.stabilizeOrder(
+                items = base,
+                previousOrder = prevProcOrder,
+                keyOf = { it.stableKey() },
+                primaryMetric = { it.rxBytesPerSec },
+                secondaryComparator = secondaryCmp
+            )
+            LiveProcessSortMode.TX_SPEED -> LiveRankStabilizer.stabilizeOrder(
+                items = base,
+                previousOrder = prevProcOrder,
+                keyOf = { it.stableKey() },
+                primaryMetric = { it.txBytesPerSec },
+                secondaryComparator = secondaryCmp
+            )
+            LiveProcessSortMode.OPEN_BYTES -> base.sortedWith(
+                compareByDescending<LiveProcessTrafficEntry> { it.openTcpRxBytes + it.openTcpTxBytes }
+                    .thenByDescending { it.combinedBytesPerSec }
+                    .thenBy { it.pid }
+            )
+            LiveProcessSortMode.CONNECTIONS -> base.sortedWith(
+                compareByDescending<LiveProcessTrafficEntry> { it.tcpCount + it.udpCount + it.listenCount }
+                    .thenByDescending { it.combinedBytesPerSec }
+                    .thenBy { it.pid }
+            )
+        }
+    }
+    SideEffect {
+        prevProcOrder = filtered.map { it.stableKey() }
     }
 
     Column(
@@ -612,6 +882,73 @@ internal fun LiveTrafficProcessesView(
                     selected = filterMode == LiveProcessFilterMode.ACTIVE_RATE_ONLY,
                     onClick = { filterMode = LiveProcessFilterMode.ACTIVE_RATE_ONLY }
                 )
+            }
+
+            Box {
+                val currentSortRes = when (sortMode) {
+                    LiveProcessSortMode.TOTAL_SPEED -> R.string.traffic_live_sort_speed
+                    LiveProcessSortMode.RX_SPEED -> R.string.traffic_live_sort_rx
+                    LiveProcessSortMode.TX_SPEED -> R.string.traffic_live_sort_tx
+                    LiveProcessSortMode.OPEN_BYTES -> R.string.traffic_live_sort_bytes
+                    LiveProcessSortMode.CONNECTIONS -> R.string.traffic_live_sort_connections
+                }
+                Surface(
+                    modifier = Modifier
+                        .height(28.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .clickable { showSortMenu = true },
+                    shape = RoundedCornerShape(9.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 8.dp, end = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = stringResource(currentSortRes),
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1
+                        )
+                        Icon(
+                            painter = painterResource(R.drawable.ic_symbol_arrow_drop_down),
+                            contentDescription = stringResource(R.string.traffic_sort_cd),
+                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                DropdownMenu(
+                    expanded = showSortMenu,
+                    onDismissRequest = { showSortMenu = false }
+                ) {
+                    listOf(
+                        LiveProcessSortMode.TOTAL_SPEED to R.string.traffic_live_sort_speed,
+                        LiveProcessSortMode.RX_SPEED to R.string.traffic_live_sort_rx,
+                        LiveProcessSortMode.TX_SPEED to R.string.traffic_live_sort_tx,
+                        LiveProcessSortMode.OPEN_BYTES to R.string.traffic_live_sort_bytes,
+                        LiveProcessSortMode.CONNECTIONS to R.string.traffic_live_sort_connections
+                    ).forEach { (mode, labelRes) ->
+                        DropdownMenuItem(
+                            text = { Text(stringResource(labelRes)) },
+                            trailingIcon = if (sortMode == mode) {
+                                {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_symbol_check),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            } else null,
+                            onClick = {
+                                sortMode = mode
+                                showSortMenu = false
+                            }
+                        )
+                    }
+                }
             }
 
             LivePausePill(isPaused = isPaused, onClick = onTogglePause)
@@ -731,12 +1068,16 @@ internal fun LiveTrafficProcessesView(
                 color = MaterialTheme.colorScheme.surfaceContainerLow
             ) {
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
                 ) {
+                    item(key = "__proc_top_anchor__") {
+                        Spacer(Modifier.height(0.dp))
+                    }
                     itemsIndexed(
                         filtered,
-                        key = { _, proc -> "${proc.pid}:${proc.uid}:${proc.processName}" }
+                        key = { _, proc -> proc.stableKey() }
                     ) { idx, proc ->
                         Column(
                             modifier = Modifier.animateItem(
@@ -822,12 +1163,9 @@ private fun LiveProcessRow(
                     SystemUidBadge(uid = proc.uid)
                 }
             }
-            val socketSummary = buildList {
-                add("${proc.processName} · PID ${proc.pid}")
-                if (proc.tcpCount > 0) add("TCP ${proc.tcpCount}")
-                if (proc.udpCount > 0) add("UDP ${proc.udpCount}")
-                if (proc.listenCount > 0) add("LISTEN ${proc.listenCount}")
-            }.joinToString(" · ")
+            val socketSummary = remember(proc, appItem) {
+                formatLiveProcessSubtitle(proc, appItem)
+            }
             Text(
                 text = socketSummary,
                 style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
@@ -837,34 +1175,50 @@ private fun LiveProcessRow(
             )
         }
 
-        if (proc.combinedBytesPerSec > 0L) {
-            Column(horizontalAlignment = Alignment.End) {
+        Box(
+            modifier = Modifier.heightIn(min = 34.dp),
+            contentAlignment = Alignment.CenterEnd
+        ) {
+            if (proc.combinedBytesPerSec > 0L) {
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = "↓ ${TrafficRateFormatter.formatSpeed(proc.rxBytesPerSec)}",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = rxColor,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    Text(
+                        text = "↑ ${TrafficRateFormatter.formatSpeed(proc.txBytesPerSec)}",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = txColor,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            } else if (proc.openTcpRxBytes > 0L || proc.openTcpTxBytes > 0L) {
                 Text(
-                    text = "↓ ${TrafficRateFormatter.formatSpeed(proc.rxBytesPerSec)}",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontWeight = FontWeight.SemiBold,
-                        fontFeatureSettings = "tnum"
-                    ),
-                    color = rxColor,
-                    maxLines = 1
+                    text = TrafficRateFormatter.formatTotalBytes(proc.openTcpRxBytes + proc.openTcpTxBytes),
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false
                 )
+            } else {
                 Text(
-                    text = "↑ ${TrafficRateFormatter.formatSpeed(proc.txBytesPerSec)}",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontWeight = FontWeight.SemiBold,
-                        fontFeatureSettings = "tnum"
-                    ),
-                    color = txColor,
-                    maxLines = 1
+                    text = "--",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.outline,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
-        } else if (proc.openTcpRxBytes > 0L || proc.openTcpTxBytes > 0L) {
-            Text(
-                text = TrafficRateFormatter.formatTotalBytes(proc.openTcpRxBytes + proc.openTcpTxBytes),
-                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1
-            )
         }
 
         Icon(
@@ -1024,7 +1378,7 @@ private fun LiveSocketConnectionRow(
             text = endpointText,
             style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
             color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
         if (conn.rxBytes > 0L || conn.txBytes > 0L) {
@@ -1049,17 +1403,31 @@ private fun LivePausePill(
     isPaused: Boolean,
     onClick: () -> Unit
 ) {
+    val bgColor by animateColorAsState(
+        targetValue = if (isPaused) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+        animationSpec = tween(200),
+        label = "live_pause_bg"
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (isPaused) {
+            MaterialTheme.colorScheme.onPrimaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        animationSpec = tween(200),
+        label = "live_pause_fg"
+    )
     Surface(
         modifier = Modifier
             .height(28.dp)
             .clip(RoundedCornerShape(9.dp))
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(9.dp),
-        color = if (isPaused) {
-            MaterialTheme.colorScheme.primaryContainer
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerHigh
-        }
+        color = bgColor
     ) {
         Box(
             modifier = Modifier.padding(horizontal = 10.dp),
@@ -1071,11 +1439,7 @@ private fun LivePausePill(
                     else R.string.traffic_live_pause_action
                 ),
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = if (isPaused) {
-                    MaterialTheme.colorScheme.onPrimaryContainer
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
+                color = contentColor,
                 maxLines = 1
             )
         }
@@ -1088,12 +1452,33 @@ internal fun LiveSpeedAreaChart(
     rxColor: Color,
     txColor: Color,
     height: Dp = 128.dp,
-    showXAxis: Boolean = true
+    showXAxis: Boolean = true,
+    isPaused: Boolean = false
 ) {
     val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
     val dashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f) }
     val rawMax = history.maxOfOrNull { maxOf(it.rxBytesPerSec, it.txBytesPerSec) } ?: 0L
     val scaleMax = rawMax.coerceAtLeast(32L * 1024L)
+    val animatedScaleMax by animateFloatAsState(
+        targetValue = scaleMax.toFloat(),
+        animationSpec = tween(360, easing = FastOutSlowInEasing),
+        label = "live_chart_scale"
+    )
+    val pulseFactor = if (!isPaused && history.isNotEmpty()) {
+        val inf = rememberInfiniteTransition(label = "live_chart_dot_pulse")
+        val f by inf.animateFloat(
+            initialValue = 1.6f,
+            targetValue = 2.4f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(1100, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "live_chart_dot_scale"
+        )
+        f
+    } else {
+        1.7f
+    }
     val yAxisWidth = 64.dp
 
     val rxLinePath = remember { Path() }
@@ -1133,13 +1518,14 @@ internal fun LiveSpeedAreaChart(
                     val stepX = w / (slots - 1).toFloat()
                     val startSlot = (slots - history.size).coerceAtLeast(0)
 
+                    val denom = animatedScaleMax.coerceAtLeast(1f)
                     val rxPts = ArrayList<Offset>(history.size)
                     val txPts = ArrayList<Offset>(history.size)
                     for (i in history.indices) {
                         val x = (startSlot + i) * stepX
                         val pt = history[i]
-                        val rxRatio = (pt.rxBytesPerSec.toFloat() / scaleMax.toFloat()).coerceIn(0f, 1f)
-                        val txRatio = (pt.txBytesPerSec.toFloat() / scaleMax.toFloat()).coerceIn(0f, 1f)
+                        val rxRatio = (pt.rxBytesPerSec.toFloat() / denom).coerceIn(0f, 1f)
+                        val txRatio = (pt.txBytesPerSec.toFloat() / denom).coerceIn(0f, 1f)
                         rxPts.add(Offset(x, h - rxRatio * plotH))
                         txPts.add(Offset(x, h - txRatio * plotH))
                     }
@@ -1192,7 +1578,7 @@ internal fun LiveSpeedAreaChart(
                     val dotRadius = 3.2.dp.toPx()
                     drawCircle(color = txColor.copy(alpha = 0.25f), radius = dotRadius * 1.7f, center = txPts.last())
                     drawCircle(color = txColor, radius = dotRadius * 0.85f, center = txPts.last())
-                    drawCircle(color = rxColor.copy(alpha = 0.25f), radius = dotRadius * 1.8f, center = rxPts.last())
+                    drawCircle(color = rxColor.copy(alpha = 0.25f), radius = dotRadius * pulseFactor, center = rxPts.last())
                     drawCircle(color = rxColor, radius = dotRadius, center = rxPts.last())
                 }
             }
