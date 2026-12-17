@@ -1,6 +1,8 @@
 package com.multiroute.ui.main
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -8,6 +10,9 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -85,27 +90,13 @@ internal fun LiveTrafficOverviewView(
 
     var physRxSec = 0L
     var physTxSec = 0L
-    var vpnRxSec = 0L
-    var vpnTxSec = 0L
-    var hsRxSec = 0L
-    var hsTxSec = 0L
     for (ch in channels) {
+        if (ch.isHotspot || ch.isVpn) continue
         val st = channelTraffic[ch.interfaceName] ?: continue
-        when {
-            ch.isHotspot -> {
-                hsRxSec += st.rxBytesPerSec
-                hsTxSec += st.txBytesPerSec
-            }
-            ch.isVpn -> {
-                vpnRxSec += st.rxBytesPerSec
-                vpnTxSec += st.txBytesPerSec
-            }
-            else -> {
-                physRxSec += st.rxBytesPerSec
-                physTxSec += st.txBytesPerSec
-            }
-        }
+        physRxSec += st.rxBytesPerSec
+        physTxSec += st.txBytesPerSec
     }
+    val physCombined = physRxSec + physTxSec
     val peakCombined = physicalSpeedHistory.maxOfOrNull { it.rxBytesPerSec + it.txBytesPerSec } ?: 0L
 
     Column(
@@ -167,22 +158,50 @@ internal fun LiveTrafficOverviewView(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.Bottom
                 ) {
-                    Text(
-                        text = TrafficRateFormatter.formatSpeed(physRxSec + physTxSec),
-                        style = MaterialTheme.typography.headlineMedium.copy(
-                            fontWeight = FontWeight.Bold,
-                            fontFeatureSettings = "tnum"
-                        ),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1
-                    )
-                    Column(horizontalAlignment = Alignment.End) {
+                    AnimatedContent(
+                        targetState = physCombined,
+                        contentKey = { TrafficRateFormatter.formatSpeed(it) },
+                        transitionSpec = {
+                            val increasing = targetState >= initialState
+                            val enter = fadeIn(tween(160)) + slideInVertically(tween(160)) {
+                                if (increasing) it / 4 else -it / 4
+                            }
+                            val exit = fadeOut(tween(130)) + slideOutVertically(tween(130)) {
+                                if (increasing) -it / 4 else it / 4
+                            }
+                            enter.togetherWith(exit).using(SizeTransform(clip = false))
+                        },
+                        label = "live_hero_total"
+                    ) { speed ->
                         Text(
-                            text = "↓ ${TrafficRateFormatter.formatSpeed(physRxSec)} · ↑ ${TrafficRateFormatter.formatSpeed(physTxSec)}",
-                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            text = TrafficRateFormatter.formatSpeed(speed),
+                            style = MaterialTheme.typography.headlineMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1
                         )
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        AnimatedContent(
+                            targetState = physRxSec to physTxSec,
+                            contentKey = { (rx, tx) ->
+                                TrafficRateFormatter.formatSpeed(rx) to TrafficRateFormatter.formatSpeed(tx)
+                            },
+                            transitionSpec = {
+                                fadeIn(tween(160)).togetherWith(fadeOut(tween(130)))
+                                    .using(SizeTransform(clip = false))
+                            },
+                            label = "live_hero_rx_tx"
+                        ) { (rx, tx) ->
+                            Text(
+                                text = "↓ ${TrafficRateFormatter.formatSpeed(rx)} · ↑ ${TrafficRateFormatter.formatSpeed(tx)}",
+                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        }
                         if (peakCombined > 0L) {
                             Text(
                                 text = stringResource(
@@ -203,20 +222,6 @@ internal fun LiveTrafficOverviewView(
                     txColor = txColor,
                     height = 128.dp
                 )
-
-                val vpnCombined = vpnRxSec + vpnTxSec
-                val hsCombined = hsRxSec + hsTxSec
-                if (vpnCombined > 0L || hsCombined > 0L) {
-                    Text(
-                        text = stringResource(
-                            R.string.traffic_live_virtual_rate,
-                            TrafficRateFormatter.formatSpeed(vpnCombined),
-                            TrafficRateFormatter.formatSpeed(hsCombined)
-                        ),
-                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                        color = MaterialTheme.colorScheme.outline
-                    )
-                }
             }
         }
 

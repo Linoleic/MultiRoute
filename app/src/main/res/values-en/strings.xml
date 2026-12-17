@@ -1704,7 +1704,6 @@
     <string name="traffic_live_axis_60s">60s ago</string>
     <string name="traffic_live_axis_30s">30s ago</string>
     <string name="traffic_live_axis_now">Now</string>
-    <string name="traffic_live_virtual_rate">Virtual: VPN %1$s · Hotspot %2$s</string>
     <string name="traffic_live_active_channels">Live channel rates</string>
     <string name="traffic_live_top_processes">Active processes</string>
     <string name="traffic_live_no_processes">No active network sockets right now</string>

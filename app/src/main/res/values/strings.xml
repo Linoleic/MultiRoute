@@ -1699,7 +1699,6 @@
     <string name="traffic_live_axis_60s">60s 前</string>
     <string name="traffic_live_axis_30s">30s 前</string>
     <string name="traffic_live_axis_now">现在</string>
-    <string name="traffic_live_virtual_rate">隧道/热点：VPN %1$s · 热点 %2$s</string>
     <string name="traffic_live_active_channels">实时通道速率</string>
     <string name="traffic_live_top_processes">活跃网络进程</string>
     <string name="traffic_live_no_processes">当前暂无活跃网络连接</string>

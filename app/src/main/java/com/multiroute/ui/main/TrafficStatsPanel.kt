@@ -272,7 +272,7 @@ internal fun TrafficStatsTab(
     val channelTraffic by viewModel.channelTraffic.collectAsState()
     val liveProcessSnapshot by viewModel.liveProcessSnapshot.collectAsState()
 
-    var isRealtimeMode by rememberSaveable { mutableStateOf(false) }
+    var isRealtimeMode by rememberSaveable { mutableStateOf(true) }
     var isRealtimePaused by rememberSaveable { mutableStateOf(false) }
     var subView by rememberSaveable { mutableStateOf(TrafficSubView.OVERVIEW) }
     var inspectedChannelKey by rememberSaveable { mutableStateOf<String?>(null) }
@@ -338,13 +338,13 @@ internal fun TrafficStatsTab(
                 .padding(horizontal = RoutingDimensions.contentPadding),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Animated 5-slot sliding-pill time-range switcher (Realtime | Today | 7d | Cycle | 30d)
+            // Animated 5-slot sliding-pill time-range switcher (Realtime | Today | 7d | 30d | Cycle)
             val timeOptions = listOf(
                 null to R.string.traffic_range_realtime,
                 TrafficTimeRange.TODAY to R.string.traffic_range_today,
                 TrafficTimeRange.DAYS_7 to R.string.traffic_range_7d_short,
-                TrafficTimeRange.BILLING_CYCLE to R.string.traffic_range_billing_short,
-                TrafficTimeRange.DAYS_30 to R.string.traffic_range_30d_short
+                TrafficTimeRange.DAYS_30 to R.string.traffic_range_30d_short,
+                TrafficTimeRange.BILLING_CYCLE to R.string.traffic_range_billing_short
             )
             AnimatedTimeRangeBar(
                 options = timeOptions,
@@ -817,6 +817,14 @@ private fun OverviewSubView(
     }
 }
 
+private fun TrafficTimeRange.displayOrder(): Int = when (this) {
+    TrafficTimeRange.TODAY -> 0
+    TrafficTimeRange.DAYS_7 -> 1
+    TrafficTimeRange.DAYS_30 -> 2
+    TrafficTimeRange.BILLING_CYCLE -> 3
+    TrafficTimeRange.ALL -> 4
+}
+
 @Composable
 private fun ChannelsSubView(
     dashboard: TrafficDashboardSnapshot,
@@ -827,7 +835,7 @@ private fun ChannelsSubView(
         targetState = dashboard.range,
         modifier = Modifier.fillMaxSize(),
         transitionSpec = {
-            val forward = targetState.ordinal > initialState.ordinal
+            val forward = targetState.displayOrder() > initialState.displayOrder()
             val enter = slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) {
                 if (forward) it / 16 else -it / 16
             } + fadeIn(tween(200))
