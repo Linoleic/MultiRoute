@@ -9,6 +9,9 @@ import androidx.lifecycle.viewModelScope
 import com.multiroute.data.ConfigTransfer
 import com.multiroute.data.RouteConfigProvider
 import com.multiroute.data.RuleTarget
+import com.multiroute.data.TrafficAppDescriptor
+import com.multiroute.data.TrafficDashboardSnapshot
+import com.multiroute.data.TrafficFusionRepository
 import com.multiroute.data.TrafficHistoryStore
 import com.multiroute.data.TrafficHistorySummary
 import com.multiroute.data.TrafficSnapshotCollector
@@ -87,6 +90,9 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
 
     private val _isRefreshingTrafficHistory = MutableStateFlow(false)
     val isRefreshingTrafficHistory: StateFlow<Boolean> = _isRefreshingTrafficHistory.asStateFlow()
+
+    private val _trafficDashboard = MutableStateFlow(TrafficDashboardSnapshot())
+    val trafficDashboard: StateFlow<TrafficDashboardSnapshot> = _trafficDashboard.asStateFlow()
 
     internal val proxyUpstream = ProxyUpstreamController(application, viewModelScope, { _uiState.value.channels }) {
         refreshTransparentProxyDiagnostics(force = true)
@@ -271,6 +277,30 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         return map
     }
 
+    private fun buildAppDescriptorsMap(): Map<Int, TrafficAppDescriptor> {
+        val map = LinkedHashMap<Int, TrafficAppDescriptor>()
+        for (app in _uiState.value.routing.baseApps) {
+            if (RouteRuleBuilder.isValidUid(app.uid)) {
+                map.putIfAbsent(app.uid, TrafficAppDescriptor(appKey = app.ruleKey, uid = app.uid, label = app.appName))
+            }
+        }
+        return map
+    }
+
+    private suspend fun loadTrafficDashboardLocked(range: TrafficTimeRange): TrafficDashboardSnapshot {
+        val app = getApplication<Application>()
+        val state = _uiState.value
+        val clients = hotspotController.state.value.clientTraffic.values.toList()
+        return TrafficFusionRepository.loadDashboard(
+            context = app,
+            range = range,
+            liveChannels = state.channels,
+            appDescriptorsByUid = buildAppDescriptorsMap(),
+            liveAppStats = _appTrafficStats.value,
+            hotspotClients = clients
+        )
+    }
+
     fun setTrafficTimeRange(range: TrafficTimeRange) {
         _trafficTimeRange.value = range
         viewModelScope.launch {
@@ -278,6 +308,7 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
                 TrafficHistoryStore.querySummary(getApplication(), range)
             }
             _trafficHistorySummary.value = summary
+            _trafficDashboard.value = loadTrafficDashboardLocked(range)
         }
     }
 
@@ -305,6 +336,7 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
                 _trafficHistorySummary.value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     TrafficHistoryStore.querySummary(app, range)
                 }
+                _trafficDashboard.value = loadTrafficDashboardLocked(range)
             } finally {
                 _isRefreshingTrafficHistory.value = false
             }
@@ -321,9 +353,11 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
             } else {
                 emptyMap()
             }
+            val range = _trafficTimeRange.value
             _trafficHistorySummary.value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                TrafficHistoryStore.querySummary(app, _trafficTimeRange.value)
+                TrafficHistoryStore.querySummary(app, range)
             }
+            _trafficDashboard.value = loadTrafficDashboardLocked(range)
             _uiState.update {
                 it.copy(snackBarMessage = app.getString(com.multiroute.R.string.traffic_history_cleared))
             }
@@ -344,10 +378,11 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
                 navigation = it.navigation.copy(
                     selectedTab = 2,
                     requestedNetworkTool = null,
-                    networkToolReturnTab = 1
+                    networkToolReturnTab = null
                 )
             )
         }
+        refreshTrafficHistory(captureNow = true)
     }
     fun probeChannelsHealthNow() = envDelegate.probeChannelsHealthNow()
     fun probeSingleChannelHealth(channel: NetworkChannel) = envDelegate.probeSingleChannelHealth(channel)
@@ -403,8 +438,9 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         }
         when (index) {
             1 -> refreshTransparentProxyDiagnostics()
-            2 -> if (_uiState.value.diagnosticInfo == null) envDelegate.refreshEnvironment()
-            3 -> envDelegate.refreshEnvironment()
+            2 -> refreshTrafficHistory(captureNow = true)
+            3 -> if (_uiState.value.diagnosticInfo == null) envDelegate.refreshEnvironment()
+            4 -> envDelegate.refreshEnvironment()
         }
     }
 
@@ -412,7 +448,7 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         _uiState.update {
             it.copy(
                 navigation = it.navigation.copy(
-                    selectedTab = 2,
+                    selectedTab = 3,
                     requestedNetworkTool = null,
                     networkToolReturnTab = returnTab
                 )
@@ -427,7 +463,7 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         _uiState.update {
             it.copy(
                 navigation = it.navigation.copy(
-                    selectedTab = 2,
+                    selectedTab = 3,
                     requestedNetworkTool = tool,
                     networkToolReturnTab = 1
                 )

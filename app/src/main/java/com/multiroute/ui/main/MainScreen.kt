@@ -92,7 +92,7 @@ fun MainScreen(
     }
 
     val tabStates = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
-    val pagerState = rememberPagerState(initialPage = uiState.selectedTab.coerceIn(0, 3)) { 4 }
+    val pagerState = rememberPagerState(initialPage = uiState.selectedTab.coerceIn(0, 4)) { 5 }
     var inToolDetail by remember { mutableStateOf(false) }
     var isWideContent by remember { mutableStateOf(false) }
     var selectedToolName by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
@@ -104,7 +104,7 @@ fun MainScreen(
     val tabScrollSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
 
     LaunchedEffect(uiState.selectedTab) {
-        val target = uiState.selectedTab.coerceIn(0, 3)
+        val target = uiState.selectedTab.coerceIn(0, 4)
         if (pagerState.currentPage != target) {
             programmaticTarget = target
             try {
@@ -186,7 +186,8 @@ fun MainScreen(
                                         when (key) {
                                             0 -> stringResource(com.multiroute.R.string.ui_apps_summary, uiState.totalAppsCount, uiState.configuredAppsCount)
                                             1 -> stringResource(com.multiroute.R.string.ui_online_ifaces, uiState.channels.size)
-                                            2 -> stringResource(com.multiroute.R.string.tools_subtitle)
+                                            2 -> stringResource(com.multiroute.R.string.stats_subtitle)
+                                            3 -> stringResource(com.multiroute.R.string.tools_subtitle)
                                             else -> stringResource(com.multiroute.R.string.settings_subtitle)
                                         }
                                     },
@@ -321,6 +322,19 @@ fun MainScreen(
                                         RuleActionsMenu(uiState, viewModel)
                                     }
                                     AnimatedVisibility(
+                                        visible = uiState.selectedTab == 2,
+                                        enter = expandHorizontally(
+                                            animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+                                            expandFrom = Alignment.End
+                                        ) + fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()),
+                                        exit = shrinkHorizontally(
+                                            animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+                                            shrinkTowards = Alignment.End
+                                        ) + fadeOut(MaterialTheme.motionScheme.fastEffectsSpec())
+                                    ) {
+                                        TrafficStatsActionsMenu(uiState, viewModel)
+                                    }
+                                    AnimatedVisibility(
                                         visible = uiState.selectedTab == 1,
                                         enter = expandHorizontally(
                                             animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
@@ -378,7 +392,7 @@ fun MainScreen(
                         state = pagerState,
                         modifier = Modifier.fillMaxSize(),
                         key = { it },
-                        userScrollEnabled = !uiState.isSelectionMode && !(pagerState.currentPage == 2 && inToolDetail),
+                        userScrollEnabled = !uiState.isSelectionMode && !(pagerState.currentPage == 3 && inToolDetail),
                         flingBehavior = PagerDefaults.flingBehavior(
                             state = pagerState,
                             snapAnimationSpec = tabScrollSpec
@@ -397,14 +411,18 @@ fun MainScreen(
                                     onShowChannelTestsChange = { showChannelTests = it },
                                     onOpenProxyGateway = {
                                         selectedToolName = PreferencePage.PROXY_UPSTREAM.name
-                                        viewModel.setSelectedTab(2)
+                                        viewModel.setSelectedTab(3)
                                     },
                                     onOpenVpnManagement = {
                                         selectedToolName = PreferencePage.VPN_MANAGEMENT.name
                                         viewModel.openToolsTabWithReturn(returnTab = 1)
                                     }
                                 )
-                                2 -> ToolsTab(
+                                2 -> TrafficStatsTab(
+                                    uiState = uiState,
+                                    viewModel = viewModel
+                                )
+                                3 -> ToolsTab(
                                     uiState = uiState,
                                     viewModel = viewModel,
                                     onNavigate = onItemClick,
@@ -412,7 +430,7 @@ fun MainScreen(
                                     controlledSelection = selectedToolName,
                                     onControlledSelectionChange = { selectedToolName = it }
                                 )
-                                3 -> SettingsTab(
+                                4 -> SettingsTab(
                                     uiState = uiState,
                                     viewModel = viewModel,
                                     onNavigate = onItemClick
@@ -448,7 +466,7 @@ fun MainScreen(
                             viewModel.closeAppSheet()
                             viewModel.proxyUpstream.requestGatewayPreview(RuleTarget(app.ruleKey, app.uid), preferredFormat)
                             selectedToolName = PreferencePage.PROXY_UPSTREAM.name
-                            viewModel.setSelectedTab(2)
+                            viewModel.setSelectedTab(3)
                         }
                         ChannelSelectBottomSheet(
                             app = app,
@@ -780,12 +798,12 @@ fun MainScreen(
                 }
             }
         }
-        val showToolOverlay = pagerState.currentPage == 2 && !isWideContent
+        val showToolOverlay = pagerState.currentPage == 3 && !isWideContent
         if (showToolOverlay || (selectedToolName != null && !isWideContent)) {
             ToolDetailOverlay(
                 uiState = uiState,
                 viewModel = viewModel,
-                selectedToolName = if (pagerState.currentPage == 2) selectedToolName else null,
+                selectedToolName = if (pagerState.currentPage == 3) selectedToolName else null,
                 onClose = {
                     selectedToolName = null
                     if (uiState.networkToolReturnTab != null) {

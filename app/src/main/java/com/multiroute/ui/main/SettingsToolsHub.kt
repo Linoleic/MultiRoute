@@ -67,7 +67,6 @@ internal enum class PreferencePage(
     HOTSPOT(R.string.hotspot_mgmt_title, R.string.hotspot_mgmt_tools_summary, R.drawable.ic_symbol_wifi_tethering),
     VPN_MANAGEMENT(R.string.vpn_mgmt_title, R.string.vpn_mgmt_tools_summary, R.drawable.ic_symbol_vpn_key),
     PROXY_UPSTREAM(R.string.proxy_upstream_title, R.string.proxy_upstream_tools_summary, R.drawable.ic_symbol_dns),
-    TRAFFIC_STATS(R.string.tools_traffic_stats_title, R.string.tools_traffic_stats_summary, R.drawable.ic_symbol_bar_chart),
     WIRELESS(R.string.adb_helper_title, R.string.tools_adb_summary, R.drawable.ic_symbol_terminal),
     LOGS(R.string.settings_logs_title, R.string.tools_logs_summary, R.drawable.ic_symbol_article)
 }
@@ -83,6 +82,7 @@ private data class MainDestination(
 private val mainDestinations = listOf(
     MainDestination(R.string.tab_routing, R.drawable.ic_symbol_grid_view, R.drawable.ic_symbol_grid_view_filled),
     MainDestination(R.string.tab_channels, R.drawable.ic_symbol_router, R.drawable.ic_symbol_router_filled),
+    MainDestination(R.string.tab_stats, R.drawable.ic_symbol_bar_chart, R.drawable.ic_symbol_bar_chart),
     MainDestination(R.string.tab_tools, R.drawable.ic_symbol_build, R.drawable.ic_symbol_build_filled),
     MainDestination(R.string.tab_settings, R.drawable.ic_symbol_settings, R.drawable.ic_symbol_settings_filled)
 )
@@ -178,7 +178,6 @@ internal fun SettingsToolsHub(
         PreferencePage.HOTSPOT,
         PreferencePage.VPN_MANAGEMENT,
         PreferencePage.PROXY_UPSTREAM,
-        PreferencePage.TRAFFIC_STATS,
         PreferencePage.WIRELESS,
         PreferencePage.LOGS
     ) else listOf(PreferencePage.NETWORK, PreferencePage.APPEARANCE, PreferencePage.BACKUP, PreferencePage.ABOUT)
@@ -302,7 +301,6 @@ internal fun ToolDetailOverlay(
         PreferencePage.HOTSPOT,
         PreferencePage.VPN_MANAGEMENT,
         PreferencePage.PROXY_UPSTREAM,
-        PreferencePage.TRAFFIC_STATS,
         PreferencePage.WIRELESS
     )
     val current = pages.firstOrNull { it.name == selectedToolName }
@@ -413,12 +411,11 @@ private fun PreferenceOverview(
     val groupBounds = remember(pages, tools) {
         if (!tools) pages.associateWith { pages.indexOf(it) to pages.size }
         else mapOf(
-            PreferencePage.CELLULAR to (0 to 6),
-            PreferencePage.DUAL_WIFI to (1 to 6),
-            PreferencePage.HOTSPOT to (2 to 6),
-            PreferencePage.VPN_MANAGEMENT to (3 to 6),
-            PreferencePage.PROXY_UPSTREAM to (4 to 6),
-            PreferencePage.TRAFFIC_STATS to (5 to 6),
+            PreferencePage.CELLULAR to (0 to 5),
+            PreferencePage.DUAL_WIFI to (1 to 5),
+            PreferencePage.HOTSPOT to (2 to 5),
+            PreferencePage.VPN_MANAGEMENT to (3 to 5),
+            PreferencePage.PROXY_UPSTREAM to (4 to 5),
             PreferencePage.WIRELESS to (0 to 2),
             PreferencePage.LOGS to (1 to 2)
         )
@@ -552,7 +549,6 @@ private fun PreferenceDetail(
                 PreferencePage.CELLULAR -> item { CellularControlCard(uiState, viewModel, observeState = false) }
                 PreferencePage.HOTSPOT -> item { HotspotManagementPanel(uiState, viewModel) }
                 PreferencePage.VPN_MANAGEMENT -> item { VpnManagementPanel(uiState, viewModel) }
-                PreferencePage.TRAFFIC_STATS -> item { TrafficStatsPanel(uiState, viewModel) }
                 PreferencePage.PROXY_UPSTREAM -> item {
     ProxyUpstreamToolPanel(
         channels = uiState.channels,

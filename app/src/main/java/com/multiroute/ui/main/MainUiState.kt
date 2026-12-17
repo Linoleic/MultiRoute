@@ -54,7 +54,7 @@ enum class TestServerDialogTab { DIRECT, VPN, PROBE_204 }
 data class NavigationUiState(
     val requestedNetworkTool: NetworkTool? = null,
     val networkToolReturnTab: Int? = null,
-    val selectedTab: Int = 0, // 0: 应用分流, 1: 网络通道, 2: 工具, 3: 设置
+    val selectedTab: Int = 0, // 0: 应用分流, 1: 网络通道, 2: 统计, 3: 工具, 4: 设置
     val selectedAppForSheet: AppItem? = null,
     val selectedChannelForDetail: NetworkChannel? = null,
     val showTestServerDialog: Boolean = false,

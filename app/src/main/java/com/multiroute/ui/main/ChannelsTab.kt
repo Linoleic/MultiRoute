@@ -58,7 +58,7 @@ import com.multiroute.util.NetworkUtils
 import com.multiroute.wifi.DualWifiManager
 import kotlinx.coroutines.flow.StateFlow
 
-private enum class ChannelViewMode { LIST, TOPOLOGY, STATS }
+private enum class ChannelViewMode { LIST, TOPOLOGY }
 
 /**
  * Tab 1: 在线通道、出口测试与未就绪通道的管理入口
@@ -375,7 +375,7 @@ fun ChannelsTab(
                                     }
                                 },
                                 modifier = Modifier.weight(1f).height(36.dp),
-                                shapes = ButtonGroupDefaults.connectedMiddleButtonShapes(),
+                                shapes = ButtonGroupDefaults.connectedTrailingButtonShapes(),
                                 colors = toggleColors,
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
                             ) {
@@ -398,46 +398,6 @@ fun ChannelsTab(
                                 onClick = {
                                     viewMode = ChannelViewMode.TOPOLOGY
                                     viewModel.refreshTransparentProxyDiagnostics()
-                                }
-                            )
-                        }
-                    )
-                    customItem(
-                        buttonGroupContent = {
-                            ToggleButton(
-                                checked = viewMode == ChannelViewMode.STATS,
-                                onCheckedChange = { checked ->
-                                    if (checked) {
-                                        viewMode = ChannelViewMode.STATS
-                                        showTopologyDetail = false
-                                        selectedTopologyNodeId = null
-                                    }
-                                },
-                                modifier = Modifier.weight(1f).height(36.dp),
-                                shapes = ButtonGroupDefaults.connectedTrailingButtonShapes(),
-                                colors = toggleColors,
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
-                            ) {
-                                Icon(
-                                    painterResource(R.drawable.ic_symbol_bar_chart),
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    stringResource(R.string.channels_stats_view),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    maxLines = 1
-                                )
-                            }
-                        },
-                        menuContent = {
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.channels_stats_view)) },
-                                onClick = {
-                                    viewMode = ChannelViewMode.STATS
-                                    showTopologyDetail = false
-                                    selectedTopologyNodeId = null
                                 }
                             )
                         }
@@ -628,22 +588,6 @@ fun ChannelsTab(
                             )
                         }
                     }
-                    }
-                    ChannelViewMode.STATS -> {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.TopCenter
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .widthIn(max = 760.dp)
-                                    .fillMaxSize()
-                                    .verticalScroll(rememberScrollState())
-                                    .padding(horizontal = RoutingDimensions.contentPadding, vertical = 8.dp)
-                            ) {
-                                TrafficStatsPanel(uiState = uiState, viewModel = viewModel)
-                            }
-                        }
                     }
                     ChannelViewMode.LIST -> {
                         ChannelListLayout(
