@@ -1583,4 +1583,6 @@
     <string name="test_server_tab_probe204">204 探测</string>
     <string name="channel_egress_endpoints_summary">直连 %1$s · 204 %2$s</string>
     <string name="channel_egress_endpoints_summary_with_vpn">直连 %1$s · VPN %2$s · 204 %3$s</string>
+    <string name="test_server_copy_url_cd">复制节点地址</string>
+    <string name="test_server_url_copied">已复制节点地址</string>
 </resources>

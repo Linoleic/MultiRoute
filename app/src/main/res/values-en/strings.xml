@@ -1588,4 +1588,6 @@
     <string name="test_server_tab_probe204">204 Probe</string>
     <string name="channel_egress_endpoints_summary">Direct %1$s · 204 %2$s</string>
     <string name="channel_egress_endpoints_summary_with_vpn">Direct %1$s · VPN %2$s · 204 %3$s</string>
+    <string name="test_server_copy_url_cd">Copy endpoint URL</string>
+    <string name="test_server_url_copied">Endpoint URL copied</string>
 </resources>

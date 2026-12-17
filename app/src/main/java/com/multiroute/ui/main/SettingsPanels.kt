@@ -2,14 +2,19 @@ package com.multiroute.ui.main
 
 import com.multiroute.ui.common.AutoSizeDialogTitle
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -1301,12 +1306,16 @@ fun ConfigBackupCard(uiState: MainUiState, viewModel: MainScreenViewModel, showT
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SelectableOptionCard(
     title: String,
     subtitle: String? = null,
     selected: Boolean,
     onClick: () -> Unit,
+    copyUrl: String? = null,
+    onCopyUrl: ((String) -> Unit)? = null,
+    isMonoSubtitle: Boolean = false,
     trailingContent: (@Composable () -> Unit)? = null,
     extraContent: (@Composable ColumnScope.() -> Unit)? = null
 ) {
@@ -1314,7 +1323,10 @@ private fun SelectableOptionCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick),
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = copyUrl?.let { url -> onCopyUrl?.let { cb -> { cb(url) } } }
+            ),
         shape = RoundedCornerShape(12.dp),
         color = if (selected) {
             MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
@@ -1338,6 +1350,23 @@ private fun SelectableOptionCard(
                     ),
                     modifier = Modifier.weight(1f)
                 )
+                if (copyUrl != null && onCopyUrl != null) {
+                    IconButton(
+                        onClick = { onCopyUrl(copyUrl) },
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_symbol_content_copy),
+                            contentDescription = stringResource(com.multiroute.R.string.test_server_copy_url_cd),
+                            modifier = Modifier.size(15.dp),
+                            tint = if (selected) {
+                                MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.72f)
+                            } else {
+                                MaterialTheme.colorScheme.outline
+                            }
+                        )
+                    }
+                }
                 if (selected) {
                     Icon(
                         painter = painterResource(R.drawable.ic_symbol_check),
@@ -1352,7 +1381,8 @@ private fun SelectableOptionCard(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall.copy(
                         fontSize = 11.5.sp,
-                        lineHeight = 15.sp
+                        lineHeight = 15.sp,
+                        fontFamily = if (isMonoSubtitle) FontFamily.Monospace else null
                     ),
                     color = if (selected) {
                         MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.78f)
@@ -1645,8 +1675,23 @@ private fun CaptivePortalSettingRow(uiState: MainUiState, viewModel: MainScreenV
                     }
                 }
 
+                fun copyCpUrl(url: String) {
+                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    cm?.setPrimaryClip(ClipData.newPlainText("MultiRoute Captive Portal", url))
+                    Toast.makeText(
+                        context,
+                        context.getString(com.multiroute.R.string.test_server_url_copied),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+
                 CaptivePortalPolicy.Preset.entries.forEach { preset ->
                     val isSelected = !customExpanded && detectedPreset == preset
+                    val presetUrl = if (preset == CaptivePortalPolicy.Preset.SYSTEM_DEFAULT) {
+                        cpState.effectiveDefaultUrl().ifBlank { null }
+                    } else {
+                        preset.httpsUrl
+                    }
                     val subtitle = if (preset == CaptivePortalPolicy.Preset.SYSTEM_DEFAULT) {
                         val defaultUrl = cpState.effectiveDefaultUrl()
                         if (defaultUrl.isNotBlank()) {
@@ -1665,6 +1710,9 @@ private fun CaptivePortalSettingRow(uiState: MainUiState, viewModel: MainScreenV
                             viewModel.applyCaptivePortalPreset(preset)
                             showCaptivePortalDialog = false
                         },
+                        copyUrl = presetUrl,
+                        onCopyUrl = ::copyCpUrl,
+                        isMonoSubtitle = preset != CaptivePortalPolicy.Preset.SYSTEM_DEFAULT,
                         trailingContent = {
                             CaptivePortalProbeBadge(
                                 result = cpProbeResults[preset.id],
@@ -1676,17 +1724,20 @@ private fun CaptivePortalSettingRow(uiState: MainUiState, viewModel: MainScreenV
                 }
 
                 val isCustomSelected = customExpanded || detectedPreset == null
+                val collapsedCustomUrl = if (!customExpanded && detectedPreset == null) {
+                    cpState.summaryUrl().ifBlank { null }
+                } else null
                 SelectableOptionCard(
                     title = stringResource(com.multiroute.R.string.settings_captive_portal_preset_custom),
                     subtitle = if (!customExpanded) {
-                        if (detectedPreset == null && cpState.summaryUrl().isNotBlank()) {
-                            cpState.summaryUrl()
-                        } else {
-                            stringResource(com.multiroute.R.string.settings_captive_portal_custom_hint)
-                        }
+                        collapsedCustomUrl
+                            ?: stringResource(com.multiroute.R.string.settings_captive_portal_custom_hint)
                     } else null,
                     selected = isCustomSelected,
                     onClick = { customExpanded = true },
+                    copyUrl = collapsedCustomUrl,
+                    onCopyUrl = ::copyCpUrl,
+                    isMonoSubtitle = collapsedCustomUrl != null,
                     trailingContent = {
                         CaptivePortalProbeBadge(
                             result = cpProbeResults["custom"],
