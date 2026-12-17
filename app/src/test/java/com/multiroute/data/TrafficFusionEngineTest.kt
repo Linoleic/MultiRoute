@@ -173,4 +173,61 @@ class TrafficFusionEngineTest {
         assertEquals("Android 系统", sysApp.label)
         assertEquals(10_000L, sysApp.totalBytes)
     }
+
+    @Test
+    fun fuse_separatesNetStatsVpnFromPhysicalTotalsWithoutDoubleCountingApps() {
+        val today = LocalDate.of(2026, 12, 17)
+        val zone = ZoneId.of("Asia/Shanghai")
+        val epoch = today.atTime(14, 0).atZone(zone).toEpochSecond()
+        val netStats = NetStatsParseResult(
+            buckets = listOf(
+                NetStatsUidBucket(
+                    uid = 10576,
+                    identity = NetStatsNetworkIdentity(NetStatsTransport.MOBILE, subId = 2, activeInterface = "rmnet_data3"),
+                    isForeground = true,
+                    startEpochSec = epoch,
+                    rxBytes = 10_000L,
+                    rxPackets = 10L,
+                    txBytes = 2_000L,
+                    txPackets = 2L
+                ),
+                NetStatsUidBucket(
+                    uid = 10576,
+                    identity = NetStatsNetworkIdentity(NetStatsTransport.VPN, activeInterface = "tun0"),
+                    isForeground = true,
+                    startEpochSec = epoch,
+                    rxBytes = 9_500L,
+                    rxPackets = 10L,
+                    txBytes = 1_800L,
+                    txPackets = 2L
+                )
+            )
+        )
+        val snapshot = TrafficFusionEngine.fuse(
+            range = TrafficTimeRange.TODAY,
+            netStats = netStats,
+            historyState = TrafficHistoryState(),
+            liveChannels = listOf(
+                TrafficLiveChannelDescriptor("sim2", "rmnet_data3", "SIM 2 · 中国电信", "cellular", simSubId = 2),
+                TrafficLiveChannelDescriptor("vpn:FlClash", "tun0", "FlClash", "vpn")
+            ),
+            appDescriptorsByUid = mapOf(10576 to TrafficAppDescriptor("com.happyelements.silverpalace", 10576, "白银之城")),
+            today = today,
+            zoneId = zone
+        )
+        // Physical total must NOT include VPN bucket
+        assertEquals(10_000L, snapshot.totalPhysicalRxBytes)
+        assertEquals(2_000L, snapshot.totalPhysicalTxBytes)
+        // Virtual VPN channel must carry the VPN bucket
+        assertEquals(9_500L, snapshot.totalVpnRxBytes)
+        assertEquals(1_800L, snapshot.totalVpnTxBytes)
+        assertEquals(1, snapshot.physicalChannels.size)
+        assertEquals(1, snapshot.virtualChannels.size)
+        assertEquals("FlClash", snapshot.virtualChannels.first().label)
+        // App total must NOT double count physical + VPN
+        val app = snapshot.apps.single()
+        assertEquals(12_000L, app.totalBytes)
+        // Physical channel should sort first in channelsForApp
+        assertEquals(ChannelCategory.PHYSICAL, app.channels.first().category)
+    }
 }

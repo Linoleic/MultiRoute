@@ -167,7 +167,8 @@ object TrafficFusionEngine {
         hotspotClients: List<HotspotClientTraffic> = emptyList(),
         today: LocalDate = LocalDate.now(),
         billingCycleStartDay: Int = 1,
-        zoneId: ZoneId = ZoneId.systemDefault()
+        zoneId: ZoneId = ZoneId.systemDefault(),
+        vpnFallbackLabel: String = "VPN"
     ): TrafficDashboardSnapshot {
         val minDate = when (range) {
             TrafficTimeRange.TODAY -> today
@@ -243,6 +244,7 @@ object TrafficFusionEngine {
                 }
                 NetStatsTransport.ETHERNET -> activeIface ?: "eth0"
                 NetStatsTransport.BLUETOOTH -> activeIface ?: "bt-pan"
+                NetStatsTransport.VPN -> "vpn:system"
                 NetStatsTransport.OTHER -> activeIface ?: "other"
             }
             val label = when (identity.transport) {
@@ -258,6 +260,7 @@ object TrafficFusionEngine {
                 }
                 NetStatsTransport.ETHERNET -> activeIface ?: "Ethernet"
                 NetStatsTransport.BLUETOOTH -> activeIface ?: "Bluetooth"
+                NetStatsTransport.VPN -> vpnFallbackLabel
                 NetStatsTransport.OTHER -> activeIface ?: "Other"
             }
             val transportType = when (identity.transport) {
@@ -265,6 +268,7 @@ object TrafficFusionEngine {
                 NetStatsTransport.MOBILE -> "cellular"
                 NetStatsTransport.ETHERNET -> "ethernet"
                 NetStatsTransport.BLUETOOTH -> "bluetooth"
+                NetStatsTransport.VPN -> "vpn"
                 NetStatsTransport.OTHER -> "other"
             }
             return ChannelInfo(
@@ -272,8 +276,33 @@ object TrafficFusionEngine {
                 interfaceName = activeIface ?: fallbackKey,
                 label = label,
                 transportType = transportType,
-                category = ChannelCategory.PHYSICAL,
+                category = if (identity.transport == NetStatsTransport.VPN) ChannelCategory.VPN else ChannelCategory.PHYSICAL,
                 simSubId = identity.subId
+            )
+        }
+
+        fun resolveVpnNetStatsChannel(identity: NetStatsNetworkIdentity): ChannelInfo {
+            val activeIface = identity.activeInterface
+                ?: netStats.activeInterfaceByIdentityKey[identity.identityKey()]
+            val liveVpns = liveChannels.filter {
+                !it.isHotspot && TrafficHistoryCodec.classifyChannel(it.key, it.interfaceName, it.transportType) == ChannelCategory.VPN
+            }
+            val singleLiveVpn = liveVpns.singleOrNull()
+            if (singleLiveVpn != null) {
+                return ChannelInfo(
+                    key = singleLiveVpn.key,
+                    interfaceName = singleLiveVpn.interfaceName,
+                    label = singleLiveVpn.label,
+                    transportType = singleLiveVpn.transportType,
+                    category = ChannelCategory.VPN
+                )
+            }
+            return ChannelInfo(
+                key = "vpn:system",
+                interfaceName = activeIface ?: "tun",
+                label = vpnFallbackLabel,
+                transportType = "vpn",
+                category = ChannelCategory.VPN
             )
         }
 
@@ -323,12 +352,41 @@ object TrafficFusionEngine {
 
         // 1. Fuse NetStats buckets if present (authoritative for physical channels & all-app RX/TX)
         val hasNetStats = netStats.buckets.isNotEmpty()
+        val hasPhysicalNetStats = netStats.buckets.any { it.identity.transport != NetStatsTransport.VPN }
+        var netStatsVpnTotal = 0L
+        if (hasNetStats) {
+            for (bucket in netStats.buckets) {
+                if (bucket.identity.transport != NetStatsTransport.VPN) continue
+                val (d, _) = trendBucketKeyForEpochSec(bucket.startEpochSec)
+                if (d < minDate || d > today) continue
+                netStatsVpnTotal += bucket.totalBytes
+            }
+        }
+        var historyVpnTotal = 0L
+        for ((dateStr, buckets) in historyState.channelDaily) {
+            val d = runCatching { LocalDate.parse(dateStr) }.getOrNull() ?: continue
+            if (d < minDate || d > today) continue
+            for ((chKey, v) in buckets) {
+                if (resolveHistoryChannel(chKey).category == ChannelCategory.VPN) {
+                    historyVpnTotal += v.totalBytes
+                }
+            }
+        }
+        val preferHistoryVpn = historyVpnTotal > 0L && historyVpnTotal * 5L >= netStatsVpnTotal
+
         if (hasNetStats) {
             for (bucket in netStats.buckets) {
                 val (d, bucketKey) = trendBucketKeyForEpochSec(bucket.startEpochSec)
                 if (d < minDate || d > today) continue
 
-                val ch = resolvePhysicalChannel(bucket.identity)
+                val isVpnBucket = bucket.identity.transport == NetStatsTransport.VPN
+                if (isVpnBucket && preferHistoryVpn) continue
+
+                val ch = if (isVpnBucket) {
+                    resolveVpnNetStatsChannel(bucket.identity)
+                } else {
+                    resolvePhysicalChannel(bucket.identity)
+                }
                 channelInfos[ch.key] = ch
                 val fg = if (bucket.isForeground) bucket.totalBytes else 0L
                 val bg = if (!bucket.isForeground) bucket.totalBytes else 0L
@@ -339,17 +397,21 @@ object TrafficFusionEngine {
                     .add(bucket.rxBytes, bucket.txBytes)
 
                 val appMeta = registerApp(bucket.uid)
-                appTotals.getOrPut(appMeta.key) { MutableRxTx() }.add(bucket.rxBytes, bucket.txBytes, fg, bg)
+                // Android NetStats migrates VPN bytes onto the physical underlay for each UID,
+                // so never add NetStats VPN bytes on top of physical appTotals.
+                if (!isVpnBucket || !hasPhysicalNetStats) {
+                    appTotals.getOrPut(appMeta.key) { MutableRxTx() }.add(bucket.rxBytes, bucket.txBytes, fg, bg)
+                    appTrendMap.getOrPut(appMeta.key) { LinkedHashMap() }
+                        .getOrPut(bucketKey) { MutableRxTx() }
+                        .add(bucket.rxBytes, bucket.txBytes)
+                }
                 matrix.getOrPut(appMeta.key) { LinkedHashMap() }
                     .getOrPut(ch.key) { MutableRxTx() }
                     .add(bucket.rxBytes, bucket.txBytes, fg, bg)
-                appTrendMap.getOrPut(appMeta.key) { LinkedHashMap() }
-                    .getOrPut(bucketKey) { MutableRxTx() }
-                    .add(bucket.rxBytes, bucket.txBytes)
             }
         }
 
-        // 2. Fuse History channels: virtual (VPN / Hotspot) always; physical only as fallback if NetStats empty
+        // 2. Fuse History channels: virtual (VPN / Hotspot); physical only as fallback if NetStats empty
         val historySummary = TrafficHistoryCodec.querySummary(
             state = historyState,
             range = range,
@@ -361,7 +423,8 @@ object TrafficFusionEngine {
             if (d < minDate || d > today) continue
             for ((chKey, v) in buckets) {
                 val ch = resolveHistoryChannel(chKey)
-                if (ch.category == ChannelCategory.PHYSICAL && hasNetStats) continue
+                if (ch.category == ChannelCategory.PHYSICAL && hasPhysicalNetStats) continue
+                if (ch.category == ChannelCategory.VPN && !preferHistoryVpn && netStatsVpnTotal > 0L) continue
                 channelInfos[ch.key] = ch
                 channelTotals.getOrPut(ch.key) { MutableRxTx() }.add(v.rxBytes, v.txBytes)
                 if (range != TrafficTimeRange.TODAY) {
@@ -379,7 +442,8 @@ object TrafficFusionEngine {
                 val twoHourKey = "${todayPrefix}T${((hour / 2) * 2).toString().padStart(2, '0')}"
                 for ((chKey, v) in buckets) {
                     val ch = resolveHistoryChannel(chKey)
-                    if (ch.category == ChannelCategory.PHYSICAL && hasNetStats) continue
+                    if (ch.category == ChannelCategory.PHYSICAL && hasPhysicalNetStats) continue
+                    if (ch.category == ChannelCategory.VPN && !preferHistoryVpn && netStatsVpnTotal > 0L) continue
                     channelTrendMap.getOrPut(ch.key) { LinkedHashMap() }
                         .getOrPut(twoHourKey) { MutableRxTx() }
                         .add(v.rxBytes, v.txBytes)
@@ -400,7 +464,8 @@ object TrafficFusionEngine {
                 )
                 for ((ifaceOrKey, v) in ifacesMap) {
                     val ch = resolveHistoryChannel(ifaceOrKey)
-                    if (ch.category == ChannelCategory.PHYSICAL && hasNetStats) continue
+                    if (ch.category == ChannelCategory.PHYSICAL && hasPhysicalNetStats) continue
+                    if (ch.category == ChannelCategory.VPN && !preferHistoryVpn && netStatsVpnTotal > 0L) continue
                     channelInfos.putIfAbsent(ch.key, ch)
                     val rx = v.rxBytes
                     val tx = if (v.txBytes > 0L || v.rxBytes > 0L) v.txBytes else v.bytes
@@ -408,7 +473,7 @@ object TrafficFusionEngine {
 
                     // NOTE: Do NOT add VPN app bytes on top of physical appTotals when NetStats already
                     // captured the physical underlay bytes for that app (otherwise app total doubles!).
-                    if (!hasNetStats || ch.category != ChannelCategory.VPN) {
+                    if (!hasPhysicalNetStats || ch.category != ChannelCategory.VPN) {
                         appTotals.getOrPut(appMeta.key) { MutableRxTx() }.add(rx, tx)
                     }
                     matrix.getOrPut(appMeta.key) { LinkedHashMap() }
@@ -526,7 +591,6 @@ object TrafficFusionEngine {
                 val denom = (if (physAppSum > 0L) physAppSum else totals.totalBytes).toDouble()
                 val channelsForApp = perChannel.entries
                     .filter { it.value.totalBytes > 0L }
-                    .sortedByDescending { it.value.totalBytes }
                     .mapNotNull { (chKey, c) ->
                         val ch = channelInfos[chKey] ?: return@mapNotNull null
                         val share = if (denom > 0.0) {
@@ -544,6 +608,10 @@ object TrafficFusionEngine {
                             sharePercent = share
                         )
                     }
+                    .sortedWith(
+                        compareBy<AppChannelUsage> { it.category != ChannelCategory.PHYSICAL }
+                            .thenByDescending { it.totalBytes }
+                    )
                 val liveVerif = if (meta.uid >= 0) liveAppStats[meta.uid]?.verification else null
                 AppUsageSummary(
                     appKey = appKey,
@@ -719,6 +787,27 @@ object TrafficFusionRepository {
                 simSubId = ch.subscriptionId,
                 isHotspot = ch.isHotspot
             )
+        }.toMutableList()
+
+        val subs = runCatching {
+            com.multiroute.cellular.CellularSubscriptions.read(context, useLastConfirmed = true)
+        }.getOrDefault(emptyList())
+        for (sub in subs) {
+            if (sub.subId <= 0 || descriptors.any { it.simSubId == sub.subId }) continue
+            val slotPart = if (sub.slot > 0) "SIM ${sub.slot}" else "SIM (sub ${sub.subId})"
+            val label = if (sub.carrier.isNotBlank()) "$slotPart · ${sub.carrier}" else slotPart
+            descriptors.add(
+                TrafficLiveChannelDescriptor(
+                    key = sub.key ?: "sim:sub:${sub.subId}",
+                    interfaceName = sub.networks.values.firstOrNull()
+                        ?: "sim${if (sub.slot > 0) sub.slot else sub.subId}",
+                    label = label,
+                    transportType = "cellular",
+                    simSlotIndex = sub.slot,
+                    simSubId = sub.subId,
+                    isHotspot = false
+                )
+            )
         }
 
         val resolvedDescriptors = LinkedHashMap(appDescriptorsByUid)
@@ -779,7 +868,8 @@ object TrafficFusionRepository {
             appDescriptorsByUid = resolvedDescriptors,
             liveAppStats = liveAppStats,
             hotspotClients = hotspotClients,
-            billingCycleStartDay = billingCycleStartDay
+            billingCycleStartDay = billingCycleStartDay,
+            vpnFallbackLabel = context.getString(R.string.traffic_cat_vpn)
         )
     }
 }

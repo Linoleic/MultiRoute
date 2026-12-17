@@ -7,6 +7,7 @@ enum class NetStatsTransport {
     MOBILE,
     ETHERNET,
     BLUETOOTH,
+    VPN,
     OTHER
 }
 
@@ -21,6 +22,7 @@ data class NetStatsNetworkIdentity(
         NetStatsTransport.MOBILE -> "mobile:$subId"
         NetStatsTransport.ETHERNET -> "eth:${activeInterface.orEmpty()}"
         NetStatsTransport.BLUETOOTH -> "bt:${activeInterface.orEmpty()}"
+        NetStatsTransport.VPN -> "vpn"
         NetStatsTransport.OTHER -> "other:${activeInterface.orEmpty()}"
     }
 }
@@ -51,7 +53,8 @@ data class NetStatsParseResult(
 object NetStatsParser {
     private val ACTIVE_IFACE_REGEX = Regex("""^\s*iface=(\S+)\s+ident=\[(.*)]\s*$""")
     private val IDENT_HEADER_REGEX = Regex("""^\s*ident=\[(.*)]\s+uid=(-?\d+)\s+set=(\S+)\s+tag=(0x[0-9a-fA-F]+|\d+)""")
-    private val TYPE_REGEX = Regex("""\btype=([A-Za-z0-9_]+)""")
+    private val TYPE_REGEX = Regex("""\btype=(-?[A-Za-z0-9_]+)""")
+    private val TRANSPORTS_REGEX = Regex("""\btransports=\{([^}]*)\}""")
     private val SUB_ID_REGEX = Regex("""\bsubId=(-?\d+)""")
     private val WIFI_KEY_REGEX = Regex("""\bwifiNetworkKey="((?:[^"\\]|\\.)*)"""")
     private val NETWORK_ID_REGEX = Regex("""\bnetworkId="((?:[^"\\]|\\.)*)"""")
@@ -83,7 +86,11 @@ object NetStatsParser {
                     val iface = activeMatch.groupValues[1]
                     val identRaw = activeMatch.groupValues[2]
                     val identity = parseIdentity(identRaw, iface)
-                    activeIfaceByKey[identity.identityKey()] = iface
+                    val key = identity.identityKey()
+                    val existing = activeIfaceByKey[key]
+                    if (existing == null || interfacePriority(iface) > interfacePriority(existing)) {
+                        activeIfaceByKey[key] = iface
+                    }
                     continue
                 }
                 if (trimmed == "UID stats:") {
@@ -153,11 +160,31 @@ object NetStatsParser {
 
     internal fun parseIdentity(identRaw: String, activeInterface: String?): NetStatsNetworkIdentity {
         val typeToken = TYPE_REGEX.find(identRaw)?.groupValues?.get(1)?.uppercase(Locale.ROOT) ?: ""
-        val transport = when (typeToken) {
-            "0", "MOBILE", "CELLULAR" -> NetStatsTransport.MOBILE
-            "1", "WIFI", "WLAN" -> NetStatsTransport.WIFI
-            "7", "BLUETOOTH" -> NetStatsTransport.BLUETOOTH
-            "9", "ETHERNET" -> NetStatsTransport.ETHERNET
+        val transportTokens = TRANSPORTS_REGEX.find(identRaw)?.groupValues?.get(1)
+            ?.split(',')
+            ?.map { it.trim().uppercase(Locale.ROOT) }
+            ?.filter { it.isNotEmpty() }
+            .orEmpty()
+
+        val transport = when {
+            typeToken == "17" || typeToken == "VPN" || transportTokens.any { it == "4" || it == "VPN" } ->
+                NetStatsTransport.VPN
+            typeToken == "0" || typeToken == "MOBILE" || typeToken == "CELLULAR" ->
+                NetStatsTransport.MOBILE
+            typeToken == "1" || typeToken == "WIFI" || typeToken == "WLAN" ->
+                NetStatsTransport.WIFI
+            typeToken == "7" || typeToken == "BLUETOOTH" ->
+                NetStatsTransport.BLUETOOTH
+            typeToken == "9" || typeToken == "ETHERNET" ->
+                NetStatsTransport.ETHERNET
+            transportTokens.any { it == "1" || it == "WIFI" } ->
+                NetStatsTransport.WIFI
+            transportTokens.any { it == "0" || it == "CELLULAR" } ->
+                NetStatsTransport.MOBILE
+            transportTokens.any { it == "3" || it == "ETHERNET" } ->
+                NetStatsTransport.ETHERNET
+            transportTokens.any { it == "2" || it == "BLUETOOTH" } ->
+                NetStatsTransport.BLUETOOTH
             else -> NetStatsTransport.OTHER
         }
 
@@ -172,6 +199,25 @@ object NetStatsParser {
             subId = subId,
             activeInterface = activeInterface
         )
+    }
+
+    private fun interfacePriority(iface: String): Int {
+        val lower = iface.lowercase(Locale.ROOT)
+        return when {
+            lower.startsWith("vt_data") ||
+                lower.startsWith("v4-") ||
+                lower.startsWith("r_rmnet") ||
+                lower.startsWith("epdg") ||
+                lower.startsWith("iwlan") -> 1
+            lower.startsWith("rmnet") ||
+                lower.startsWith("ccmni") ||
+                lower.startsWith("wlan") ||
+                lower.startsWith("eth") ||
+                lower.startsWith("tun") ||
+                lower.startsWith("ppp") ||
+                lower.startsWith("wg") -> 3
+            else -> 2
+        }
     }
 
     private fun cleanWifiSsid(raw: String?): String? {

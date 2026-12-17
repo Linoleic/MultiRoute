@@ -70,4 +70,39 @@ class NetStatsParserTest {
         assertTrue(result.buckets.isEmpty())
         assertTrue(result.activeInterfaceByIdentityKey.isEmpty())
     }
+
+    @Test
+    fun parsesVpnType17_negativeTypeTransports_andRetainsPrimaryDataInterfaceOverVtData() {
+        val lines = listOf(
+            "Active interfaces:",
+            "  iface=rmnet_data3 ident=[{type=0, subId=2, transports={0}}]",
+            "  iface=vt_data02 ident=[{type=0, subId=2, transports={}}]",
+            "  iface=tun0 ident=[{type=17, subId=-1, transports={0, 4}}]",
+            "UID stats:",
+            "  ident=[{type=17, ratType=COMBINED, subId=-1, transports={0, 4}}] uid=10327 set=FOREGROUND tag=0x0",
+            "    st=1797328800 rb=2000 rp=2 tb=500 tp=1",
+            "  ident=[{type=17, ratType=COMBINED, subId=-1, transports={4}}] uid=10327 set=DEFAULT tag=0x0",
+            "    st=1797328800 rb=300 rp=1 tb=100 tp=1",
+            "  ident=[{type=-1, ratType=COMBINED, subId=-1, transports={1}}] uid=10327 set=FOREGROUND tag=0x0",
+            "    st=1797328800 rb=800 rp=3 tb=200 tp=2",
+            "  ident=[{type=0, subId=2, transports={0}}] uid=10327 set=FOREGROUND tag=0x0",
+            "    st=1797328800 rb=4000 rp=5 tb=1000 tp=3"
+        )
+        val result = NetStatsParser.parse(lines)
+        assertEquals("rmnet_data3", result.activeInterfaceByIdentityKey["mobile:2"])
+        assertEquals(4, result.buckets.size)
+        assertEquals(NetStatsTransport.VPN, result.buckets[0].identity.transport)
+        assertEquals("vpn", result.buckets[0].identity.identityKey())
+        assertEquals(NetStatsTransport.VPN, result.buckets[1].identity.transport)
+        assertEquals(NetStatsTransport.WIFI, result.buckets[2].identity.transport)
+        assertEquals(NetStatsTransport.MOBILE, result.buckets[3].identity.transport)
+        assertEquals("rmnet_data3", result.buckets[3].identity.activeInterface)
+    }
+
+    @Test
+    fun parsesLegacyTextTypes() {
+        assertEquals(NetStatsTransport.MOBILE, NetStatsParser.parseIdentity("type=MOBILE, subId=1", null).transport)
+        assertEquals(NetStatsTransport.WIFI, NetStatsParser.parseIdentity("type=WIFI, networkId=\"Home\"", null).transport)
+        assertEquals(NetStatsTransport.VPN, NetStatsParser.parseIdentity("type=VPN", null).transport)
+    }
 }
