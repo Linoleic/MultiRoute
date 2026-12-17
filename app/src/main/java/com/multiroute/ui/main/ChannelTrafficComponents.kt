@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -202,7 +203,8 @@ fun ChannelTrafficRateRow(
             rawBytesPerSec = rxSpeedBytes,
             hasSample = hasSample,
             tint = rxColor,
-            dense = dense
+            dense = dense,
+            modifier = Modifier.widthIn(min = if (dense) 68.dp else 76.dp)
         )
         CompactRateBadge(
             isDownload = false,
@@ -222,13 +224,15 @@ private fun CompactRateBadge(
     rawBytesPerSec: Long,
     hasSample: Boolean,
     tint: Color,
-    dense: Boolean
+    dense: Boolean,
+    modifier: Modifier = Modifier
 ) {
     val textStyle = (if (dense) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium).copy(
         fontWeight = FontWeight.Bold,
         fontFeatureSettings = "tnum"
     )
     Row(
+        modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(if (dense) 2.dp else 3.dp)
     ) {
