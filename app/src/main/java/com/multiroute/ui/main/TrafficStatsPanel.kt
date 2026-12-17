@@ -34,6 +34,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -953,6 +954,11 @@ private fun AppsSubView(
     var routedOnly by rememberSaveable { mutableStateOf(false) }
     var sortMode by rememberSaveable { mutableStateOf(AppSortMode.TOTAL) }
     var showSortMenu by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(dashboard.range, sortMode, selectedChannelFilter, routedOnly) {
+        listState.scrollToItem(0)
+    }
 
     val channelOptions = remember(dashboard) {
         (dashboard.physicalChannels + dashboard.virtualChannels).distinctBy { it.key }
@@ -1232,9 +1238,13 @@ private fun AppsSubView(
                 color = MaterialTheme.colorScheme.surfaceContainerLow
             ) {
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
                 ) {
+                    item(key = "__apps_top_anchor__") {
+                        Spacer(Modifier.height(0.dp))
+                    }
                     itemsIndexed(filteredApps, key = { _, app -> app.appKey }) { idx, app ->
                         Column(
                             modifier = Modifier.animateItem(

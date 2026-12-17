@@ -400,6 +400,7 @@
     <string name="topology_test_result">Egress %1$s</string>
     <string name="topology_legend_solid">System or rule</string>
     <string name="topology_legend_dashed">Pending or offline</string>
+    <string name="topology_legend_help_cd">Show all legend items</string>
     <string name="topology_legend_warning">Possible proxy bypass</string>
     <string name="topology_effective_filter_hint">Filtered by effective channel. Cards show base rules.</string>
     <string name="topology_action_summary">%1$s · %2$s</string>

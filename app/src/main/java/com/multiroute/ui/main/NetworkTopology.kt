@@ -26,7 +26,7 @@ internal object TopologyCanvasMetrics {
     const val COLUMN_GAP_DP = 32
     const val SIDE_PADDING_DP = 16
     const val VERTICAL_LAYER_GAP_DP = 52
-    const val VERTICAL_CARD_MIN_WIDTH_DP = 168
+    const val VERTICAL_CARD_MIN_WIDTH_DP = 150
     const val VERTICAL_CARD_GAP_DP = 10
 
     fun minWidthDp(columnCount: Int): Int =
@@ -453,6 +453,64 @@ internal fun buildNetworkTopology(
         sources.toList(), vpns + listOfNotNull(proxy), physical + offline.values, edges.toList(),
         effectiveAppTargets?.activeScenarioNames.orEmpty()
     )
+}
+
+/**
+ * Reorders `relays` and `egresses` by the barycenter (average normalized position) of their
+ * incoming connected nodes so multi-layer edges avoid unnecessary `×` crossings.
+ */
+internal fun orderTopologyLayersToMinimizeCrossings(topology: NetworkTopology): NetworkTopology {
+    if (topology.edges.isEmpty()) return topology
+    if (topology.relays.size <= 1 && topology.egresses.size <= 1) return topology
+
+    val sourcePosById = topology.sources.withIndex().associate { (idx, node) ->
+        node.id to (idx + 0.5f) / topology.sources.size.coerceAtLeast(1)
+    }
+
+    val orderedRelays = if (topology.relays.size <= 1) {
+        topology.relays
+    } else {
+        val incomingToRelay = topology.edges
+            .filter { it.from in sourcePosById }
+            .groupBy { it.to }
+        topology.relays.withIndex().sortedWith(
+            compareBy<IndexedValue<TopologyNode>>(
+                { indexed ->
+                    val refs = incomingToRelay[indexed.value.id].orEmpty()
+                        .mapNotNull { sourcePosById[it.from] }
+                    if (refs.isEmpty()) Float.MAX_VALUE else refs.average().toFloat()
+                },
+                { it.index }
+            )
+        ).map { it.value }
+    }
+
+    val upperPosById = buildMap {
+        putAll(sourcePosById)
+        orderedRelays.forEachIndexed { idx, node ->
+            put(node.id, (idx + 0.5f) / orderedRelays.size.coerceAtLeast(1))
+        }
+    }
+
+    val orderedEgresses = if (topology.egresses.size <= 1) {
+        topology.egresses
+    } else {
+        val incomingToEgress = topology.edges
+            .filter { it.from in upperPosById }
+            .groupBy { it.to }
+        topology.egresses.withIndex().sortedWith(
+            compareBy<IndexedValue<TopologyNode>>(
+                { indexed ->
+                    val refs = incomingToEgress[indexed.value.id].orEmpty()
+                        .mapNotNull { upperPosById[it.from] }
+                    if (refs.isEmpty()) Float.MAX_VALUE else refs.average().toFloat()
+                },
+                { it.index }
+            )
+        ).map { it.value }
+    }
+
+    return topology.copy(relays = orderedRelays, egresses = orderedEgresses)
 }
 
 /** Returns the selected node and all nodes/edges reachable in either direction from it. */

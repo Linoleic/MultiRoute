@@ -22,15 +22,22 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculateCentroidSize
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -39,6 +46,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -82,6 +91,7 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -177,22 +187,29 @@ internal fun NetworkTopologyView(
     onClearSelection: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    if (!topologyHasActiveNetwork(topology)) {
+    val displayTopology = remember(topology) {
+        orderTopologyLayersToMinimizeCrossings(topology)
+    }
+    if (!topologyHasActiveNetwork(displayTopology)) {
         Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text(stringResource(R.string.ui_no_active_network), style = MaterialTheme.typography.bodyMedium)
         }
         return
     }
 
-    val layers = remember(topology.sources, topology.relays, topology.egresses) {
+    val layers = remember(displayTopology.sources, displayTopology.relays, displayTopology.egresses) {
         listOf(
-            R.string.topology_sources to topology.sources,
-            R.string.topology_relays to topology.relays,
-            R.string.topology_egresses to topology.egresses
+            R.string.topology_sources to displayTopology.sources,
+            R.string.topology_relays to displayTopology.relays,
+            R.string.topology_egresses to displayTopology.egresses
         ).filter { it.second.isNotEmpty() }
     }
     val palette = rememberTopologyPalette()
-    val verticalDirectPlan = remember(topology) { planVerticalDirectEdges(topology) }
+    val verticalDirectPlan = remember(displayTopology) { planVerticalDirectEdges(displayTopology) }
+    val presentEdgeStyles = remember(displayTopology.edges) {
+        displayTopology.edges.mapTo(mutableSetOf()) { it.style }
+            .ifEmpty { setOf(TopologyEdgeStyle.SOLID) }
+    }
     val maxLayerSize = remember(layers) { layers.maxOfOrNull { it.second.size } ?: 0 }
     val colors = MaterialTheme.colorScheme
 
@@ -204,10 +221,14 @@ internal fun NetworkTopologyView(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            TopologyLegend(palette = palette, modifier = Modifier.weight(1f))
+            TopologyLegend(
+                palette = palette,
+                presentStyles = presentEdgeStyles,
+                modifier = Modifier.weight(1f)
+            )
             OrientationTogglePill(orientation = orientation, onClick = onToggleOrientation)
         }
-        if (topology.activeScenarioNames.isNotEmpty()) {
+        if (displayTopology.activeScenarioNames.isNotEmpty()) {
             FlowRow(
                 Modifier
                     .fillMaxWidth()
@@ -215,12 +236,13 @@ internal fun NetworkTopologyView(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                for (name in topology.activeScenarioNames) {
-                    Surface(shape = RoundedCornerShape(50), color = colors.secondaryContainer) {
+                for (name in displayTopology.activeScenarioNames) {
+                    Surface(shape = RoundedCornerShape(50), color = colors.primaryContainer) {
                         Text(
                             stringResource(R.string.topology_active_scenario, name),
                             Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                             style = MaterialTheme.typography.labelSmall,
+                            color = colors.onPrimaryContainer,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -252,7 +274,7 @@ internal fun NetworkTopologyView(
                     modifier = Modifier.fillMaxSize()
                 ) {
                     TopologyGraph(
-                        topology = topology,
+                        topology = displayTopology,
                         layers = layers,
                         verticalDirectPlan = verticalDirectPlan,
                         orientation = activeOrientation,
@@ -279,8 +301,8 @@ private fun OrientationTogglePill(orientation: TopologyOrientation, onClick: () 
         onClick = onClick,
         modifier = Modifier.animateContentSize(AppMotion.size),
         shape = RoundedCornerShape(50),
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+        color = MaterialTheme.colorScheme.primaryContainer,
+        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
     ) {
         AnimatedContent(
             targetState = isVertical,
@@ -361,6 +383,16 @@ private fun ZoomableTopology(
     val bottomInset = if (showViewportFab) fabClearancePx else 0
     val activeBottomInset = rememberUpdatedState(bottomInset)
 
+    fun visualCenterOffsetY(view: TopologyViewport, vpSize: IntSize, ctSize: IntSize, inset: Int): Float {
+        if (vpSize.height <= 0 || ctSize.height <= 0) return 0f
+        val extraY = (vpSize.height - inset - ctSize.height * view.scale).coerceAtLeast(0f)
+        return extraY * 0.35f
+    }
+
+    val dotGridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)
+    val baseGridSpacingPx = with(LocalDensity.current) { 22.dp.toPx() }
+    val dotRadiusPx = with(LocalDensity.current) { 1.1.dp.toPx() }
+
     fun animateViewportTo(target: TopologyViewport?) {
         if (!hasMeasured) {
             viewport.value = target
@@ -385,6 +417,32 @@ private fun ZoomableTopology(
     }
 
     Box(modifier.fillMaxSize()) {
+        Canvas(modifier = Modifier.fillMaxSize().clipToBounds()) {
+            val activePair = transitionPair
+            val view = if (activePair != null) {
+                val interp = activePair.first.lerpTo(activePair.second, transitionProgress.value)
+                interp.copy(scale = interp.scale.coerceAtLeast(0.1f))
+            } else {
+                currentViewport
+            }
+            val visY = visualCenterOffsetY(view, viewportSize, contentSize, bottomInset)
+            val step = (baseGridSpacingPx * view.scale).coerceAtLeast(10f)
+            val startX = ((view.offset.x % step) + step) % step
+            val startY = (((view.offset.y + visY) % step) + step) % step
+            var x = startX
+            while (x < size.width) {
+                var y = startY
+                while (y < size.height) {
+                    drawCircle(
+                        color = dotGridColor,
+                        radius = dotRadiusPx,
+                        center = Offset(x, y)
+                    )
+                    y += step
+                }
+                x += step
+            }
+        }
         Layout(
             content = { Box(Modifier.onSizeChanged { contentSize = it }) { content() } },
             modifier = Modifier
@@ -392,26 +450,67 @@ private fun ZoomableTopology(
                 .clipToBounds()
                 .onSizeChanged { viewportSize = it }
                 .pointerInput(Unit) {
-                    detectTransformGestures(panZoomLock = true) { centroid, pan, zoom, _ ->
-                        val activePair = transitionPair
-                        val current = if (activePair != null) {
-                            animJob?.cancel()
-                            transitionPair = null
-                            activePair.first.lerpTo(activePair.second, transitionProgress.value)
-                                .constrained(size, contentSize, activeBottomInset.value)
-                        } else {
-                            viewport.value ?: TopologyViewport.fit(size, contentSize)
-                        }
-                        val candidate = current.transformed(
-                            centroid,
-                            pan,
-                            zoom,
-                            size,
-                            contentSize,
-                            bottomInset = activeBottomInset.value
-                        )
-                        val fit = TopologyViewport.fit(size, contentSize)
-                        viewport.value = if (candidate.isCloseTo(fit)) null else candidate
+                    awaitEachGesture {
+                        var zoom = 1f
+                        var pan = Offset.Zero
+                        var pastTouchSlop = false
+                        val touchSlop = viewConfiguration.touchSlop
+                        awaitFirstDown(requireUnconsumed = false)
+                        do {
+                            val event = awaitPointerEvent()
+                            val canceled = event.changes.any { it.isConsumed }
+                            if (!canceled) {
+                                val pressedCount = event.changes.count { it.pressed }
+                                val zoomChange = event.calculateZoom()
+                                val panChange = event.calculatePan()
+
+                                val activePair = transitionPair
+                                val currentView = if (activePair != null) {
+                                    activePair.first.lerpTo(activePair.second, transitionProgress.value)
+                                        .constrained(size, contentSize, activeBottomInset.value)
+                                } else {
+                                    (viewport.value ?: TopologyViewport.fit(size, contentSize))
+                                        .constrained(size, contentSize, activeBottomInset.value)
+                                }
+                                val fitView = TopologyViewport.fit(size, contentSize)
+                                val zoomedIn = !currentView.isCloseTo(fitView) || pressedCount >= 2
+
+                                if (!pastTouchSlop && zoomedIn) {
+                                    zoom *= zoomChange
+                                    pan += panChange
+                                    val centroidSize = event.calculateCentroidSize(useCurrent = false)
+                                    val zoomMotion = kotlin.math.abs(1f - zoom) * centroidSize
+                                    val panMotion = pan.getDistance()
+                                    if (zoomMotion > touchSlop || panMotion > touchSlop) {
+                                        pastTouchSlop = true
+                                    }
+                                }
+
+                                if (pastTouchSlop && zoomedIn) {
+                                    val centroid = event.calculateCentroid(useCurrent = false)
+                                    if (zoomChange != 1f || panChange != Offset.Zero) {
+                                        if (activePair != null) {
+                                            animJob?.cancel()
+                                            transitionPair = null
+                                        }
+                                        val visY = visualCenterOffsetY(currentView, size, contentSize, activeBottomInset.value)
+                                        val adjustedCentroid = Offset(centroid.x, centroid.y - visY)
+                                        val candidate = currentView.transformed(
+                                            adjustedCentroid,
+                                            panChange,
+                                            zoomChange,
+                                            size,
+                                            contentSize,
+                                            bottomInset = activeBottomInset.value
+                                        )
+                                        viewport.value = if (candidate.isCloseTo(fitView)) null else candidate
+                                    }
+                                    event.changes.forEach {
+                                        if (it.positionChanged()) it.consume()
+                                    }
+                                }
+                            }
+                        } while (event.changes.any { it.pressed })
                     }
                 }
                 .pointerInput(Unit) {
@@ -420,9 +519,10 @@ private fun ZoomableTopology(
                         onDoubleTap = { tapOffset ->
                             val current = (viewport.value ?: TopologyViewport.fit(size, contentSize))
                                 .constrained(size, contentSize, activeBottomInset.value)
+                            val visY = visualCenterOffsetY(current, size, contentSize, activeBottomInset.value)
                             animateViewportTo(
                                 current.doubleTapTarget(
-                                    tapOffset = tapOffset,
+                                    tapOffset = Offset(tapOffset.x, tapOffset.y - visY),
                                     viewport = size,
                                     content = contentSize,
                                     bottomInset = activeBottomInset.value
@@ -446,11 +546,12 @@ private fun ZoomableTopology(
                         val fit = TopologyViewport.fit(layoutSize, graphSize)
                         (viewport.value ?: fit).constrained(layoutSize, graphSize, bottomInset = bottomInset)
                     }
+                    val visY = visualCenterOffsetY(view, layoutSize, graphSize, bottomInset)
                     transformOrigin = TransformOrigin(0f, 0f)
                     scaleX = view.scale
                     scaleY = view.scale
                     translationX = view.offset.x
-                    translationY = view.offset.y
+                    translationY = view.offset.y + visY
                 }
             }
         }
@@ -467,8 +568,8 @@ private fun ZoomableTopology(
             val fabInSpatial = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
             SmallFloatingActionButton(
                 onClick = { animateViewportTo(if (switchToActualSize) TopologyViewport() else null) },
-                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
             ) {
                 AnimatedContent(
                     targetState = switchToActualSize,
@@ -944,7 +1045,9 @@ private fun TopologyGraph(
                                 )
                             }
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(IntrinsicSize.Max),
                                 horizontalArrangement = Arrangement.spacedBy(TopologyCanvasMetrics.VERTICAL_CARD_GAP_DP.dp)
                             ) {
                                 for (node in nodes) {
@@ -959,7 +1062,7 @@ private fun TopologyGraph(
                                         testResults = testResults,
                                         selectedNodeId = selectedNodeId,
                                         onNodeClick = onNodeClick,
-                                        modifier = Modifier.weight(1f)
+                                        modifier = Modifier.weight(1f).fillMaxHeight()
                                     )
                                 }
                             }
@@ -1519,19 +1622,71 @@ internal fun topologyChannelTitle(channel: NetworkChannel): String = when (chann
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TopologyLegend(palette: TopologyPalette, modifier: Modifier = Modifier) {
-    FlowRow(
-        modifier = modifier
-            .clip(MaterialTheme.shapes.medium)
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .padding(horizontal = 8.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp)
-    ) {
-        LegendEntry(palette.solid, R.string.topology_legend_solid, dashed = false, dotDash = false)
-        LegendEntry(palette.cidr, R.string.topology_legend_cidr, dashed = false, dotDash = true)
-        LegendEntry(palette.warning, R.string.topology_legend_alert, dashed = false, dotDash = false)
-        LegendEntry(palette.dashed, R.string.topology_legend_dashed, dashed = true, dotDash = false)
+private fun TopologyLegend(
+    palette: TopologyPalette,
+    presentStyles: Set<TopologyEdgeStyle>,
+    modifier: Modifier = Modifier
+) {
+    var showAllMenu by remember { mutableStateOf(false) }
+    val allEntries = listOf(
+        Triple(TopologyEdgeStyle.SOLID, palette.solid, R.string.topology_legend_solid),
+        Triple(TopologyEdgeStyle.CIDR_PASSTHROUGH, palette.cidr, R.string.topology_legend_cidr),
+        Triple(TopologyEdgeStyle.WARNING, palette.warning, R.string.topology_legend_alert),
+        Triple(TopologyEdgeStyle.DASHED, palette.dashed, R.string.topology_legend_dashed)
+    )
+    val visibleEntries = allEntries.filter { it.first in presentStyles }
+
+    Box(modifier = modifier) {
+        Row(
+            modifier = Modifier
+                .clip(MaterialTheme.shapes.medium)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .padding(start = 8.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            FlowRow(
+                modifier = Modifier.weight(1f, fill = false),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                visibleEntries.forEach { (style, color, label) ->
+                    LegendEntry(
+                        color = color,
+                        label = label,
+                        dashed = style == TopologyEdgeStyle.DASHED,
+                        dotDash = style == TopologyEdgeStyle.CIDR_PASSTHROUGH
+                    )
+                }
+            }
+            Icon(
+                painter = painterResource(R.drawable.ic_symbol_help_filled),
+                contentDescription = stringResource(R.string.topology_legend_help_cd),
+                modifier = Modifier
+                    .size(16.dp)
+                    .clip(CircleShape)
+                    .clickable { showAllMenu = true },
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        DropdownMenu(
+            expanded = showAllMenu,
+            onDismissRequest = { showAllMenu = false }
+        ) {
+            allEntries.forEach { (style, color, label) ->
+                DropdownMenuItem(
+                    text = {
+                        LegendEntry(
+                            color = color,
+                            label = label,
+                            dashed = style == TopologyEdgeStyle.DASHED,
+                            dotDash = style == TopologyEdgeStyle.CIDR_PASSTHROUGH
+                        )
+                    },
+                    onClick = { showAllMenu = false }
+                )
+            }
+        }
     }
 }
 

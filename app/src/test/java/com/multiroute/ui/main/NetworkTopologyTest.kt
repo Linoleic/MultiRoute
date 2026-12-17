@@ -910,6 +910,27 @@ class NetworkTopologyTest {
         }
     }
 
+    @Test
+    fun orderTopologyLayersToMinimizeCrossings_alignsEgressesBelowConnectedRelays() {
+        val wlan = NetworkChannel("wlan0", "F5G", "WLAN", "wlan0", ipAddress = null)
+        val sim2 = NetworkChannel("rmnet_data3", "SIM 2", "cellular", "rmnet_data3", ipAddress = null)
+        val flclash = NetworkChannel("vpn_flclash", "FlClash", "VPN", "tun0", ipAddress = null, isVpn = true, isDefault = true, underlyingIface = "rmnet_data3")
+        val tailscale = NetworkChannel("vpn_ts", "Tailscale", "VPN", "tun1", ipAddress = null, isVpn = true, underlyingIface = "wlan0")
+
+        val topo = topology(
+            channels = listOf(wlan, sim2, flclash, tailscale),
+            apps = listOf(app(1, CHANNEL_DEFAULT), app(2, "vpn_ts")),
+            vpnUpstreams = mapOf(
+                "vpn_flclash" to VpnUpstreamSnapshot("rmnet_data3", "FlClash"),
+                "vpn_ts" to VpnUpstreamSnapshot("wlan0", "Tailscale")
+            )
+        )
+        // Before ordering: physical egresses are [wlan0, rmnet_data3] while relays are [flclash (left -> rmnet_data3), tailscale (right -> wlan0)], creating an X crossing.
+        val ordered = orderTopologyLayersToMinimizeCrossings(topo)
+        assertEquals(listOf("vpn_flclash", "vpn_ts"), ordered.relays.map { (it as TopologyNode.Vpn).channel.id })
+        assertEquals(listOf("rmnet_data3", "wlan0"), ordered.egresses.map { (it as TopologyNode.Physical).channel.id })
+    }
+
     private fun channel(iface: String) = NetworkChannel(iface, iface, "WLAN", iface, ipAddress = null)
 
     private fun app(index: Int, target: String = CHANNEL_DEFAULT) = AppItem(

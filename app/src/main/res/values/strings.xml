@@ -397,6 +397,7 @@
     <string name="topology_test_result">出口 %1$s</string>
     <string name="topology_legend_solid">系统或分流规则</string>
     <string name="topology_legend_dashed">待生效或离线</string>
+    <string name="topology_legend_help_cd">查看全部图例说明</string>
     <string name="topology_legend_warning">可能绕过代理</string>
     <string name="topology_effective_filter_hint">按生效通道筛选，卡片显示基础规则</string>
     <string name="topology_action_summary">%1$s · %2$s</string>
