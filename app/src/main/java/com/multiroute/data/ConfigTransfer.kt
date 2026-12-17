@@ -71,7 +71,8 @@ object ConfigTransfer {
         "secondaryCellularAutoStart" to RouteConfigProvider.KEY_SECONDARY_CELLULAR_AUTO_START,
         "channelHealthAutoProbe" to RouteConfigProvider.KEY_CHANNEL_HEALTH_AUTO_PROBE,
         "multiVpnEnabled" to RouteConfigProvider.KEY_MULTI_VPN_ENABLED,
-        "vpnHideEnabled" to RouteConfigProvider.KEY_VPN_HIDE_ENABLED
+        "vpnHideEnabled" to RouteConfigProvider.KEY_VPN_HIDE_ENABLED,
+        "trafficBgSnapshotEnabled" to RouteConfigProvider.KEY_TRAFFIC_BG_SNAPSHOT
     )
     private val schemes = setOf("auto", "aosp_overlay", "xiaomi_slave", "root_direct")
 
@@ -103,6 +104,7 @@ object ConfigTransfer {
         val multiVpnCidrOverrides = RouteConfigProvider.getMultiVpnCidrOverrides(context)
         val vpnHidePackages = RouteConfigProvider.getVpnHidePackages(context)
         val ipv6DisabledApps = RouteConfigProvider.getIpv6DisabledRuleKeys(context)
+        val simQuotas = RouteConfigProvider.getSimTrafficQuotas(context)
         val settingsObj = JSONObject()
             .put("dnsFollowsChannel", RouteConfigProvider.isDnsFollowsChannel(context))
             .put("keepSlaveWifiScreenOff", RouteConfigProvider.isKeepSlaveWifiScreenOff(context))
@@ -112,6 +114,7 @@ object ConfigTransfer {
             .put("secondaryCellularAutoStart", RouteConfigProvider.isSecondaryCellularAutoStartEnabled(context))
             .put("secondaryCellularPreferredMode", RouteConfigProvider.getSecondaryCellularPreferredMode(context))
             .put("channelHealthAutoProbe", RouteConfigProvider.isChannelHealthAutoProbeEnabled(context))
+            .put("trafficBgSnapshotEnabled", RouteConfigProvider.isTrafficBackgroundSnapshotEnabled(context))
             .put("multiVpnEnabled", RouteConfigProvider.isMultiVpnEnabled(context))
             .put("vpnHideEnabled", RouteConfigProvider.isVpnHideEnabled(context))
         val probeUrl = RouteConfigProvider.getFailoverProbeUrl(context)
@@ -141,6 +144,9 @@ object ConfigTransfer {
         }
         if (channelBackups.isNotEmpty()) {
             settingsObj.put("channelBackups", JSONObject(channelBackups.toSortedMap()))
+        }
+        if (simQuotas.isNotEmpty()) {
+            settingsObj.put("simTrafficQuotas", JSONObject(SimTrafficQuotaPolicy.encodeJson(simQuotas)))
         }
         root.put("settings", settingsObj)
         root.put("appearance", JSONObject()
@@ -276,6 +282,10 @@ object ConfigTransfer {
                     .filter(RouteConfigProvider::isValidRuleKey)
                     .toSortedSet()
                 values[RouteConfigProvider.KEY_IPV6_DISABLED_RULE_KEYS] = keys
+            }
+            if (s.has("simTrafficQuotas")) {
+                val parsedQuotas = SimTrafficQuotaPolicy.decodeJson(s.obj("simTrafficQuotas").toString())
+                values[RouteConfigProvider.KEY_SIM_TRAFFIC_QUOTAS] = SimTrafficQuotaPolicy.encodeJson(parsedQuotas)
             }
             ruleSettings[Section.ROUTING] = values; sections += Section.ROUTING
             if (version == 1 && s.has("manualScenarioId")) {

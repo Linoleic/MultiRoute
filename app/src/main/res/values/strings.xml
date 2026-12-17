@@ -1623,4 +1623,19 @@
     <string name="traffic_cat_hotspot">热点转发</string>
     <string name="traffic_actions_cd">统计操作</string>
     <string name="traffic_virtual_inline_summary">隧道/热点：VPN %1$s · 热点 %2$s</string>
+    <string name="traffic_quota_menu_action">账单日与 SIM 配额</string>
+    <string name="traffic_export_csv_action">导出 CSV 报告</string>
+    <string name="traffic_csv_exported">已导出流量统计 CSV</string>
+    <string name="traffic_csv_export_failed">导出 CSV 失败，请重试</string>
+    <string name="traffic_quota_dialog_title">账单周期与流量配额</string>
+    <string name="traffic_quota_dialog_desc">设置本账期起始日，并可为蜂窝 SIM 卡配置月度流量配额与视觉预警（不发通知打扰）。</string>
+    <string name="traffic_quota_default_profile">全局默认账期</string>
+    <string name="traffic_quota_start_day_label">每月账单起始日（1–31）</string>
+    <string name="traffic_quota_limit_gb_label">月度配额（GB，0 表示不限）</string>
+    <string name="traffic_quota_warn_threshold">预警阈值</string>
+    <string name="traffic_quota_saved">已保存账期与配额设置</string>
+    <string name="traffic_quota_clear">清除配额</string>
+    <string name="traffic_quota_progress">配额 %1$s / %2$s (%3$d%%)</string>
+    <string name="traffic_quota_badge_warning">即将达限</string>
+    <string name="traffic_quota_badge_exceeded">已超配额</string>
 </resources>

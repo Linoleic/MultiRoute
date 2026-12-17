@@ -516,4 +516,27 @@ class ConfigTransferTest {
         val keys = routingSettings[RouteConfigProvider.KEY_IPV6_DISABLED_RULE_KEYS] as Set<String>
         assertEquals(setOf("com.example.app", "com.tencent.mm@999"), keys)
     }
+
+    @Test
+    fun simTrafficQuotasAndTrafficBgSnapshotRoundTrip() {
+        val doc = document().put(
+            "settings",
+            JSONObject()
+                .put("trafficBgSnapshotEnabled", false)
+                .put(
+                    "simTrafficQuotas",
+                    JSONObject().put(
+                        "sim:sub:3",
+                        JSONObject().put("startDay", 15).put("quotaMb", 30720).put("warnPct", 85)
+                    )
+                )
+        )
+        val parsed = ConfigTransfer.parse(doc.toString())!!
+        val settings = parsed.rulesSettings.getValue(ConfigTransfer.Section.ROUTING)
+        assertEquals(false, settings[RouteConfigProvider.KEY_TRAFFIC_BG_SNAPSHOT])
+        val decodedQuotas = SimTrafficQuotaPolicy.decodeJson(
+            settings[RouteConfigProvider.KEY_SIM_TRAFFIC_QUOTAS] as String
+        )
+        assertEquals(SimTrafficQuota(15, 30720L, 85), decodedQuotas["sim:sub:3"])
+    }
 }

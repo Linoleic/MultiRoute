@@ -1628,4 +1628,19 @@
     <string name="traffic_cat_hotspot">Hotspot</string>
     <string name="traffic_actions_cd">Stats actions</string>
     <string name="traffic_virtual_inline_summary">Virtual: VPN %1$s · Hotspot %2$s</string>
+    <string name="traffic_quota_menu_action">Billing cycle &amp; SIM quotas</string>
+    <string name="traffic_export_csv_action">Export CSV report</string>
+    <string name="traffic_csv_exported">Traffic CSV exported</string>
+    <string name="traffic_csv_export_failed">Failed to export CSV</string>
+    <string name="traffic_quota_dialog_title">Billing Cycle &amp; Data Quotas</string>
+    <string name="traffic_quota_dialog_desc">Configure the billing cycle start day and optional monthly SIM quotas with in-card visual highlights.</string>
+    <string name="traffic_quota_default_profile">Global default</string>
+    <string name="traffic_quota_start_day_label">Billing start day (1–31)</string>
+    <string name="traffic_quota_limit_gb_label">Monthly quota (GB, 0 = unlimited)</string>
+    <string name="traffic_quota_warn_threshold">Warning threshold</string>
+    <string name="traffic_quota_saved">Billing cycle &amp; quota saved</string>
+    <string name="traffic_quota_clear">Clear quota</string>
+    <string name="traffic_quota_progress">Quota %1$s / %2$s (%3$d%%)</string>
+    <string name="traffic_quota_badge_warning">Near limit</string>
+    <string name="traffic_quota_badge_exceeded">Over quota</string>
 </resources>

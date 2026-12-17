@@ -2,6 +2,8 @@ package com.multiroute.ui.main
 
 import com.multiroute.ui.common.AutoSizeDialogTitle
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -12,6 +14,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -27,6 +30,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -35,6 +39,9 @@ import com.multiroute.R
 import com.multiroute.data.AppUsageSummary
 import com.multiroute.data.ChannelCategory
 import com.multiroute.data.ChannelUsageSummary
+import com.multiroute.data.QuotaAlertLevel
+import com.multiroute.data.SimTrafficQuota
+import com.multiroute.data.SimTrafficQuotaPolicy
 import com.multiroute.data.TrafficDashboardSnapshot
 import com.multiroute.data.TrafficTimeRange
 import com.multiroute.data.TrafficTrendPoint
@@ -63,8 +70,20 @@ internal fun TrafficStatsActionsMenu(
     viewModel: MainScreenViewModel
 ) {
     val isRefreshing by viewModel.isRefreshingTrafficHistory.collectAsState()
+    val range by viewModel.trafficTimeRange.collectAsState()
+    val dashboard by viewModel.trafficDashboard.collectAsState()
+    val simQuotas by viewModel.simTrafficQuotas.collectAsState()
     var showMenu by remember { mutableStateOf(false) }
+    var showQuotaDialog by rememberSaveable { mutableStateOf(false) }
     var showClearConfirm by rememberSaveable { mutableStateOf(false) }
+
+    val csvLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportTrafficCsvToUri(uri)
+        }
+    }
 
     Row(verticalAlignment = Alignment.CenterVertically) {
         IconButton(
@@ -88,6 +107,33 @@ internal fun TrafficStatsActionsMenu(
                 )
             }
             DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.traffic_quota_menu_action)) },
+                    leadingIcon = {
+                        Icon(
+                            painterResource(R.drawable.ic_symbol_tune),
+                            contentDescription = null
+                        )
+                    },
+                    onClick = {
+                        showMenu = false
+                        showQuotaDialog = true
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.traffic_export_csv_action)) },
+                    leadingIcon = {
+                        Icon(
+                            painterResource(R.drawable.ic_symbol_article),
+                            contentDescription = null
+                        )
+                    },
+                    onClick = {
+                        showMenu = false
+                        val stamp = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
+                        csvLauncher.launch("multiroute-traffic-${range.name.lowercase(Locale.US)}-$stamp.csv")
+                    }
+                )
                 DropdownMenuItem(
                     text = { Text(stringResource(R.string.traffic_bg_snapshot_title)) },
                     trailingIcon = {
@@ -125,6 +171,35 @@ internal fun TrafficStatsActionsMenu(
         }
     }
 
+    if (showQuotaDialog) {
+        val simOptions = remember(uiState.channels, dashboard.physicalChannels, simQuotas) {
+            val map = LinkedHashMap<String, String>()
+            uiState.channels
+                .filter { !it.isVpn && !it.isHotspot && it.transportType.equals("cellular", ignoreCase = true) }
+                .forEach { ch -> map[ch.id] = ch.cellularLabel ?: ch.shortName }
+            dashboard.physicalChannels
+                .filter { it.transportType.equals("cellular", ignoreCase = true) }
+                .forEach { ch -> map.putIfAbsent(ch.key, ch.label) }
+            simQuotas.keys
+                .filter { it != SimTrafficQuotaPolicy.DEFAULT_KEY }
+                .forEach { k -> map.putIfAbsent(k, k) }
+            map.entries.map { it.key to it.value }
+        }
+        SimQuotaConfigDialog(
+            simOptions = simOptions,
+            quotas = simQuotas,
+            onSave = { key, quota ->
+                viewModel.saveSimTrafficQuota(key, quota)
+                showQuotaDialog = false
+            },
+            onClear = { key ->
+                viewModel.clearSimTrafficQuota(key)
+                showQuotaDialog = false
+            },
+            onDismiss = { showQuotaDialog = false }
+        )
+    }
+
     if (showClearConfirm) {
         AlertDialog(
             onDismissRequest = { showClearConfirm = false },
@@ -155,6 +230,7 @@ internal fun TrafficStatsTab(
 ) {
     val range by viewModel.trafficTimeRange.collectAsState()
     val dashboard by viewModel.trafficDashboard.collectAsState()
+    val simQuotas by viewModel.simTrafficQuotas.collectAsState()
 
     var subView by rememberSaveable { mutableStateOf(TrafficSubView.OVERVIEW) }
     var inspectedChannelKey by rememberSaveable { mutableStateOf<String?>(null) }
@@ -259,6 +335,7 @@ internal fun TrafficStatsTab(
             when (subView) {
                 TrafficSubView.OVERVIEW -> OverviewSubView(
                     dashboard = dashboard,
+                    simQuotas = simQuotas,
                     installedByRuleKey = installedByRuleKey,
                     installedByUid = installedByUid,
                     onOpenChannel = { inspectedChannelKey = it },
@@ -267,6 +344,7 @@ internal fun TrafficStatsTab(
                 )
                 TrafficSubView.CHANNELS -> ChannelsSubView(
                     dashboard = dashboard,
+                    simQuotas = simQuotas,
                     onOpenChannel = { inspectedChannelKey = it }
                 )
                 TrafficSubView.APPS -> AppsSubView(
@@ -288,6 +366,7 @@ internal fun TrafficStatsTab(
     if (inspectedChannel != null) {
         ChannelDetailSheet(
             channel = inspectedChannel,
+            simQuotas = simQuotas,
             apps = dashboard.appsByChannel[inspectedChannel.key].orEmpty(),
             trend = dashboard.channelTrends[inspectedChannel.key].orEmpty(),
             hotspotClients = if (inspectedChannel.category == ChannelCategory.HOTSPOT) {
@@ -330,6 +409,7 @@ internal fun TrafficStatsTab(
 @Composable
 private fun OverviewSubView(
     dashboard: TrafficDashboardSnapshot,
+    simQuotas: Map<String, SimTrafficQuota>,
     installedByRuleKey: Map<String, com.multiroute.model.AppItem>,
     installedByUid: Map<Int, com.multiroute.model.AppItem>,
     onOpenChannel: (String) -> Unit,
@@ -511,7 +591,7 @@ private fun OverviewSubView(
                         if (idx > 0) {
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
                         }
-                        ChannelUsageRow(channel = ch, onClick = { onOpenChannel(ch.key) })
+                        ChannelUsageRow(channel = ch, simQuotas = simQuotas, onClick = { onOpenChannel(ch.key) })
                     }
                 }
             }
@@ -577,6 +657,7 @@ private fun OverviewSubView(
 @Composable
 private fun ChannelsSubView(
     dashboard: TrafficDashboardSnapshot,
+    simQuotas: Map<String, SimTrafficQuota>,
     onOpenChannel: (String) -> Unit
 ) {
     Column(
@@ -612,7 +693,7 @@ private fun ChannelsSubView(
                         if (idx > 0) {
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
                         }
-                        ChannelUsageRow(channel = ch, onClick = { onOpenChannel(ch.key) })
+                        ChannelUsageRow(channel = ch, simQuotas = simQuotas, onClick = { onOpenChannel(ch.key) })
                     }
                 }
             }
@@ -645,7 +726,7 @@ private fun ChannelsSubView(
                         if (idx > 0) {
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
                         }
-                        ChannelUsageRow(channel = ch, onClick = { onOpenChannel(ch.key) })
+                        ChannelUsageRow(channel = ch, simQuotas = simQuotas, onClick = { onOpenChannel(ch.key) })
                     }
                 }
             }
@@ -831,8 +912,16 @@ private fun AppsSubView(
 @Composable
 private fun ChannelUsageRow(
     channel: ChannelUsageSummary,
+    simQuotas: Map<String, SimTrafficQuota> = emptyMap(),
     onClick: () -> Unit
 ) {
+    val quota = if (channel.category == ChannelCategory.PHYSICAL &&
+        channel.transportType.equals("cellular", ignoreCase = true)
+    ) {
+        SimTrafficQuotaPolicy.findQuotaForChannel(simQuotas, channel.key, channel.simSubId)
+    } else null
+    val quotaEval = quota?.let { SimTrafficQuotaPolicy.evaluate(channel.totalBytes, it) }
+        ?.takeIf { it.level != QuotaAlertLevel.NONE }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -889,7 +978,184 @@ private fun ChannelUsageRow(
             style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
             color = MaterialTheme.colorScheme.outline
         )
+        if (quotaEval != null) {
+            SimQuotaProgressBanner(eval = quotaEval)
+        }
     }
+}
+
+@Composable
+private fun SimQuotaProgressBanner(eval: com.multiroute.data.SimQuotaEvaluation) {
+    val barColor = when (eval.level) {
+        QuotaAlertLevel.EXCEEDED -> MaterialTheme.colorScheme.error
+        QuotaAlertLevel.WARNING -> Color(0xFFB26A00)
+        else -> MaterialTheme.colorScheme.primary
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = stringResource(
+                    R.string.traffic_quota_progress,
+                    TrafficRateFormatter.formatTotalBytes(eval.usedBytes),
+                    TrafficRateFormatter.formatTotalBytes(eval.quotaBytes),
+                    eval.usedPercent
+                ),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFeatureSettings = "tnum",
+                    fontWeight = if (eval.level != QuotaAlertLevel.NORMAL) FontWeight.SemiBold else FontWeight.Normal
+                ),
+                color = barColor
+            )
+            if (eval.level == QuotaAlertLevel.WARNING || eval.level == QuotaAlertLevel.EXCEEDED) {
+                Surface(
+                    shape = RoundedCornerShape(4.dp),
+                    color = barColor.copy(alpha = 0.14f)
+                ) {
+                    Text(
+                        text = stringResource(
+                            if (eval.level == QuotaAlertLevel.EXCEEDED) R.string.traffic_quota_badge_exceeded
+                            else R.string.traffic_quota_badge_warning
+                        ),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = barColor,
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                    )
+                }
+            }
+        }
+        LinearProgressIndicator(
+            progress = { (eval.usedPercent / 100f).coerceIn(0f, 1f) },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(4.dp)
+                .clip(RoundedCornerShape(2.dp)),
+            color = barColor,
+            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+        )
+    }
+}
+
+@Composable
+private fun SimQuotaConfigDialog(
+    simOptions: List<Pair<String, String>>,
+    quotas: Map<String, SimTrafficQuota>,
+    onSave: (String, SimTrafficQuota) -> Unit,
+    onClear: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val allTargets = remember(simOptions) {
+        listOf(SimTrafficQuotaPolicy.DEFAULT_KEY to "") + simOptions
+    }
+    var selectedKey by remember { mutableStateOf(simOptions.firstOrNull()?.first ?: SimTrafficQuotaPolicy.DEFAULT_KEY) }
+    val existing = quotas[selectedKey] ?: SimTrafficQuota()
+    var startDayInput by remember(selectedKey, quotas) { mutableStateOf(existing.billingStartDay.toString()) }
+    var quotaGbInput by remember(selectedKey, quotas) {
+        mutableStateOf(
+            if (existing.monthlyQuotaMb <= 0L) "0"
+            else String.format(Locale.US, "%.2f", existing.monthlyQuotaMb / 1024.0).trimEnd('0').trimEnd('.')
+        )
+    }
+    var warnPercent by remember(selectedKey, quotas) { mutableStateOf(existing.warnPercent) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { AutoSizeDialogTitle(stringResource(R.string.traffic_quota_dialog_title)) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.traffic_quota_dialog_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    allTargets.forEach { (key, label) ->
+                        val chipLabel = if (key == SimTrafficQuotaPolicy.DEFAULT_KEY) {
+                            stringResource(R.string.traffic_quota_default_profile)
+                        } else label
+                        FilterChip(
+                            selected = selectedKey == key,
+                            onClick = { selectedKey = key },
+                            label = { Text(chipLabel, maxLines = 1) }
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = startDayInput,
+                    onValueChange = { v -> startDayInput = v.filter { it.isDigit() }.take(2) },
+                    label = { Text(stringResource(R.string.traffic_quota_start_day_label)) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (selectedKey != SimTrafficQuotaPolicy.DEFAULT_KEY) {
+                    OutlinedTextField(
+                        value = quotaGbInput,
+                        onValueChange = { v -> quotaGbInput = v.filter { it.isDigit() || it == '.' }.take(8) },
+                        label = { Text(stringResource(R.string.traffic_quota_limit_gb_label)) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        text = stringResource(R.string.traffic_quota_warn_threshold),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(70, 80, 90).forEach { pct ->
+                            FilterChip(
+                                selected = warnPercent == pct,
+                                onClick = { warnPercent = pct },
+                                label = { Text("${pct}%") }
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val day = (startDayInput.toIntOrNull() ?: 1).coerceIn(1, 31)
+                    val mb = if (selectedKey == SimTrafficQuotaPolicy.DEFAULT_KEY) {
+                        0L
+                    } else {
+                        ((quotaGbInput.toDoubleOrNull() ?: 0.0) * 1024.0).toLong().coerceAtLeast(0L)
+                    }
+                    onSave(selectedKey, SimTrafficQuota(day, mb, warnPercent))
+                }
+            ) {
+                Text(stringResource(R.string.ui_save_apply))
+            }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (quotas.containsKey(selectedKey)) {
+                    TextButton(onClick = { onClear(selectedKey) }) {
+                        Text(stringResource(R.string.traffic_quota_clear), color = MaterialTheme.colorScheme.error)
+                    }
+                }
+                TextButton(onClick = onDismiss) {
+                    Text(stringResource(R.string.ui_cancel))
+                }
+            }
+        }
+    )
 }
 
 @Composable
@@ -975,6 +1241,7 @@ private fun AppUsageRow(
 @Composable
 private fun ChannelDetailSheet(
     channel: ChannelUsageSummary,
+    simQuotas: Map<String, SimTrafficQuota>,
     apps: List<com.multiroute.data.ChannelAppUsage>,
     trend: List<TrafficTrendPoint>,
     hotspotClients: List<com.multiroute.hotspot.HotspotClientTraffic>,
@@ -1056,6 +1323,17 @@ private fun ChannelDetailSheet(
 
             if (trend.any { it.totalBytes > 0L }) {
                 InteractiveTrendBarChart(points = trend)
+            }
+
+            if (channel.category == ChannelCategory.PHYSICAL &&
+                channel.transportType.equals("cellular", ignoreCase = true)
+            ) {
+                val quota = SimTrafficQuotaPolicy.findQuotaForChannel(simQuotas, channel.key, channel.simSubId)
+                val eval = quota?.let { SimTrafficQuotaPolicy.evaluate(channel.totalBytes, it) }
+                    ?.takeIf { it.level != QuotaAlertLevel.NONE }
+                if (eval != null) {
+                    SimQuotaProgressBanner(eval = eval)
+                }
             }
 
             if (hotspotClients.isNotEmpty()) {

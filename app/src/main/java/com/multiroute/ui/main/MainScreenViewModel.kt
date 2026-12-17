@@ -9,7 +9,10 @@ import androidx.lifecycle.viewModelScope
 import com.multiroute.data.ConfigTransfer
 import com.multiroute.data.RouteConfigProvider
 import com.multiroute.data.RuleTarget
+import com.multiroute.data.SimTrafficQuota
+import com.multiroute.data.SimTrafficQuotaPolicy
 import com.multiroute.data.TrafficAppDescriptor
+import com.multiroute.data.TrafficCsvExporter
 import com.multiroute.data.TrafficDashboardSnapshot
 import com.multiroute.data.TrafficFusionRepository
 import com.multiroute.data.TrafficHistoryStore
@@ -94,6 +97,9 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     private val _trafficDashboard = MutableStateFlow(TrafficDashboardSnapshot())
     val trafficDashboard: StateFlow<TrafficDashboardSnapshot> = _trafficDashboard.asStateFlow()
 
+    private val _simTrafficQuotas = MutableStateFlow(RouteConfigProvider.getSimTrafficQuotas(application))
+    val simTrafficQuotas: StateFlow<Map<String, SimTrafficQuota>> = _simTrafficQuotas.asStateFlow()
+
     internal val proxyUpstream = ProxyUpstreamController(application, viewModelScope, { _uiState.value.channels }) {
         refreshTransparentProxyDiagnostics(force = true)
     }
@@ -151,6 +157,11 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
                 envDelegate.reloadCellularPreferences()
                 envDelegate.refreshEnvironment()
                 hotspotController.refresh(includeConfig = false)
+                val app = getApplication<Application>()
+                _simTrafficQuotas.value = RouteConfigProvider.getSimTrafficQuotas(app)
+                val bgSnapshotEnabled = RouteConfigProvider.isTrafficBackgroundSnapshotEnabled(app)
+                _uiState.update { it.copy(env = it.env.copy(isTrafficBackgroundSnapshotEnabled = bgSnapshotEnabled)) }
+                TrafficSnapshotScheduler.syncSchedule(app)
             }
         )
     }
@@ -291,14 +302,66 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         val app = getApplication<Application>()
         val state = _uiState.value
         val clients = hotspotController.state.value.clientTraffic.values.toList()
+        val billingStartDay = SimTrafficQuotaPolicy.effectiveBillingStartDay(_simTrafficQuotas.value)
         return TrafficFusionRepository.loadDashboard(
             context = app,
             range = range,
             liveChannels = state.channels,
             appDescriptorsByUid = buildAppDescriptorsMap(),
             liveAppStats = _appTrafficStats.value,
-            hotspotClients = clients
+            hotspotClients = clients,
+            billingCycleStartDay = billingStartDay
         )
+    }
+
+    fun saveSimTrafficQuota(key: String, quota: SimTrafficQuota) {
+        val app = getApplication<Application>()
+        val updated = LinkedHashMap(_simTrafficQuotas.value).apply {
+            put(key, SimTrafficQuotaPolicy.sanitizeQuota(quota))
+        }
+        RouteConfigProvider.setSimTrafficQuotas(app, updated)
+        _simTrafficQuotas.value = updated
+        viewModelScope.launch {
+            _trafficDashboard.value = loadTrafficDashboardLocked(_trafficTimeRange.value)
+            _uiState.update {
+                it.copy(snackBarMessage = app.getString(com.multiroute.R.string.traffic_quota_saved))
+            }
+        }
+    }
+
+    fun clearSimTrafficQuota(key: String) {
+        val app = getApplication<Application>()
+        val updated = LinkedHashMap(_simTrafficQuotas.value).apply { remove(key) }
+        RouteConfigProvider.setSimTrafficQuotas(app, updated)
+        _simTrafficQuotas.value = updated
+        viewModelScope.launch {
+            _trafficDashboard.value = loadTrafficDashboardLocked(_trafficTimeRange.value)
+            _uiState.update {
+                it.copy(snackBarMessage = app.getString(com.multiroute.R.string.traffic_quota_saved))
+            }
+        }
+    }
+
+    fun exportTrafficCsvToUri(uri: Uri) {
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val csv = TrafficCsvExporter.export(_trafficDashboard.value)
+            val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    app.contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(csv.toByteArray(Charsets.UTF_8))
+                    } ?: error("openOutputStream returned null")
+                }.isSuccess
+            }
+            _uiState.update {
+                it.copy(
+                    snackBarMessage = app.getString(
+                        if (ok) com.multiroute.R.string.traffic_csv_exported
+                        else com.multiroute.R.string.traffic_csv_export_failed
+                    )
+                )
+            }
+        }
     }
 
     fun setTrafficTimeRange(range: TrafficTimeRange) {
