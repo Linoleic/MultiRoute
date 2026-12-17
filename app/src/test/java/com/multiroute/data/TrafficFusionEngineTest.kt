@@ -230,4 +230,16 @@ class TrafficFusionEngineTest {
         // Physical channel should sort first in channelsForApp
         assertEquals(ChannelCategory.PHYSICAL, app.channels.first().category)
     }
+
+    @Test
+    fun selectTrendAxisIndices_keepsSparseAnchorsWithoutClipping() {
+        assertEquals(emptyList<Int>(), com.multiroute.ui.main.selectTrendAxisIndices(0))
+        assertEquals(listOf(0), com.multiroute.ui.main.selectTrendAxisIndices(1))
+        assertEquals(listOf(0, 1, 2, 3, 4, 5, 6), com.multiroute.ui.main.selectTrendAxisIndices(7))
+        assertEquals(listOf(0, 3, 6, 9, 11), com.multiroute.ui.main.selectTrendAxisIndices(12))
+        val d30 = com.multiroute.ui.main.selectTrendAxisIndices(30)
+        assertTrue(d30.size <= 5)
+        assertEquals(0, d30.first())
+        assertEquals(29, d30.last())
+    }
 }

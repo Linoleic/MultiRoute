@@ -1595,8 +1595,6 @@
     <string name="traffic_physical_channels_section">物理通道</string>
     <string name="traffic_virtual_channels_section">VPN 隧道与热点转发</string>
     <string name="traffic_virtual_carry_note">经由物理通道承载，不计入上方物理总计</string>
-    <string name="traffic_source_fusion">数据源：系统 eBPF + 内核双向统计</string>
-    <string name="traffic_source_local">数据源：本地网卡与内核统计</string>
     <string name="traffic_trend_today">今日分时趋势</string>
     <string name="traffic_trend_7d">近 7 天趋势</string>
     <string name="traffic_trend_billing">本账期趋势</string>
@@ -1684,4 +1682,9 @@
     <string name="traffic_uid_attr_note_fixed">说明：历史流量由 Android 内核按 UID 聚合，该 UID 在系统架构中固定归属上述组件。</string>
     <string name="traffic_uid_attr_note_shared">说明：历史流量由 Android 内核按 UID 聚合，无法拆回单个历史进程；上述信息仅为系统静态定义与常见示例，不代表本次流量的实际归因。</string>
     <string name="traffic_shared_uid_label">%1$s 等 %2$d 个应用</string>
+    <string name="traffic_selected_slot_label">%1$s 时段</string>
+    <string name="traffic_filter_all_short">全部</string>
+    <string name="traffic_filter_routed_short">已分流</string>
+    <string name="traffic_search_cd">搜索应用</string>
+    <string name="traffic_sort_cd">排序方式</string>
 </resources>

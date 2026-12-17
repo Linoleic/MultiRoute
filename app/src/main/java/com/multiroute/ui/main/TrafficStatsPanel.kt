@@ -4,9 +4,12 @@ import com.multiroute.ui.common.AutoSizeDialogTitle
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -14,6 +17,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -26,6 +30,9 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -33,6 +40,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.multiroute.R
@@ -425,6 +433,8 @@ private fun OverviewSubView(
     onOpenApp: (String) -> Unit,
     onSwitchView: (TrafficSubView) -> Unit
 ) {
+    var selectedTrendIdx by remember(dashboard.overallTrend) { mutableStateOf<Int?>(null) }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -432,7 +442,7 @@ private fun OverviewSubView(
             .padding(bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 1. Physical totals card
+        // 1. Unified Hero card: totals + dashed-grid trend chart
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = MaterialTheme.shapes.large,
@@ -442,50 +452,78 @@ private fun OverviewSubView(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                val selectedPoint = selectedTrendIdx?.let { dashboard.overallTrend.getOrNull(it) }
+                val displayTotal = selectedPoint?.totalBytes ?: dashboard.totalPhysicalBytes
+                val displayRx = selectedPoint?.rxBytes ?: dashboard.totalPhysicalRxBytes
+                val displayTx = selectedPoint?.txBytes ?: dashboard.totalPhysicalTxBytes
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = stringResource(R.string.traffic_overview_title),
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    if (dashboard.lastRecordedAtMs > 0L) {
-                        val timeText = remember(dashboard.lastRecordedAtMs) {
-                            SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
-                                .format(Date(dashboard.lastRecordedAtMs))
+                        text = if (selectedPoint != null) {
+                            stringResource(R.string.traffic_selected_slot_label, selectedPoint.label)
+                        } else {
+                            stringResource(R.string.traffic_physical_total)
+                        },
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = if (selectedPoint != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = if (selectedPoint != null) {
+                            Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { selectedTrendIdx = null }
+                        } else {
+                            Modifier
                         }
-                        Text(
-                            text = stringResource(R.string.traffic_last_updated, timeText),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.outline
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ChartLegendDot(
+                            color = MaterialTheme.colorScheme.primary,
+                            label = stringResource(R.string.traffic_download_short)
+                        )
+                        ChartLegendDot(
+                            color = MaterialTheme.colorScheme.tertiary,
+                            label = stringResource(R.string.traffic_upload_short)
                         )
                     }
                 }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Bottom
                 ) {
-                    TrafficStatMetricBox(
-                        label = stringResource(R.string.traffic_download_short),
-                        value = TrafficRateFormatter.formatTotalBytes(dashboard.totalPhysicalRxBytes),
-                        accent = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.weight(1f)
+                    Text(
+                        text = TrafficRateFormatter.formatTotalBytes(displayTotal),
+                        style = MaterialTheme.typography.headlineMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1
                     )
-                    TrafficStatMetricBox(
-                        label = stringResource(R.string.traffic_upload_short),
-                        value = TrafficRateFormatter.formatTotalBytes(dashboard.totalPhysicalTxBytes),
-                        accent = MaterialTheme.colorScheme.tertiary,
-                        modifier = Modifier.weight(1f)
+                    Text(
+                        text = "↓ ${TrafficRateFormatter.formatTotalBytes(displayRx)} · ↑ ${TrafficRateFormatter.formatTotalBytes(displayTx)}",
+                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(bottom = 3.dp)
                     )
-                    TrafficStatMetricBox(
-                        label = stringResource(R.string.traffic_physical_total),
-                        value = TrafficRateFormatter.formatTotalBytes(dashboard.totalPhysicalBytes),
-                        accent = MaterialTheme.colorScheme.secondary,
-                        modifier = Modifier.weight(1f)
+                }
+
+                if (dashboard.overallTrend.isNotEmpty()) {
+                    InteractiveTrendBarChart(
+                        points = dashboard.overallTrend,
+                        selectedIdx = selectedTrendIdx,
+                        onSelectIdx = { selectedTrendIdx = it },
+                        showInlineHeaderReadout = false,
+                        chartHeight = 124.dp
                     )
                 }
 
@@ -499,59 +537,8 @@ private fun OverviewSubView(
                             TrafficRateFormatter.formatTotalBytes(hsTotal)
                         ),
                         style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.outline
                     )
-                }
-
-                Text(
-                    text = stringResource(
-                        if (dashboard.usedSystemNetStats) R.string.traffic_source_fusion
-                        else R.string.traffic_source_local
-                    ),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.outline
-                )
-            }
-        }
-
-        // 2. Interactive trend chart
-        if (dashboard.overallTrend.isNotEmpty()) {
-            val trendTitleRes = when (dashboard.range) {
-                TrafficTimeRange.TODAY -> R.string.traffic_trend_today
-                TrafficTimeRange.DAYS_7 -> R.string.traffic_trend_7d
-                TrafficTimeRange.BILLING_CYCLE -> R.string.traffic_trend_billing
-                TrafficTimeRange.DAYS_30, TrafficTimeRange.ALL -> R.string.traffic_trend_30d
-            }
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = MaterialTheme.shapes.large,
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    val peakBytes = dashboard.overallTrend.maxOfOrNull { it.totalBytes } ?: 0L
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = stringResource(trendTitleRes),
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Text(
-                            text = stringResource(
-                                R.string.traffic_peak_badge,
-                                TrafficRateFormatter.formatTotalBytes(peakBytes)
-                            ),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.outline
-                        )
-                    }
-                    InteractiveTrendBarChart(points = dashboard.overallTrend)
                 }
             }
         }
@@ -751,9 +738,11 @@ private fun AppsSubView(
     onOpenApp: (String) -> Unit
 ) {
     var searchQuery by rememberSaveable { mutableStateOf("") }
+    var searchExpanded by rememberSaveable { mutableStateOf(false) }
     var selectedChannelFilter by rememberSaveable { mutableStateOf<String?>(null) }
     var routedOnly by rememberSaveable { mutableStateOf(false) }
     var sortMode by rememberSaveable { mutableStateOf(AppSortMode.TOTAL) }
+    var showSortMenu by remember { mutableStateOf(false) }
 
     val channelOptions = remember(dashboard) {
         (dashboard.physicalChannels + dashboard.virtualChannels).distinctBy { it.key }
@@ -802,80 +791,200 @@ private fun AppsSubView(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        OutlinedTextField(
-            value = searchQuery,
-            onValueChange = { searchQuery = it },
-            placeholder = { Text(stringResource(R.string.traffic_search_apps_hint), maxLines = 1) },
-            leadingIcon = {
-                Icon(
-                    painter = painterResource(R.drawable.ic_symbol_search),
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
+        // Single compact toolbar row: Search icon + scrollable filter pills + sort dropdown pill
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            val searchActive = searchExpanded || searchQuery.isNotEmpty()
+            Surface(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .clickable {
+                        if (searchExpanded && searchQuery.isEmpty()) {
+                            searchExpanded = false
+                        } else {
+                            searchExpanded = !searchExpanded
+                        }
+                    },
+                shape = CircleShape,
+                color = if (searchActive) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHigh
+                }
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_symbol_search),
+                        contentDescription = stringResource(R.string.traffic_search_cd),
+                        modifier = Modifier.size(18.dp),
+                        tint = if (searchActive) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                CompactFilterPill(
+                    label = stringResource(R.string.traffic_filter_all_short),
+                    selected = selectedChannelFilter == null && !routedOnly,
+                    onClick = {
+                        selectedChannelFilter = null
+                        routedOnly = false
+                    }
                 )
-            },
-            trailingIcon = {
-                if (searchQuery.isNotEmpty()) {
-                    IconButton(onClick = { searchQuery = "" }) {
+                CompactFilterPill(
+                    label = stringResource(R.string.traffic_filter_routed_short),
+                    selected = routedOnly,
+                    onClick = { routedOnly = !routedOnly }
+                )
+                channelOptions.forEach { ch ->
+                    CompactFilterPill(
+                        label = ch.label,
+                        selected = selectedChannelFilter == ch.key,
+                        onClick = {
+                            selectedChannelFilter = if (selectedChannelFilter == ch.key) null else ch.key
+                        }
+                    )
+                }
+            }
+
+            Box {
+                val currentSortRes = when (sortMode) {
+                    AppSortMode.TOTAL -> R.string.traffic_sort_total
+                    AppSortMode.RX -> R.string.traffic_sort_rx
+                    AppSortMode.TX -> R.string.traffic_sort_tx
+                }
+                Surface(
+                    modifier = Modifier
+                        .height(32.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { showSortMenu = true },
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 10.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = stringResource(currentSortRes),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1
+                        )
                         Icon(
-                            painter = painterResource(R.drawable.ic_symbol_close),
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
+                            painter = painterResource(R.drawable.ic_symbol_arrow_drop_down),
+                            contentDescription = stringResource(R.string.traffic_sort_cd),
+                            modifier = Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
-            },
-            singleLine = true,
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        // Filter chips (All / Routed / By Channel)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            FilterChip(
-                selected = selectedChannelFilter == null && !routedOnly,
-                onClick = {
-                    selectedChannelFilter = null
-                    routedOnly = false
-                },
-                label = { Text(stringResource(R.string.traffic_filter_all_apps), maxLines = 1) }
-            )
-            FilterChip(
-                selected = routedOnly,
-                onClick = { routedOnly = !routedOnly },
-                label = { Text(stringResource(R.string.traffic_filter_routed_only), maxLines = 1) }
-            )
-            channelOptions.forEach { ch ->
-                FilterChip(
-                    selected = selectedChannelFilter == ch.key,
-                    onClick = {
-                        selectedChannelFilter = if (selectedChannelFilter == ch.key) null else ch.key
-                    },
-                    label = { Text(ch.label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                )
+                DropdownMenu(
+                    expanded = showSortMenu,
+                    onDismissRequest = { showSortMenu = false }
+                ) {
+                    listOf(
+                        AppSortMode.TOTAL to R.string.traffic_sort_total,
+                        AppSortMode.RX to R.string.traffic_sort_rx,
+                        AppSortMode.TX to R.string.traffic_sort_tx
+                    ).forEach { (mode, labelRes) ->
+                        DropdownMenuItem(
+                            text = { Text(stringResource(labelRes)) },
+                            trailingIcon = if (sortMode == mode) {
+                                {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_symbol_check),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            } else null,
+                            onClick = {
+                                sortMode = mode
+                                showSortMenu = false
+                            }
+                        )
+                    }
+                }
             }
         }
 
-        // Sort chips
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            listOf(
-                AppSortMode.TOTAL to R.string.traffic_sort_total,
-                AppSortMode.RX to R.string.traffic_sort_rx,
-                AppSortMode.TX to R.string.traffic_sort_tx
-            ).forEach { (mode, labelRes) ->
-                FilterChip(
-                    selected = sortMode == mode,
-                    onClick = { sortMode = mode },
-                    label = { Text(stringResource(labelRes), maxLines = 1) }
-                )
+        AnimatedVisibility(visible = searchExpanded || searchQuery.isNotEmpty()) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(40.dp),
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_symbol_search),
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Box(
+                        modifier = Modifier.weight(1f),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        if (searchQuery.isEmpty()) {
+                            Text(
+                                text = stringResource(R.string.traffic_search_apps_hint),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.outline,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        BasicTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                color = MaterialTheme.colorScheme.onSurface
+                            ),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            searchQuery = ""
+                            searchExpanded = false
+                        },
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_symbol_close),
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
             }
         }
 
@@ -1220,14 +1329,8 @@ private fun AppUsageRow(
                     VerificationStatusPill(state = app.verification)
                 }
             }
-            val topCh = app.channels.firstOrNull()?.channelLabel
-            val sub = if (topCh != null) {
-                "↓ ${TrafficRateFormatter.formatTotalBytes(app.rxBytes)} · ↑ ${TrafficRateFormatter.formatTotalBytes(app.txBytes)} · $topCh"
-            } else {
-                "↓ ${TrafficRateFormatter.formatTotalBytes(app.rxBytes)} · ↑ ${TrafficRateFormatter.formatTotalBytes(app.txBytes)}"
-            }
             Text(
-                text = sub,
+                text = "↓ ${TrafficRateFormatter.formatTotalBytes(app.rxBytes)} · ↑ ${TrafficRateFormatter.formatTotalBytes(app.txBytes)}",
                 style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                 color = MaterialTheme.colorScheme.outline,
                 maxLines = 1,
@@ -1742,126 +1845,264 @@ private fun TrafficStatMetricBox(
 }
 
 @Composable
-private fun InteractiveTrendBarChart(
-    points: List<TrafficTrendPoint>
+private fun CompactFilterPill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
 ) {
-    val rxColor = MaterialTheme.colorScheme.primary
-    val txColor = MaterialTheme.colorScheme.tertiary
-    val trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
-    val selectedTrackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-    val maxTotal = points.maxOfOrNull { it.totalBytes }?.coerceAtLeast(1L) ?: 1L
-    var selectedIdx by remember(points) { mutableStateOf<Int?>(null) }
-
-    val scrollable = points.size > 12
-    val scrollState = rememberScrollState()
-
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        val barRow: @Composable () -> Unit = {
-            Row(
-                modifier = if (scrollable) {
-                    Modifier.horizontalScroll(scrollState)
-                } else {
-                    Modifier.fillMaxWidth()
-                },
-                horizontalArrangement = Arrangement.spacedBy(if (scrollable) 6.dp else 4.dp),
-                verticalAlignment = Alignment.Bottom
-            ) {
-                points.forEachIndexed { idx, pt ->
-                    val isSelected = selectedIdx == idx
-                    val slotModifier = if (scrollable) {
-                        Modifier.width(34.dp)
-                    } else {
-                        Modifier.weight(1f)
-                    }
-                    Column(
-                        modifier = slotModifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(if (isSelected) selectedTrackColor else Color.Transparent)
-                            .clickable {
-                                selectedIdx = if (isSelected) null else idx
-                            }
-                            .padding(vertical = 2.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Canvas(
-                            modifier = Modifier
-                                .width(14.dp)
-                                .height(88.dp)
-                        ) {
-                            val corner = CornerRadius(4.dp.toPx(), 4.dp.toPx())
-                            drawRoundRect(
-                                color = trackColor,
-                                topLeft = Offset.Zero,
-                                size = Size(size.width, size.height),
-                                cornerRadius = corner
-                            )
-                            if (pt.totalBytes > 0L) {
-                                val totalRatio = (pt.totalBytes.toFloat() / maxTotal.toFloat()).coerceIn(0.05f, 1f)
-                                val totalHeight = size.height * totalRatio
-                                val rxRatio = pt.rxBytes.toFloat() / pt.totalBytes.toFloat()
-                                val rxHeight = totalHeight * rxRatio
-                                val txHeight = (totalHeight - rxHeight).coerceAtLeast(0f)
-                                if (txHeight > 0f) {
-                                    drawRoundRect(
-                                        color = txColor,
-                                        topLeft = Offset(0f, size.height - totalHeight),
-                                        size = Size(size.width, txHeight),
-                                        cornerRadius = corner
-                                    )
-                                }
-                                if (rxHeight > 0f) {
-                                    drawRoundRect(
-                                        color = rxColor,
-                                        topLeft = Offset(0f, size.height - rxHeight),
-                                        size = Size(size.width, rxHeight),
-                                        cornerRadius = corner
-                                    )
-                                }
-                            }
-                        }
-                        val showLabel = !scrollable || idx % 2 == 0 || isSelected
-                        Text(
-                            text = if (showLabel) pt.label else "",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 10.sp,
-                                fontFeatureSettings = "tnum"
-                            ),
-                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                            textAlign = TextAlign.Center,
-                            maxLines = 1,
-                            overflow = TextOverflow.Clip
-                        )
-                    }
-                }
-            }
+    Surface(
+        modifier = Modifier
+            .height(32.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(10.dp),
+        color = if (selected) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
         }
-        barRow()
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier.padding(horizontal = 11.dp),
+            contentAlignment = Alignment.Center
         ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                ChartLegendDot(color = rxColor, label = stringResource(R.string.traffic_download_short))
-                ChartLegendDot(color = txColor, label = stringResource(R.string.traffic_upload_short))
-            }
-            val selectedPoint = selectedIdx?.let { points.getOrNull(it) }
             Text(
-                text = if (selectedPoint != null) {
-                    "${selectedPoint.label} · ↓ ${TrafficRateFormatter.formatTotalBytes(selectedPoint.rxBytes)} · ↑ ${TrafficRateFormatter.formatTotalBytes(selectedPoint.txBytes)}"
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                ),
+                color = if (selected) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
                 } else {
-                    stringResource(R.string.traffic_tap_bar_hint)
+                    MaterialTheme.colorScheme.onSurfaceVariant
                 },
-                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                color = if (selectedPoint != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+        }
+    }
+}
+
+internal fun selectTrendAxisIndices(count: Int): List<Int> {
+    if (count <= 0) return emptyList()
+    if (count == 1) return listOf(0)
+    if (count <= 7) return (0 until count).toList()
+    if (count == 12) return listOf(0, 3, 6, 9, 11)
+    return listOf(0, count / 4, count / 2, (count * 3) / 4, count - 1).distinct()
+}
+
+@Composable
+private fun InteractiveTrendBarChart(
+    points: List<TrafficTrendPoint>,
+    selectedIdx: Int? = null,
+    onSelectIdx: ((Int?) -> Unit)? = null,
+    showInlineHeaderReadout: Boolean = true,
+    chartHeight: Dp = 124.dp
+) {
+    if (points.isEmpty()) return
+
+    val rxColor = MaterialTheme.colorScheme.primary
+    val txColor = MaterialTheme.colorScheme.tertiary
+    val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+    val guideColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+    val selectedBgColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
+    val maxTotal = points.maxOfOrNull { it.totalBytes }?.coerceAtLeast(1L) ?: 1L
+
+    var internalSelectedIdx by remember(points) { mutableStateOf<Int?>(null) }
+    val activeIdx = if (onSelectIdx != null) selectedIdx else internalSelectedIdx
+    val setActiveIdx: (Int?) -> Unit = onSelectIdx ?: { internalSelectedIdx = it }
+    val currentActiveIdx by rememberUpdatedState(activeIdx)
+    val currentSetActiveIdx by rememberUpdatedState(setActiveIdx)
+
+    val yAxisWidth = 58.dp
+    val dashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (showInlineHeaderReadout) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ChartLegendDot(color = rxColor, label = stringResource(R.string.traffic_download_short))
+                    ChartLegendDot(color = txColor, label = stringResource(R.string.traffic_upload_short))
+                }
+                val selectedPoint = activeIdx?.let { points.getOrNull(it) }
+                Text(
+                    text = if (selectedPoint != null) {
+                        "${selectedPoint.label} · ↓ ${TrafficRateFormatter.formatTotalBytes(selectedPoint.rxBytes)} · ↑ ${TrafficRateFormatter.formatTotalBytes(selectedPoint.txBytes)}"
+                    } else {
+                        stringResource(R.string.traffic_tap_bar_hint)
+                    },
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = if (selectedPoint != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(chartHeight)
+                    .pointerInput(points) {
+                        detectTapGestures { offset ->
+                            val slotW = size.width.toFloat() / points.size.toFloat()
+                            val idx = (offset.x / slotW).toInt().coerceIn(0, points.lastIndex)
+                            currentSetActiveIdx(if (currentActiveIdx == idx) null else idx)
+                        }
+                    }
+                    .pointerInput(points) {
+                        detectHorizontalDragGestures { change, _ ->
+                            change.consume()
+                            val slotW = size.width.toFloat() / points.size.toFloat()
+                            val idx = (change.position.x / slotW).toInt().coerceIn(0, points.lastIndex)
+                            currentSetActiveIdx(idx)
+                        }
+                    }
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val w = size.width
+                    val h = size.height
+                    val topPad = 4.dp.toPx()
+                    val plotH = (h - topPad).coerceAtLeast(1f)
+
+                    // 3 horizontal dashed reference gridlines (100%, 50%, 0%)
+                    listOf(topPad, topPad + plotH * 0.5f, h - 0.5f).forEach { y ->
+                        drawLine(
+                            color = gridColor,
+                            start = Offset(0f, y),
+                            end = Offset(w, y),
+                            strokeWidth = 1.dp.toPx(),
+                            pathEffect = dashEffect
+                        )
+                    }
+
+                    val slotW = w / points.size.toFloat()
+                    val barW = (slotW * 0.56f).coerceIn(3.5.dp.toPx(), 11.dp.toPx())
+                    val corner = CornerRadius(3.dp.toPx(), 3.dp.toPx())
+
+                    points.forEachIndexed { idx, pt ->
+                        val slotLeft = idx * slotW
+                        val centerX = slotLeft + slotW * 0.5f
+                        val barLeft = centerX - barW * 0.5f
+                        val isSelected = activeIdx == idx
+
+                        if (isSelected) {
+                            drawRect(
+                                color = selectedBgColor,
+                                topLeft = Offset(slotLeft, topPad),
+                                size = Size(slotW, plotH)
+                            )
+                            drawLine(
+                                color = guideColor,
+                                start = Offset(centerX, topPad),
+                                end = Offset(centerX, h),
+                                strokeWidth = 1.2.dp.toPx()
+                            )
+                        }
+
+                        if (pt.totalBytes > 0L) {
+                            val dimAlpha = if (activeIdx != null && !isSelected) 0.35f else 1f
+                            val totalRatio = (pt.totalBytes.toFloat() / maxTotal.toFloat()).coerceIn(0.03f, 1f)
+                            val totalH = plotH * totalRatio
+                            val rxRatio = pt.rxBytes.toFloat() / pt.totalBytes.toFloat()
+                            val rxH = totalH * rxRatio
+                            val txH = (totalH - rxH).coerceAtLeast(0f)
+
+                            if (txH > 0f) {
+                                drawRoundRect(
+                                    color = txColor.copy(alpha = dimAlpha),
+                                    topLeft = Offset(barLeft, h - totalH),
+                                    size = Size(barW, txH),
+                                    cornerRadius = corner
+                                )
+                            }
+                            if (rxH > 0f) {
+                                drawRoundRect(
+                                    color = rxColor.copy(alpha = dimAlpha),
+                                    topLeft = Offset(barLeft, h - rxH),
+                                    size = Size(barW, rxH),
+                                    cornerRadius = corner
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .width(yAxisWidth)
+                    .height(chartHeight)
+                    .padding(start = 6.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+                horizontalAlignment = Alignment.End
+            ) {
+                Text(
+                    text = TrafficRateFormatter.formatTotalBytes(maxTotal),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 10.sp,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    color = MaterialTheme.colorScheme.outline,
+                    maxLines = 1,
+                    softWrap = false
+                )
+                Text(
+                    text = TrafficRateFormatter.formatTotalBytes(maxTotal / 2L),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 10.sp,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    color = MaterialTheme.colorScheme.outline,
+                    maxLines = 1,
+                    softWrap = false
+                )
+                Text(
+                    text = "0",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 10.sp,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    color = MaterialTheme.colorScheme.outline,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
+
+        val axisIndices = remember(points) { selectTrendAxisIndices(points.size) }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(end = yAxisWidth),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            axisIndices.forEach { idx ->
+                val isSelected = activeIdx == idx
+                Text(
+                    text = points[idx].label,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 10.sp,
+                        fontFeatureSettings = "tnum",
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
+                    ),
+                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
         }
     }
 }
