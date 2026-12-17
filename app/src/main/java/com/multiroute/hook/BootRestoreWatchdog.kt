@@ -15,7 +15,7 @@ import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
-import android.os.Looper
+import android.os.HandlerThread
 import android.os.Process
 import android.os.SystemClock
 import android.os.UserManager
@@ -71,6 +71,21 @@ internal class BootRestoreWatchdog(
         private const val REASON_TETHERING_CHANGED = "tethering_changed"
         private const val ACTION_TETHER_STATE_CHANGED = "android.net.conn.TETHER_STATE_CHANGED"
         private const val ACTION_WIFI_AP_STATE_CHANGED = "android.net.wifi.WIFI_AP_STATE_CHANGED"
+
+        internal fun receiverFlags(exported: Boolean): Int =
+            if (exported) Context.RECEIVER_EXPORTED else Context.RECEIVER_NOT_EXPORTED
+
+        internal fun runReceiverSafely(
+            tag: String,
+            onFailure: (String, Throwable) -> Unit,
+            block: () -> Unit
+        ) {
+            try {
+                block()
+            } catch (t: Throwable) {
+                onFailure(tag, t)
+            }
+        }
     }
 
     /** Set once the keep-alive broadcast receiver is registered; retried by the boot watchdog until then. */
@@ -97,6 +112,31 @@ internal class BootRestoreWatchdog(
     private val wifiAdbTracker = HookPolicyHelpers.WifiAdbTransitionTracker<Network>()
     private val linkStateTracker = HookPolicyHelpers.LinkStateFingerprintTracker<Network>()
     private val adbTriggerConfig = HookPolicyHelpers.AdbTriggerConfigStore()
+    private val callbackHandler: Handler by lazy {
+        val thread = HandlerThread("MultiRoute-Watchdog").apply {
+            isDaemon = true
+            start()
+        }
+        Handler(thread.looper)
+    }
+
+    private fun registerBackgroundReceiver(
+        context: Context,
+        receiver: BroadcastReceiver,
+        filter: IntentFilter,
+        exported: Boolean
+    ) {
+        if (Build.VERSION.SDK_INT >= 33) {
+            context.registerReceiver(receiver, filter, null, callbackHandler, receiverFlags(exported))
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            context.registerReceiver(receiver, filter, null, callbackHandler)
+        }
+    }
+
+    private fun logReceiverFailure(tag: String, t: Throwable) {
+        xposed.log(Log.WARN, HOOK_TAG, "$tag Receiver dispatch failed: ${t.message}", t)
+    }
 
     fun schedule() {
         Thread {
@@ -184,55 +224,57 @@ internal class BootRestoreWatchdog(
         try {
             val receiver = object : BroadcastReceiver() {
                 override fun onReceive(ctx: Context?, intent: Intent?) {
-                    // Security: Verify that the broadcast came from MultiRoute's own UID or root/system.
-                    val senderUid = runCatching {
-                        val m = BroadcastReceiver::class.java.getDeclaredMethod("getSendingUid")
-                        m.isAccessible = true
-                        (m.invoke(this) as? Number)?.toInt()
-                    }.getOrNull()
+                    runReceiverSafely("[KeepAlive]", ::logReceiverFailure) {
+                        // Security: Verify that the broadcast came from MultiRoute's own UID or root/system.
+                        val senderUid = runCatching {
+                            val m = BroadcastReceiver::class.java.getDeclaredMethod("getSendingUid")
+                            m.isAccessible = true
+                            (m.invoke(this) as? Number)?.toInt()
+                        }.getOrNull()
 
-                    val appUid = ctx?.packageManager?.let { pm ->
-                        runCatching { pm.getPackageUid(BuildConfig.APPLICATION_ID, 0) }.getOrNull()
-                    }
-                    if (!HookPolicyHelpers.isAuthorizedSenderUid(senderUid, Process.myUid(), appUid)) {
-                        xposed.log(Log.WARN, HOOK_TAG, "[KeepAlive] Ignored unauthorized keep-alive signal from UID $senderUid")
-                        return
-                    }
+                        val appUid = ctx?.packageManager?.let { pm ->
+                            runCatching { pm.getPackageUid(BuildConfig.APPLICATION_ID, 0) }.getOrNull()
+                        }
+                        if (!HookPolicyHelpers.isAuthorizedSenderUid(senderUid, Process.myUid(), appUid)) {
+                            xposed.log(Log.WARN, HOOK_TAG, "[KeepAlive] Ignored unauthorized keep-alive signal from UID $senderUid")
+                            return@runReceiverSafely
+                        }
 
-                    when (intent?.action) {
-                        ModuleStateParser.ACTION_ROUTES_CHANGED -> {
-                            onRefreshCellularDefaults()
-                            onRefreshVpnUids()
-                        }
-                        ModuleStateParser.ACTION_KEEPALIVE_CHANGED -> onKeepAliveChanged()
-                        ModuleStateParser.ACTION_CONNECT_SLAVE_WIFI -> {
-                            val netId = intent.getIntExtra(ModuleStateParser.EXTRA_NET_ID, -1)
-                            if (netId >= 0) {
-                                onConnectSlaveWifi(netId, intent.getStringExtra(ModuleStateParser.EXTRA_BSSID))
+                        when (intent?.action) {
+                            ModuleStateParser.ACTION_ROUTES_CHANGED -> {
+                                onRefreshCellularDefaults()
+                                onRefreshVpnUids()
                             }
-                        }
-                        ModuleStateParser.ACTION_DISCONNECT_SLAVE_WIFI -> onDisconnectSlaveWifi()
-                        ModuleStateParser.ACTION_MULTI_VPN_CHANGED -> onMultiVpnConfigChanged()
-                        ModuleStateParser.ACTION_VPN_HIDE_CHANGED -> onVpnHideConfigChanged()
-                        ModuleStateParser.ACTION_ADB_TRIGGER_CHANGED -> {
-                            val syncedConfig = HookPolicyHelpers.AdbTriggerConfig(
-                                restoreOnBoot = intent.getBooleanExtra(ModuleStateParser.EXTRA_ADB_RESTORE_ON_BOOT, false),
-                                autoOnWifi = intent.getBooleanExtra(ModuleStateParser.EXTRA_ADB_AUTO_ON_WIFI, false),
-                                takeOverSystem = intent.getBooleanExtra(ModuleStateParser.EXTRA_ADB_TAKE_OVER_SYSTEM, false),
-                                trustedSsids = intent.getStringArrayListExtra(ModuleStateParser.EXTRA_ADB_TRUSTED_SSIDS)
-                                    ?.map { it.trim() }?.filter { it.isNotEmpty() }?.toSet() ?: emptySet()
-                            )
-                            val resetTracker = adbTriggerConfig.update(syncedConfig)
-                            if (resetTracker) {
-                                wifiAdbTracker.reset()
+                            ModuleStateParser.ACTION_KEEPALIVE_CHANGED -> onKeepAliveChanged()
+                            ModuleStateParser.ACTION_CONNECT_SLAVE_WIFI -> {
+                                val netId = intent.getIntExtra(ModuleStateParser.EXTRA_NET_ID, -1)
+                                if (netId >= 0) {
+                                    onConnectSlaveWifi(netId, intent.getStringExtra(ModuleStateParser.EXTRA_BSSID))
+                                }
                             }
-                            xposed.log(
-                                Log.INFO,
-                                HOOK_TAG,
-                                "[AdbTrigger] Synced config: boot=${syncedConfig.restoreOnBoot}, " +
-                                    "wifi=${syncedConfig.autoOnWifi}, takeover=${syncedConfig.takeOverSystem}, " +
-                                    "ssids=${syncedConfig.trustedSsids.size}, trackerReset=$resetTracker"
-                            )
+                            ModuleStateParser.ACTION_DISCONNECT_SLAVE_WIFI -> onDisconnectSlaveWifi()
+                            ModuleStateParser.ACTION_MULTI_VPN_CHANGED -> onMultiVpnConfigChanged()
+                            ModuleStateParser.ACTION_VPN_HIDE_CHANGED -> onVpnHideConfigChanged()
+                            ModuleStateParser.ACTION_ADB_TRIGGER_CHANGED -> {
+                                val syncedConfig = HookPolicyHelpers.AdbTriggerConfig(
+                                    restoreOnBoot = intent.getBooleanExtra(ModuleStateParser.EXTRA_ADB_RESTORE_ON_BOOT, false),
+                                    autoOnWifi = intent.getBooleanExtra(ModuleStateParser.EXTRA_ADB_AUTO_ON_WIFI, false),
+                                    takeOverSystem = intent.getBooleanExtra(ModuleStateParser.EXTRA_ADB_TAKE_OVER_SYSTEM, false),
+                                    trustedSsids = intent.getStringArrayListExtra(ModuleStateParser.EXTRA_ADB_TRUSTED_SSIDS)
+                                        ?.map { it.trim() }?.filter { it.isNotEmpty() }?.toSet() ?: emptySet()
+                                )
+                                val resetTracker = adbTriggerConfig.update(syncedConfig)
+                                if (resetTracker) {
+                                    wifiAdbTracker.reset()
+                                }
+                                xposed.log(
+                                    Log.INFO,
+                                    HOOK_TAG,
+                                    "[AdbTrigger] Synced config: boot=${syncedConfig.restoreOnBoot}, " +
+                                        "wifi=${syncedConfig.autoOnWifi}, takeover=${syncedConfig.takeOverSystem}, " +
+                                        "ssids=${syncedConfig.trustedSsids.size}, trackerReset=$resetTracker"
+                                )
+                            }
                         }
                     }
                 }
@@ -246,12 +288,7 @@ internal class BootRestoreWatchdog(
                 addAction(ModuleStateParser.ACTION_VPN_HIDE_CHANGED)
                 addAction(ModuleStateParser.ACTION_ADB_TRIGGER_CHANGED)
             }
-            if (Build.VERSION.SDK_INT >= 33) {
-                context.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
-            } else {
-                @Suppress("UnspecifiedRegisterReceiverFlag")
-                context.registerReceiver(receiver, filter)
-            }
+            registerBackgroundReceiver(context, receiver, filter, exported = true)
             xposed.log(Log.INFO, HOOK_TAG, "[KeepAlive] Listening for keep-alive changes")
         } catch (t: Throwable) {
             // ActivityManager does not exist this early in system_server startup, so the caller retries.
@@ -290,21 +327,18 @@ internal class BootRestoreWatchdog(
         try {
             val receiver = object : BroadcastReceiver() {
                 override fun onReceive(ctx: Context?, intent: Intent?) {
-                    if (intent?.action != Intent.ACTION_USER_UNLOCKED) return
-                    refreshAdbConfigFromRemotePrefs()
-                    if (!adbTriggerConfig.isInitialized() || adbTriggerConfig.snapshot().shouldWakeOnUnlock()) {
-                        xposed.log(Log.INFO, HOOK_TAG, "[AdbTrigger] Device unlocked; waking app to check wireless ADB")
-                        dispatchRestoreBroadcast(reason = REASON_USER_UNLOCKED)
+                    runReceiverSafely("[AdbTrigger]", ::logReceiverFailure) {
+                        if (intent?.action != Intent.ACTION_USER_UNLOCKED) return@runReceiverSafely
+                        refreshAdbConfigFromRemotePrefs()
+                        if (!adbTriggerConfig.isInitialized() || adbTriggerConfig.snapshot().shouldWakeOnUnlock()) {
+                            xposed.log(Log.INFO, HOOK_TAG, "[AdbTrigger] Device unlocked; waking app to check wireless ADB")
+                            dispatchRestoreBroadcast(reason = REASON_USER_UNLOCKED)
+                        }
                     }
                 }
             }
             val filter = IntentFilter(Intent.ACTION_USER_UNLOCKED)
-            if (Build.VERSION.SDK_INT >= 33) {
-                context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
-            } else {
-                @Suppress("UnspecifiedRegisterReceiverFlag")
-                context.registerReceiver(receiver, filter)
-            }
+            registerBackgroundReceiver(context, receiver, filter, exported = false)
         } catch (t: Throwable) {
             userUnlockedReceiverRegistered.set(false)
             xposed.log(Log.WARN, HOOK_TAG, "[AdbTrigger] Could not register unlock receiver yet: ${t.message}")
@@ -320,23 +354,20 @@ internal class BootRestoreWatchdog(
         try {
             val receiver = object : BroadcastReceiver() {
                 override fun onReceive(ctx: Context?, intent: Intent?) {
-                    val now = SystemClock.elapsedRealtime()
-                    if (now - lastTetheringWakeAt < 2000L) return
-                    lastTetheringWakeAt = now
-                    xposed.log(Log.INFO, HOOK_TAG, "[Hotspot] Tethering state changed (${intent?.action}); waking app")
-                    dispatchRestoreBroadcast(routesOnly = true, reason = REASON_TETHERING_CHANGED)
+                    runReceiverSafely("[Hotspot]", ::logReceiverFailure) {
+                        val now = SystemClock.elapsedRealtime()
+                        if (now - lastTetheringWakeAt < 2000L) return@runReceiverSafely
+                        lastTetheringWakeAt = now
+                        xposed.log(Log.INFO, HOOK_TAG, "[Hotspot] Tethering state changed (${intent?.action}); waking app")
+                        dispatchRestoreBroadcast(routesOnly = true, reason = REASON_TETHERING_CHANGED)
+                    }
                 }
             }
             val filter = IntentFilter().apply {
                 addAction(ACTION_TETHER_STATE_CHANGED)
                 addAction(ACTION_WIFI_AP_STATE_CHANGED)
             }
-            if (Build.VERSION.SDK_INT >= 33) {
-                context.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
-            } else {
-                @Suppress("UnspecifiedRegisterReceiverFlag")
-                context.registerReceiver(receiver, filter)
-            }
+            registerBackgroundReceiver(context, receiver, filter, exported = true)
         } catch (t: Throwable) {
             tetheringReceiverRegistered.set(false)
             xposed.log(Log.WARN, HOOK_TAG, "[Hotspot] Could not register tethering receiver yet: ${t.message}")
@@ -390,7 +421,8 @@ internal class BootRestoreWatchdog(
                     .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
                     .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                     .build(),
-                callback
+                callback,
+                callbackHandler
             )
             wifiAdbCallbackRegistered = true
             xposed.log(Log.INFO, HOOK_TAG, "[AdbTrigger] Watching Wi-Fi SSID transitions in system_server")
@@ -455,7 +487,8 @@ internal class BootRestoreWatchdog(
                 NetworkRequest.Builder()
                     .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)
                     .build(),
-                callback
+                callback,
+                callbackHandler
             )
             linkCallbackRegistered = true
             xposed.log(Log.INFO, HOOK_TAG, "[Scenario] Watching link changes in system_server to wake the app")
@@ -477,7 +510,7 @@ internal class BootRestoreWatchdog(
         try {
             val context = SystemServerEnv.systemContext() ?: return
             val cm = context.getSystemService(ConnectivityManager::class.java) ?: return
-            val handler = Handler(Looper.getMainLooper())
+            val handler = callbackHandler
             val worker = Executors.newSingleThreadExecutor { Thread(it, "MultiRoute-VpnSync") }
             val interfaces = mutableMapOf<Network, String>()
             val routeSignatures = mutableMapOf<Network, String>()
