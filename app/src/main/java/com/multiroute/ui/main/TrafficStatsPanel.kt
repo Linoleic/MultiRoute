@@ -58,6 +58,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.luminance
+import com.multiroute.util.NetStatsParser
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -521,16 +523,17 @@ private fun OverviewSubView(
                             }
                         )
                     }
+                    val (rxLegendColor, txLegendColor) = rememberTrafficSemanticColors()
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         ChartLegendDot(
-                            color = MaterialTheme.colorScheme.primary,
+                            color = rxLegendColor,
                             label = stringResource(R.string.traffic_download_short)
                         )
                         ChartLegendDot(
-                            color = MaterialTheme.colorScheme.tertiary,
+                            color = txLegendColor,
                             label = stringResource(R.string.traffic_upload_short)
                         )
                     }
@@ -1534,6 +1537,7 @@ private fun ChannelDetailSheet(
                 }
             }
 
+            val (sheetRxColor, sheetTxColor) = rememberTrafficSemanticColors()
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1541,13 +1545,13 @@ private fun ChannelDetailSheet(
                 TrafficStatMetricBox(
                     label = stringResource(R.string.traffic_download_short),
                     value = TrafficRateFormatter.formatTotalBytes(channel.rxBytes),
-                    accent = MaterialTheme.colorScheme.primary,
+                    accent = sheetRxColor,
                     modifier = Modifier.weight(1f)
                 )
                 TrafficStatMetricBox(
                     label = stringResource(R.string.traffic_upload_short),
                     value = TrafficRateFormatter.formatTotalBytes(channel.txBytes),
-                    accent = MaterialTheme.colorScheme.tertiary,
+                    accent = sheetTxColor,
                     modifier = Modifier.weight(1f)
                 )
                 TrafficStatMetricBox(
@@ -1696,7 +1700,7 @@ private fun AppDetailSheet(
 ) {
     val context = LocalContext.current
     val staticAttribution by produceState<StaticUidAttribution?>(initialValue = null, key1 = app.uid) {
-        value = if (app.uid >= 0) {
+        value = if (NetStatsParser.isTrackableUid(app.uid)) {
             withContext(Dispatchers.IO) {
                 SystemUidCatalog.resolveStaticAttribution(context, app.uid)
             }
@@ -1705,7 +1709,7 @@ private fun AppDetailSheet(
         }
     }
     val sysUidInfo = remember(app.uid) { SystemUidCatalog.find(app.uid) }
-    val showStaticAttribution = app.uid >= 0 && (
+    val showStaticAttribution = NetStatsParser.isTrackableUid(app.uid) && (
         SystemUidCatalog.isSystemOrSpecialUid(app.uid) ||
             appItem == null ||
             (staticAttribution?.totalPackageCount ?: 0) > 1
@@ -1752,6 +1756,8 @@ private fun AppDetailSheet(
                         }
                     }
                     val subtitle = when {
+                        app.uid < 0 && sysUidInfo != null ->
+                            sysUidInfo.posixName
                         app.uid >= 0 && app.appKey == "uid:${app.uid}" && sysUidInfo != null ->
                             "UID ${app.uid} · ${sysUidInfo.posixName}"
                         app.uid >= 0 && app.appKey == "uid:${app.uid}" ->
@@ -1770,6 +1776,7 @@ private fun AppDetailSheet(
                 }
             }
 
+            val (appRxColor, appTxColor) = rememberTrafficSemanticColors()
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1777,13 +1784,13 @@ private fun AppDetailSheet(
                 TrafficStatMetricBox(
                     label = stringResource(R.string.traffic_download_short),
                     value = TrafficRateFormatter.formatTotalBytes(app.rxBytes),
-                    accent = MaterialTheme.colorScheme.primary,
+                    accent = appRxColor,
                     modifier = Modifier.weight(1f)
                 )
                 TrafficStatMetricBox(
                     label = stringResource(R.string.traffic_upload_short),
                     value = TrafficRateFormatter.formatTotalBytes(app.txBytes),
-                    accent = MaterialTheme.colorScheme.tertiary,
+                    accent = appTxColor,
                     modifier = Modifier.weight(1f)
                 )
                 TrafficStatMetricBox(
@@ -2027,6 +2034,16 @@ internal fun computeStaggeredBarProgress(globalProgress: Float, index: Int, coun
 }
 
 @Composable
+private fun rememberTrafficSemanticColors(): Pair<Color, Color> {
+    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    return if (isDark) {
+        Color(0xFF60A5FA) to Color(0xFFFB923C)
+    } else {
+        Color(0xFF2563EB) to Color(0xFFEA580C)
+    }
+}
+
+@Composable
 private fun InteractiveTrendBarChart(
     points: List<TrafficTrendPoint>,
     selectedIdx: Int? = null,
@@ -2036,8 +2053,7 @@ private fun InteractiveTrendBarChart(
 ) {
     if (points.isEmpty()) return
 
-    val rxColor = MaterialTheme.colorScheme.primary
-    val txColor = MaterialTheme.colorScheme.tertiary
+    val (rxColor, txColor) = rememberTrafficSemanticColors()
     val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
     val guideColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.38f)
     val selectedBgColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)

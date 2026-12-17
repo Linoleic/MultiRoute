@@ -2,6 +2,7 @@ package com.multiroute.data
 
 import com.multiroute.util.NetStatsNetworkIdentity
 import com.multiroute.util.NetStatsParseResult
+import com.multiroute.util.NetStatsParser
 import com.multiroute.util.NetStatsTransport
 import com.multiroute.util.NetStatsUidBucket
 import org.junit.Assert.assertEquals
@@ -254,5 +255,57 @@ class TrafficFusionEngineTest {
         val pLast = com.multiroute.ui.main.computeStaggeredBarProgress(0.5f, 11, 12)
         assertTrue(pFirst > pMid)
         assertTrue(pMid > pLast)
+    }
+
+    @Test
+    fun fuse_mapsUidTetheringToHotspotChannelWithoutDoubleCountingPhysicalOrApps() {
+        val today = LocalDate.of(2026, 12, 17)
+        val zone = ZoneId.of("Asia/Shanghai")
+        val epoch = today.atTime(10, 0).atZone(zone).toEpochSecond()
+        val netStats = NetStatsParseResult(
+            buckets = listOf(
+                NetStatsUidBucket(
+                    uid = NetStatsParser.UID_TETHERING,
+                    identity = NetStatsNetworkIdentity(NetStatsTransport.MOBILE, subId = 2, activeInterface = "rmnet_data3"),
+                    isForeground = false,
+                    startEpochSec = epoch,
+                    rxBytes = 50_000L,
+                    rxPackets = 40L,
+                    txBytes = 10_000L,
+                    txPackets = 15L
+                ),
+                NetStatsUidBucket(
+                    uid = NetStatsParser.UID_REMOVED,
+                    identity = NetStatsNetworkIdentity(NetStatsTransport.MOBILE, subId = 2, activeInterface = "rmnet_data3"),
+                    isForeground = false,
+                    startEpochSec = epoch,
+                    rxBytes = 20_000L,
+                    rxPackets = 20L,
+                    txBytes = 5_000L,
+                    txPackets = 5L
+                )
+            )
+        )
+        val snapshot = TrafficFusionEngine.fuse(
+            range = TrafficTimeRange.TODAY,
+            netStats = netStats,
+            historyState = TrafficHistoryState(),
+            appDescriptorsByUid = mapOf(
+                NetStatsParser.UID_TETHERING to TrafficAppDescriptor("uid:-5", NetStatsParser.UID_TETHERING, "热点共享转发"),
+                NetStatsParser.UID_REMOVED to TrafficAppDescriptor("uid:-4", NetStatsParser.UID_REMOVED, "已卸载应用")
+            ),
+            today = today,
+            zoneId = zone,
+            hotspotFallbackLabel = "热点转发"
+        )
+        assertEquals(70_000L, snapshot.totalPhysicalRxBytes)
+        assertEquals(15_000L, snapshot.totalPhysicalTxBytes)
+        assertEquals(50_000L, snapshot.totalHotspotRxBytes)
+        assertEquals(10_000L, snapshot.totalHotspotTxBytes)
+        assertEquals(1, snapshot.virtualChannels.size)
+        assertEquals(ChannelCategory.HOTSPOT, snapshot.virtualChannels.first().category)
+        assertEquals(2, snapshot.apps.size)
+        val tetheringApp = snapshot.apps.first { it.uid == NetStatsParser.UID_TETHERING }
+        assertEquals(60_000L, tetheringApp.totalBytes)
     }
 }

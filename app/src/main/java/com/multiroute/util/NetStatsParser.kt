@@ -51,6 +51,11 @@ data class NetStatsParseResult(
  * per physical network identity (`WIFI` SSID / `MOBILE` subId / `ETHERNET`).
  */
 object NetStatsParser {
+    const val UID_REMOVED = -4
+    const val UID_TETHERING = -5
+
+    fun isTrackableUid(uid: Int): Boolean = uid >= 0 || uid == UID_REMOVED || uid == UID_TETHERING
+
     private val ACTIVE_IFACE_REGEX = Regex("""^\s*iface=(\S+)\s+ident=\[(.*)]\s*$""")
     private val IDENT_HEADER_REGEX = Regex("""^\s*ident=\[(.*)]\s+uid=(-?\d+)\s+set=(\S+)\s+tag=(0x[0-9a-fA-F]+|\d+)""")
     private val TYPE_REGEX = Regex("""\btype=(-?[A-Za-z0-9_]+)""")
@@ -113,7 +118,7 @@ object NetStatsParser {
 
                 currentUid = uid
                 currentForeground = set == "FOREGROUND"
-                currentTagValid = uid >= 0 && (tag == "0x0" || tag == "0")
+                currentTagValid = isTrackableUid(uid) && (tag == "0x0" || tag == "0")
                 if (currentTagValid) {
                     val parsed = parseIdentity(identRaw, null)
                     val activeIface = activeIfaceByKey[parsed.identityKey()]
@@ -128,7 +133,7 @@ object NetStatsParser {
                 continue
             }
 
-            if (!currentTagValid || currentUid < 0) continue
+            if (!currentTagValid || !isTrackableUid(currentUid)) continue
             val identity = currentIdentity ?: continue
 
             val st = BUCKET_ST_REGEX.find(trimmed)?.groupValues?.get(1)?.toLongOrNull() ?: continue

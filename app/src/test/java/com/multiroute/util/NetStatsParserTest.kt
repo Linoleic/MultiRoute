@@ -105,4 +105,23 @@ class NetStatsParserTest {
         assertEquals(NetStatsTransport.WIFI, NetStatsParser.parseIdentity("type=WIFI, networkId=\"Home\"", null).transport)
         assertEquals(NetStatsTransport.VPN, NetStatsParser.parseIdentity("type=VPN", null).transport)
     }
+
+    @Test
+    fun parsesTetheringAndRemovedPseudoUids_whileSkippingUidAll() {
+        val lines = listOf(
+            "UID stats:",
+            "  ident=[{type=0, subId=2, transports={0}}] uid=-1 set=ALL tag=0x0",
+            "    st=1797264000 rb=99999 rp=99 tb=99999 tp=99",
+            "  ident=[{type=0, subId=2, transports={0}}] uid=-5 set=DEFAULT tag=0x0",
+            "    st=1797264000 rb=5000 rp=5 tb=1500 tp=2",
+            "  ident=[{type=0, subId=2, transports={0}}] uid=-4 set=DEFAULT tag=0x0",
+            "    st=1797264000 rb=3000 rp=3 tb=500 tp=1"
+        )
+        val result = NetStatsParser.parse(lines)
+        assertEquals(2, result.buckets.size)
+        assertEquals(NetStatsParser.UID_TETHERING, result.buckets[0].uid)
+        assertEquals(5000L, result.buckets[0].rxBytes)
+        assertEquals(NetStatsParser.UID_REMOVED, result.buckets[1].uid)
+        assertEquals(3000L, result.buckets[1].rxBytes)
+    }
 }
