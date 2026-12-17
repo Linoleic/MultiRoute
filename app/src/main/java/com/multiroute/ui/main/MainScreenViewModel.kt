@@ -14,6 +14,7 @@ import com.multiroute.data.SimTrafficQuotaPolicy
 import com.multiroute.data.TrafficAppDescriptor
 import com.multiroute.data.TrafficCsvExporter
 import com.multiroute.data.TrafficDashboardSnapshot
+import com.multiroute.data.TrafficFusionEngine
 import com.multiroute.data.TrafficFusionRepository
 import com.multiroute.data.TrafficHistoryStore
 import com.multiroute.data.TrafficHistorySummary
@@ -33,6 +34,7 @@ import com.multiroute.util.ChannelHealthStatus
 import com.multiroute.util.ChannelTrafficStats
 import com.multiroute.util.RouteRuleBuilder
 import com.multiroute.util.SuHelper
+import com.multiroute.util.SystemUidCatalog
 import com.multiroute.wifi.DualWifiManager
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -280,22 +282,20 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
 
     private fun buildAppMetaMap(): Map<Int, AppTrafficMeta> {
         val map = LinkedHashMap<Int, AppTrafficMeta>()
-        for (app in _uiState.value.routing.baseApps) {
-            if (RouteRuleBuilder.isValidUid(app.uid)) {
-                map.putIfAbsent(app.uid, AppTrafficMeta(key = app.ruleKey, uid = app.uid, label = app.appName))
+        for ((uid, items) in _uiState.value.routing.baseApps.filter { RouteRuleBuilder.isValidUid(it.uid) }.groupBy { it.uid }) {
+            if (items.size == 1 && SystemUidCatalog.find(uid) == null) {
+                val app = items.first()
+                map[uid] = AppTrafficMeta(key = app.ruleKey, uid = uid, label = app.appName)
             }
         }
         return map
     }
 
     private fun buildAppDescriptorsMap(): Map<Int, TrafficAppDescriptor> {
-        val map = LinkedHashMap<Int, TrafficAppDescriptor>()
-        for (app in _uiState.value.routing.baseApps) {
-            if (RouteRuleBuilder.isValidUid(app.uid)) {
-                map.putIfAbsent(app.uid, TrafficAppDescriptor(appKey = app.ruleKey, uid = app.uid, label = app.appName))
-            }
-        }
-        return map
+        val descriptors = _uiState.value.routing.baseApps
+            .filter { RouteRuleBuilder.isValidUid(it.uid) }
+            .map { TrafficAppDescriptor(appKey = it.ruleKey, uid = it.uid, label = it.appName) }
+        return TrafficFusionEngine.filterUniqueSingleOwnerDescriptors(descriptors)
     }
 
     private suspend fun loadTrafficDashboardLocked(range: TrafficTimeRange): TrafficDashboardSnapshot {

@@ -248,7 +248,12 @@ internal fun TrafficStatsTab(
         uiState.routing.baseApps.associateBy { it.ruleKey }
     }
     val installedByUid = remember(uiState.routing.baseApps) {
-        uiState.routing.baseApps.associateBy { it.uid }
+        uiState.routing.baseApps
+            .groupBy { it.uid }
+            .mapNotNull { (uid, items) ->
+                if (items.size == 1 && SystemUidCatalog.find(uid) == null) uid to items.first() else null
+            }
+            .toMap()
     }
 
     Box(

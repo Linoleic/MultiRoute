@@ -118,4 +118,59 @@ class TrafficFusionEngineTest {
         assertEquals(5_000L, snapshot.totalPhysicalRxBytes)
         assertEquals(1_000L, snapshot.totalPhysicalTxBytes)
     }
+
+    @Test
+    fun filterUniqueSingleOwnerDescriptors_excludesSystemAndSharedUids() {
+        val raw = listOf(
+            TrafficAppDescriptor("com.xiaomi.mtb", 1000, "鲁班(MTB)"),
+            TrafficAppDescriptor("com.example.shared1", 10500, "Shared A"),
+            TrafficAppDescriptor("com.example.shared2", 10500, "Shared B"),
+            TrafficAppDescriptor("com.tencent.mm", 10315, "WeChat")
+        )
+        val filtered = TrafficFusionEngine.filterUniqueSingleOwnerDescriptors(raw)
+        assertEquals(setOf(10315), filtered.keys)
+        assertEquals("WeChat", filtered[10315]?.label)
+    }
+
+    @Test
+    fun fuse_coalescesStaleSharedUidHistoryUnderResolvedSystemDescriptor() {
+        val today = LocalDate.of(2026, 12, 17)
+        val zone = ZoneId.of("Asia/Shanghai")
+        val epoch = today.atTime(12, 0).atZone(zone).toEpochSecond()
+        val netStats = NetStatsParseResult(
+            buckets = listOf(
+                NetStatsUidBucket(
+                    uid = 1000,
+                    identity = NetStatsNetworkIdentity(NetStatsTransport.WIFI, wifiSsid = "F5G", activeInterface = "wlan0"),
+                    isForeground = false,
+                    startEpochSec = epoch,
+                    rxBytes = 8_000L,
+                    rxPackets = 8L,
+                    txBytes = 2_000L,
+                    txPackets = 2L
+                )
+            )
+        )
+        val historyState = TrafficHistoryState().apply {
+            appMeta["com.xiaomi.mtb"] = AppTrafficMeta("com.xiaomi.mtb", 1000, "鲁班(MTB)")
+            appDaily[today.toString()] = linkedMapOf(
+                "com.xiaomi.mtb" to linkedMapOf("tun0" to AppByteTotal(bytes = 600L, packets = 6L, rxBytes = 500L, txBytes = 100L))
+            )
+        }
+        val snapshot = TrafficFusionEngine.fuse(
+            range = TrafficTimeRange.TODAY,
+            netStats = netStats,
+            historyState = historyState,
+            appDescriptorsByUid = mapOf(
+                1000 to TrafficAppDescriptor("uid:1000", 1000, "Android 系统")
+            ),
+            today = today,
+            zoneId = zone
+        )
+        assertEquals(1, snapshot.apps.size)
+        val sysApp = snapshot.apps.first()
+        assertEquals("uid:1000", sysApp.appKey)
+        assertEquals("Android 系统", sysApp.label)
+        assertEquals(10_000L, sysApp.totalBytes)
+    }
 }

@@ -1,6 +1,7 @@
 package com.multiroute.data
 
 import android.content.Context
+import com.multiroute.R
 import com.multiroute.cellular.CellularTargets
 import com.multiroute.hotspot.HotspotClientTraffic
 import com.multiroute.model.NetworkChannel
@@ -142,6 +143,19 @@ object TrafficFusionEngine {
         val category: ChannelCategory,
         val simSubId: Int = -1
     )
+
+    internal fun filterUniqueSingleOwnerDescriptors(
+        descriptors: List<TrafficAppDescriptor>
+    ): Map<Int, TrafficAppDescriptor> {
+        return descriptors
+            .asSequence()
+            .filter { it.uid >= 0 && SystemUidCatalog.find(it.uid) == null }
+            .groupBy { it.uid }
+            .mapNotNull { (uid, group) ->
+                if (group.size == 1) uid to group.first() else null
+            }
+            .toMap(LinkedHashMap())
+    }
 
     internal fun fuse(
         range: TrafficTimeRange,
@@ -715,9 +729,9 @@ object TrafficFusionRepository {
         for (meta in historyState.appMeta.values) {
             if (meta.uid >= 0) observedUids.add(meta.uid)
         }
+        observedUids.addAll(resolvedDescriptors.keys)
         val pm = context.packageManager
         for (uid in observedUids) {
-            if (resolvedDescriptors.containsKey(uid)) continue
             val sysInfo = SystemUidCatalog.find(uid)
             if (sysInfo != null) {
                 resolvedDescriptors[uid] = TrafficAppDescriptor(
@@ -726,8 +740,24 @@ object TrafficFusionRepository {
                     label = context.getString(sysInfo.titleRes)
                 )
             } else if (uid >= 1000) {
-                val pkg = runCatching { pm.getPackagesForUid(uid)?.firstOrNull() }.getOrNull()
-                if (!pkg.isNullOrBlank()) {
+                val pkgs = runCatching { pm.getPackagesForUid(uid)?.toList().orEmpty() }
+                    .getOrDefault(emptyList())
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                if (pkgs.size > 1) {
+                    val labels = pkgs.map { pkg ->
+                        runCatching {
+                            val ai = pm.getApplicationInfo(pkg, 0)
+                            pm.getApplicationLabel(ai).toString()
+                        }.getOrNull()?.takeIf { it.isNotBlank() } ?: pkg
+                    }.sortedWith(String.CASE_INSENSITIVE_ORDER)
+                    resolvedDescriptors[uid] = TrafficAppDescriptor(
+                        appKey = "uid:$uid",
+                        uid = uid,
+                        label = context.getString(R.string.traffic_shared_uid_label, labels.first(), pkgs.size)
+                    )
+                } else if (pkgs.size == 1 && !resolvedDescriptors.containsKey(uid)) {
+                    val pkg = pkgs.first()
                     val label = runCatching {
                         val ai = pm.getApplicationInfo(pkg, 0)
                         pm.getApplicationLabel(ai).toString()
