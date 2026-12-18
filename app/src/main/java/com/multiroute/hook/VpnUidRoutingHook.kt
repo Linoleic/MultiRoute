@@ -43,8 +43,7 @@ internal class VpnUidRoutingHook(
         onError = { logFailure(it) },
         parse = { it }
     )
-    @Volatile
-    private var cachedBootCount: Int = -1
+    private val bootCountCache = BootCountCache()
     @Volatile
     private var platform: Platform? = null
 
@@ -147,12 +146,8 @@ internal class VpnUidRoutingHook(
         for ((vpn, state) in tracked) schedule(vpn, state, api)
     }
 
-    private fun resolveBootCount(context: Context): Int {
-        val existing = cachedBootCount
-        if (existing >= 0) return existing
-        val fetched = Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
-        if (fetched >= 0) cachedBootCount = fetched
-        return fetched
+    private fun resolveBootCount(context: Context, published: String?): Int = bootCountCache.resolve(published) {
+        Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
     }
 
     private fun refreshOthers(exceptVpn: Any) {
@@ -202,7 +197,7 @@ internal class VpnUidRoutingHook(
         if (!snap.exists && !secondary && otherOwners.isEmpty()) return nativeRanges
         val published = snap.value
         val context = api.context.get(vpn) as Context
-        val boot = resolveBootCount(context)
+        val boot = resolveBootCount(context, published)
         val allRoutes = EffectiveRouteSnapshot.resolve(published, emptyMap(), boot)
         val vpnPackageRoutes = EffectiveRouteSnapshot.parseVpnPackageTargets(published, boot)
         val ownerPackages = context.packageManager.getPackagesForUid(ownerUid)?.toList().orEmpty()
@@ -274,7 +269,7 @@ internal class VpnUidRoutingHook(
         activeVpnOwners.record(vpn, userId, ownerUid, hasActiveInterface = true)
         val allowed = api.allowed.get(config) as? List<*>
         val denied = api.denied.get(config) as? List<*>
-        val boot = resolveBootCount(context)
+        val boot = resolveBootCount(context, published)
         val allRoutes = EffectiveRouteSnapshot.resolve(published, emptyMap(), boot)
         val vpnPackageRoutes = EffectiveRouteSnapshot.parseVpnPackageTargets(published, boot)
         val ownerPackages = context.packageManager.getPackagesForUid(ownerUid)?.toList().orEmpty()

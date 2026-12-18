@@ -11,10 +11,15 @@ internal object EffectiveRouteSnapshot {
         val excludedUids: Set<Int>
     )
 
+    fun parseBootCountHeader(published: String?): Int? {
+        if (published == null || !published.startsWith("#boot:")) return null
+        return published.lineSequence().firstOrNull()?.removePrefix("#boot:")?.trim()?.toIntOrNull()
+    }
+
     fun suspendedSimUids(published: String?, bootCount: Int): Set<Int> {
-        if (published == null || !published.startsWith("#boot:") ||
-            (bootCount >= 0 && published.lineSequence().first().removePrefix("#boot:").toIntOrNull() == bootCount)) return emptySet()
-        return published.lineSequence().firstOrNull { it.startsWith("#dynamic:") }
+        val snapshotBoot = parseBootCountHeader(published) ?: return emptySet()
+        if (bootCount >= 0 && snapshotBoot == bootCount) return emptySet()
+        return published!!.lineSequence().firstOrNull { it.startsWith("#dynamic:") }
             ?.removePrefix("#dynamic:")?.split(',')?.mapNotNull { it.toIntOrNull() }
             ?.filter(RouteRuleBuilder::isValidUid)?.toSet() ?: emptySet()
     }
@@ -30,7 +35,7 @@ internal object EffectiveRouteSnapshot {
     fun parseVpnPackageTargets(published: String?, bootCount: Int = -1): Map<Int, String> {
         if (published == null) return emptyMap()
         if (published.startsWith("#boot:")) {
-            val snapshotBoot = published.lineSequence().first().removePrefix("#boot:").toIntOrNull()
+            val snapshotBoot = parseBootCountHeader(published)
             if (bootCount < 0 || snapshotBoot != bootCount) return emptyMap()
         }
         val line = published.lineSequence().firstOrNull { it.startsWith(VPN_PKG_HEADER_PREFIX) }
@@ -87,7 +92,7 @@ internal object EffectiveRouteSnapshot {
 
     fun resolve(published: String?, preferences: Map<Int, String>, bootCount: Int = -1): Map<Int, String> =
         if (published != null && published.startsWith("#boot:") &&
-            (bootCount < 0 || published.lineSequence().first().removePrefix("#boot:").toIntOrNull() != bootCount)) {
+            (bootCount < 0 || parseBootCountHeader(published) != bootCount)) {
             val dynamic = published.lineSequence().firstOrNull { it.startsWith("#dynamic:") }
             if (dynamic == null) emptyMap() else {
                 val ids = dynamic.removePrefix("#dynamic:").split(',').mapNotNull { it.toIntOrNull() }.toSet()

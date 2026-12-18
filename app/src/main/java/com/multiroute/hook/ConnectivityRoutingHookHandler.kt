@@ -57,7 +57,7 @@ internal class ConnectivityRoutingHookHandler(
     @Volatile private var cachedCellularUids: Set<Int> = emptySet()
     @Volatile private var cachedPhysicalPinnedUids: Set<Int> = emptySet()
     @Volatile private var suspendedSimUids: Set<Int> = emptySet()
-    @Volatile private var cachedBootCount: Int = -1
+    private val bootCountCache = BootCountCache()
     @Volatile private var isPhysicalPinningHooked: Boolean = false
     private var lastRuleFileExists: Boolean? = null
     private var lastRuleFileMtime: Long = -1L
@@ -527,14 +527,10 @@ internal class ConnectivityRoutingHookHandler(
         return null
     }
 
-    private fun resolveBootCount(): Int {
-        val existing = cachedBootCount
-        if (existing >= 0) return existing
-        val fetched = SystemServerEnv.systemContext()?.let {
+    private fun resolveBootCount(published: String?): Int = bootCountCache.resolve(published) {
+        SystemServerEnv.systemContext()?.let {
             Settings.Global.getInt(it.contentResolver, Settings.Global.BOOT_COUNT, -1)
         } ?: -1
-        if (fetched >= 0) cachedBootCount = fetched
-        return fetched
     }
 
     private fun reloadPreferencesCacheIfNeeded() {
@@ -548,7 +544,9 @@ internal class ConnectivityRoutingHookHandler(
                 val exists = file.exists()
                 val mtime = if (exists) file.lastModified() else -1L
                 val len = if (exists) file.length() else -1L
-                if (exists && lastRuleFileExists == true && mtime == lastRuleFileMtime && len == lastRuleFileLength) {
+                if (exists && lastRuleFileExists == true && bootCountCache.isFinalized &&
+                    mtime == lastRuleFileMtime && len == lastRuleFileLength
+                ) {
                     lastPrefCacheTime = lockedNow
                     return
                 }
@@ -562,7 +560,7 @@ internal class ConnectivityRoutingHookHandler(
                         if (uid != null && iface != null) uid to iface else null
                     }.toMap()
                 } else emptyMap()
-                val bootCount = resolveBootCount()
+                val bootCount = resolveBootCount(published)
                 val routes = EffectiveRouteSnapshot.resolve(published, preferences, bootCount)
                 cachedUidRoutes = routes
                 suspendedSimUids = EffectiveRouteSnapshot.suspendedSimUids(published, bootCount)
