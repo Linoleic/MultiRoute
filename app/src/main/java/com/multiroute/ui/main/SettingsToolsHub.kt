@@ -423,16 +423,9 @@ private fun PreferenceOverview(
     LazyColumn(
         state = overviewScroll,
         modifier = if (dualPane) Modifier.width(leftPaneWidth).fillMaxHeight() else Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(if (!dualPane && !tools) 12.dp else ListItemDefaults.SegmentedGap)
     ) {
-        item(key = "overview-heading") {
-            Text(
-                stringResource(if (tools) R.string.tab_tools else R.string.tab_settings),
-                style = MaterialTheme.typography.headlineSmall,
-                modifier = Modifier.padding(vertical = 8.dp)
-            )
-        }
         itemsIndexed(pages, key = { _, page -> page.name }) { _, page ->
             if (tools && page == PreferencePage.CELLULAR) {
                 SettingsSectionLabel(R.string.tools_network_management)

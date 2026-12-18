@@ -60,6 +60,15 @@ internal fun mainTopBarTitleRes(selectedTab: Int, isSelectionMode: Boolean): Int
         else -> com.multiroute.R.string.tab_settings
     }
 
+internal fun shouldUseCompactScenarioIcon(maxWidthDp: Float, fontScale: Float): Boolean =
+    maxWidthDp < 340f || (maxWidthDp < 400f && fontScale >= 1.3f)
+
+internal fun scenarioButtonMaxWidthDp(maxWidthDp: Float): Float = when {
+    maxWidthDp < 400f -> 124f
+    maxWidthDp < 480f -> 148f
+    else -> 180f
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun MainScreen(
@@ -146,9 +155,10 @@ fun MainScreen(
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val useCompactTopBar = maxWidth < 420.dp || maxHeight < 500.dp
-        val useScenarioIcon = maxWidth < 400.dp ||
-            (maxWidth < 480.dp && LocalDensity.current.fontScale >= 1.3f)
-        val scenarioButtonMaxWidth = if (maxWidth < 480.dp) 136.dp else 180.dp
+        val fontScale = LocalDensity.current.fontScale
+        val useScenarioIcon = shouldUseCompactScenarioIcon(maxWidth.value, fontScale)
+        val scenarioButtonMaxWidth = scenarioButtonMaxWidthDp(maxWidth.value).dp
+        val compactScenarioPill = maxWidth < 400.dp
         val navigation = when {
             maxWidth >= 840.dp && maxHeight >= 480.dp -> DestinationLayout.StandardRail
             maxWidth >= 600.dp && maxWidth > maxHeight -> DestinationLayout.CompactRail
@@ -274,7 +284,10 @@ fun MainScreen(
                                             onClick = onScenarioAction,
                                             modifier = Modifier.widthIn(max = scenarioButtonMaxWidth),
                                             shapes = ButtonDefaults.shapes(),
-                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                            contentPadding = PaddingValues(
+                                                horizontal = if (compactScenarioPill) 10.dp else 12.dp,
+                                                vertical = 6.dp
+                                            ),
                                             colors = ButtonDefaults.filledTonalButtonColors(
                                                 containerColor = scenarioContainer,
                                                 contentColor = scenarioColor
@@ -285,11 +298,15 @@ fun MainScreen(
                                                 contentDescription = null,
                                                 modifier = Modifier.size(16.dp)
                                             )
-                                            Spacer(Modifier.width(6.dp))
+                                            Spacer(Modifier.width(if (compactScenarioPill) 4.dp else 6.dp))
                                             Text(
                                                 text = actionLabel,
                                                 modifier = Modifier.weight(1f, fill = false),
-                                                style = MaterialTheme.typography.labelLarge,
+                                                style = if (compactScenarioPill) {
+                                                    MaterialTheme.typography.labelMedium
+                                                } else {
+                                                    MaterialTheme.typography.labelLarge
+                                                },
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
