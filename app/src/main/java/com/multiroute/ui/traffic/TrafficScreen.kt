@@ -32,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -50,8 +51,10 @@ import com.multiroute.ui.main.MainScreenViewModel
 import com.multiroute.ui.main.MainUiState
 import com.multiroute.util.ChannelTrafficTracker
 import com.multiroute.util.LiveProcessTrafficEntry
+import com.multiroute.util.NetworkUtils
 import com.multiroute.util.SystemUidCatalog
 import com.multiroute.util.TrafficPoint
+import com.multiroute.util.VpnTargets
 import java.text.SimpleDateFormat
 import java.time.format.DateTimeFormatter
 import java.util.Date
@@ -229,13 +232,16 @@ internal fun TrafficStatsTab(
     val isRefreshing by viewModel.isRefreshingTrafficHistory.collectAsState()
     val channelTraffic by viewModel.channelTraffic.collectAsState()
     val liveProcessSnapshot by viewModel.liveProcessSnapshot.collectAsState()
+    val liveBidirectionalSnapshot by viewModel.liveBidirectionalSnapshot.collectAsState()
 
     var isRealtimeMode by rememberSaveable { mutableStateOf(true) }
     var isRealtimePaused by rememberSaveable { mutableStateOf(false) }
     var showDateRangePicker by rememberSaveable { mutableStateOf(false) }
+    var showRouteEscapeSheet by rememberSaveable { mutableStateOf(false) }
     var subView by rememberSaveable { mutableStateOf(TrafficSubView.OVERVIEW) }
     var inspectedChannelKey by rememberSaveable { mutableStateOf<String?>(null) }
     var inspectedAppKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var inspectedLiveChannelIface by rememberSaveable { mutableStateOf<String?>(null) }
     var inspectedLiveProcess by remember { mutableStateOf<LiveProcessTrafficEntry?>(null) }
 
     LaunchedEffect(Unit) {
@@ -274,6 +280,17 @@ internal fun TrafficStatsTab(
         }
     }
 
+    val context = LocalContext.current
+    val channelLabelsByIface = remember(uiState.channels) {
+        uiState.channels.associate { ch ->
+            val label = if (VpnTargets.isVpn(ch.id)) {
+                NetworkUtils.savedTargetLabel(context, ch.id)
+            } else {
+                NetworkUtils.channelLabel(context, ch)
+            }
+            ch.interfaceName to label
+        }
+    }
     val installedByRuleKey = remember(uiState.routing.baseApps) {
         uiState.routing.baseApps.associateBy { it.ruleKey }
     }
@@ -551,20 +568,28 @@ internal fun TrafficStatsTab(
                                 channelTraffic = channelTraffic,
                                 physicalSpeedHistory = physicalSpeedHistory,
                                 processSnapshot = liveProcessSnapshot,
+                                bidirectionalSnapshot = liveBidirectionalSnapshot,
+                                channelLabelsByIface = channelLabelsByIface,
                                 isPaused = isRealtimePaused,
                                 onTogglePause = { isRealtimePaused = !isRealtimePaused },
                                 installedByUid = installedByUid,
                                 onSwitchToChannels = { subView = TrafficSubView.CHANNELS },
                                 onSwitchToProcesses = { subView = TrafficSubView.APPS },
+                                onOpenChannelDetail = { ch -> inspectedLiveChannelIface = ch.interfaceName },
+                                onOpenEscapeSheet = { showRouteEscapeSheet = true },
                                 onInspectProcess = { inspectedLiveProcess = it }
                             )
                             TrafficSubView.CHANNELS -> LiveTrafficChannelsView(
                                 channels = uiState.channels,
                                 channelTraffic = channelTraffic,
-                                isPaused = isRealtimePaused
+                                bidirectionalSnapshot = liveBidirectionalSnapshot,
+                                isPaused = isRealtimePaused,
+                                onOpenChannelDetail = { ch -> inspectedLiveChannelIface = ch.interfaceName }
                             )
                             TrafficSubView.APPS -> LiveTrafficProcessesView(
                                 processSnapshot = liveProcessSnapshot,
+                                bidirectionalSnapshot = liveBidirectionalSnapshot,
+                                channelLabelsByIface = channelLabelsByIface,
                                 installedByUid = installedByUid,
                                 isPaused = isRealtimePaused,
                                 onTogglePause = { isRealtimePaused = !isRealtimePaused },
@@ -670,11 +695,92 @@ internal fun TrafficStatsTab(
         )
     }
 
+    val inspectedLiveCh = inspectedLiveChannelIface?.let { iface ->
+        uiState.channels.firstOrNull { it.interfaceName == iface }
+    }
+    if (inspectedLiveCh != null) {
+        LiveChannelDetailSheet(
+            channel = inspectedLiveCh,
+            channelStats = channelTraffic[inspectedLiveCh.interfaceName],
+            liveApps = liveBidirectionalSnapshot.byInterface[inspectedLiveCh.interfaceName].orEmpty(),
+            channelLabelsByIface = channelLabelsByIface,
+            installedByUid = installedByUid,
+            isPaused = isRealtimePaused,
+            onDismiss = { inspectedLiveChannelIface = null },
+            onSelectApp = { appRate ->
+                inspectedLiveChannelIface = null
+                val targetProc = appRate.processEntry ?: liveBidirectionalSnapshot.fusedProcesses
+                    .firstOrNull { it.uid == appRate.uid }
+                    ?: LiveProcessTrafficEntry(
+                        pid = appRate.pid,
+                        uid = appRate.uid,
+                        processName = appRate.label,
+                        rxBytesPerSec = appRate.rxBytesPerSec,
+                        txBytesPerSec = appRate.txBytesPerSec,
+                        openTcpRxBytes = appRate.totalBytes,
+                        openTcpTxBytes = 0L,
+                        tcpCount = 0,
+                        udpCount = 0,
+                        listenCount = 0,
+                        hasExternalActivity = true,
+                        connections = emptyList()
+                    )
+                inspectedLiveProcess = targetProc
+            }
+        )
+    }
+
+    if (showRouteEscapeSheet && liveBidirectionalSnapshot.escapingApps.isNotEmpty()) {
+        LiveRouteEscapeSheet(
+            escapingApps = liveBidirectionalSnapshot.escapingApps,
+            channelLabelsByIface = channelLabelsByIface,
+            installedByUid = installedByUid,
+            onResetStats = {
+                viewModel.resetAppTrafficStats()
+                showRouteEscapeSheet = false
+            },
+            onEditAppRule = { appItem ->
+                showRouteEscapeSheet = false
+                viewModel.openAppSheet(appItem)
+            },
+            onInspectUid = { uid ->
+                showRouteEscapeSheet = false
+                val targetProc = liveBidirectionalSnapshot.fusedProcesses.firstOrNull { it.uid == uid }
+                    ?: LiveProcessTrafficEntry(
+                        pid = -uid.coerceAtLeast(1),
+                        uid = uid,
+                        processName = installedByUid[uid]?.appName ?: "UID $uid",
+                        rxBytesPerSec = liveBidirectionalSnapshot.byUid[uid]?.totalRxBytesPerSec ?: 0L,
+                        txBytesPerSec = liveBidirectionalSnapshot.byUid[uid]?.totalTxBytesPerSec ?: 0L,
+                        openTcpRxBytes = liveBidirectionalSnapshot.byUid[uid]?.totalBytes ?: 0L,
+                        openTcpTxBytes = 0L,
+                        tcpCount = 0,
+                        udpCount = 0,
+                        listenCount = 0,
+                        hasExternalActivity = true,
+                        connections = emptyList()
+                    )
+                inspectedLiveProcess = targetProc
+            },
+            onDismiss = { showRouteEscapeSheet = false }
+        )
+    }
+
     val liveProc = inspectedLiveProcess
     if (liveProc != null) {
+        val appItem = installedByUid[liveProc.uid]
         LiveProcessConnectionsSheet(
             process = liveProc,
-            appItem = installedByUid[liveProc.uid],
+            appItem = appItem,
+            egressState = liveBidirectionalSnapshot.byUid[liveProc.uid],
+            channelLabelsByIface = channelLabelsByIface,
+            onEditRule = if (appItem != null) {
+                {
+                    inspectedLiveProcess = null
+                    viewModel.openAppSheet(appItem)
+                }
+            } else null,
+            onResetStats = { viewModel.resetAppTrafficStats() },
             onDismiss = { inspectedLiveProcess = null }
         )
     }

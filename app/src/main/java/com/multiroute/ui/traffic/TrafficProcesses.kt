@@ -41,6 +41,10 @@ import com.multiroute.R
 import com.multiroute.model.AppItem
 import com.multiroute.ui.main.AppIcon
 import com.multiroute.ui.main.RollingMetricText
+import com.multiroute.util.AppEgressVerificationState
+import com.multiroute.util.LiveAppEgressState
+import com.multiroute.util.LiveBidirectionalSnapshot
+import com.multiroute.util.LiveEscapeSeverity
 import com.multiroute.util.LiveProcessSnapshot
 import com.multiroute.util.LiveProcessTrafficEntry
 import com.multiroute.util.LiveRankStabilizer
@@ -52,7 +56,8 @@ import java.util.Locale
 private enum class LiveProcessFilterMode {
     EXTERNAL_ONLY,
     ALL_WITH_LISTEN,
-    ACTIVE_RATE_ONLY
+    ACTIVE_RATE_ONLY,
+    ROUTED_OR_ESCAPING
 }
 
 
@@ -90,6 +95,8 @@ private fun formatLiveProcessSubtitle(proc: LiveProcessTrafficEntry, appItem: Ap
 @Composable
 internal fun LiveTrafficProcessesView(
     processSnapshot: LiveProcessSnapshot,
+    bidirectionalSnapshot: LiveBidirectionalSnapshot = LiveBidirectionalSnapshot(),
+    channelLabelsByIface: Map<String, String> = emptyMap(),
     installedByUid: Map<Int, AppItem>,
     isPaused: Boolean,
     onTogglePause: () -> Unit,
@@ -109,14 +116,21 @@ internal fun LiveTrafficProcessesView(
         listState.scrollToItem(0)
     }
 
-    val filtered = remember(processSnapshot.processes, searchQuery, filterMode, sortMode, installedByUid) {
+    val sourceProcesses = remember(bidirectionalSnapshot.fusedProcesses, processSnapshot.processes) {
+        bidirectionalSnapshot.fusedProcesses.ifEmpty { processSnapshot.processes }
+    }
+    val filtered = remember(sourceProcesses, bidirectionalSnapshot.byUid, searchQuery, filterMode, sortMode, installedByUid) {
         val q = searchQuery.trim().lowercase(Locale.ROOT)
-        val base = processSnapshot.processes.asSequence()
+        val base = sourceProcesses.asSequence()
             .filter { proc ->
                 when (filterMode) {
                     LiveProcessFilterMode.EXTERNAL_ONLY -> proc.hasExternalActivity
                     LiveProcessFilterMode.ALL_WITH_LISTEN -> true
                     LiveProcessFilterMode.ACTIVE_RATE_ONLY -> proc.combinedBytesPerSec > 0L
+                    LiveProcessFilterMode.ROUTED_OR_ESCAPING -> {
+                        val egress = bidirectionalSnapshot.byUid[proc.uid]
+                        egress != null && (egress.expectedInterface != null || egress.escapeSeverity != LiveEscapeSeverity.NONE)
+                    }
                 }
             }
             .filter { proc ->
@@ -247,6 +261,11 @@ internal fun LiveTrafficProcessesView(
                     label = stringResource(R.string.traffic_live_filter_active),
                     selected = filterMode == LiveProcessFilterMode.ACTIVE_RATE_ONLY,
                     onClick = { filterMode = LiveProcessFilterMode.ACTIVE_RATE_ONLY }
+                )
+                CompactFilterPill(
+                    label = stringResource(R.string.traffic_live_filter_routed),
+                    selected = filterMode == LiveProcessFilterMode.ROUTED_OR_ESCAPING,
+                    onClick = { filterMode = LiveProcessFilterMode.ROUTED_OR_ESCAPING }
                 )
             }
 
@@ -465,6 +484,8 @@ internal fun LiveTrafficProcessesView(
                                 appItem = installedByUid[proc.uid],
                                 rxColor = rxColor,
                                 txColor = txColor,
+                                egressState = bidirectionalSnapshot.byUid[proc.uid],
+                                channelLabelsByIface = channelLabelsByIface,
                                 onClick = { onInspectProcess(proc) }
                             )
                         }
@@ -482,6 +503,8 @@ internal fun LiveProcessRow(
     appItem: AppItem?,
     rxColor: Color,
     txColor: Color,
+    egressState: LiveAppEgressState? = null,
+    channelLabelsByIface: Map<String, String> = emptyMap(),
     onClick: () -> Unit
 ) {
     val sysInfo = remember(proc.uid) { SystemUidCatalog.find(proc.uid) }
@@ -530,6 +553,33 @@ internal fun LiveProcessRow(
                 )
                 if (appItem == null && proc.uid >= 0) {
                     SystemUidBadge(uid = proc.uid)
+                }
+                val otherTemplate = stringResource(R.string.traffic_live_other_interface)
+                val primaryIface = egressState?.primaryInterface
+                if (primaryIface != null) {
+                    val chLabel = resolveLiveInterfaceDisplayName(primaryIface, channelLabelsByIface, otherTemplate)
+                    val isEscape = egressState.escapeSeverity == LiveEscapeSeverity.ACTIVE_ESCAPE
+                    val isMixed = egressState.escapeSeverity == LiveEscapeSeverity.HISTORICAL_MIXED
+                    val pillBg = when {
+                        isEscape -> MaterialTheme.colorScheme.errorContainer
+                        isMixed -> MaterialTheme.colorScheme.tertiaryContainer
+                        else -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                    }
+                    val pillFg = when {
+                        isEscape -> MaterialTheme.colorScheme.onErrorContainer
+                        isMixed -> MaterialTheme.colorScheme.onTertiaryContainer
+                        else -> MaterialTheme.colorScheme.onSecondaryContainer
+                    }
+                    Surface(shape = RoundedCornerShape(4.dp), color = pillBg) {
+                        Text(
+                            text = if (isEscape) "${stringResource(R.string.traffic_live_escape_active_badge)} · $chLabel" else chLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = pillFg,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
             val socketSummary = remember(proc, appItem) {
@@ -599,6 +649,10 @@ internal fun LiveProcessRow(
 internal fun LiveProcessConnectionsSheet(
     process: LiveProcessTrafficEntry,
     appItem: AppItem?,
+    egressState: LiveAppEgressState? = null,
+    channelLabelsByIface: Map<String, String> = emptyMap(),
+    onEditRule: (() -> Unit)? = null,
+    onResetStats: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val (rxColor, txColor) = rememberTrafficSemanticColors()
@@ -645,6 +699,119 @@ internal fun LiveProcessConnectionsSheet(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
+            }
+
+            if (egressState != null && (egressState.channels.isNotEmpty() || egressState.expectedInterface != null)) {
+                val otherTemplate = stringResource(R.string.traffic_live_other_interface)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(R.string.traffic_live_egress_section_title),
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (onResetStats != null && egressState.escapeSeverity != LiveEscapeSeverity.NONE) {
+                            TextButton(
+                                onClick = onResetStats,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text(stringResource(R.string.traffic_live_escape_reset_btn), style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                        if (onEditRule != null) {
+                            TextButton(
+                                onClick = onEditRule,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text(stringResource(R.string.traffic_live_escape_edit_rule), style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
+                Surface(
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (egressState.expectedInterface != null) {
+                            val expectedName = resolveLiveInterfaceDisplayName(
+                                egressState.expectedInterface,
+                                channelLabelsByIface,
+                                otherTemplate
+                            )
+                            val statusText = when (egressState.escapeSeverity) {
+                                LiveEscapeSeverity.ACTIVE_ESCAPE -> stringResource(R.string.traffic_live_escape_active_badge)
+                                LiveEscapeSeverity.HISTORICAL_MIXED -> stringResource(R.string.traffic_live_escape_mixed_badge)
+                                LiveEscapeSeverity.NONE -> stringResource(R.string.traffic_live_status_verified)
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.traffic_live_expected_channel, expectedName),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = statusText,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = when (egressState.escapeSeverity) {
+                                        LiveEscapeSeverity.ACTIVE_ESCAPE -> MaterialTheme.colorScheme.error
+                                        LiveEscapeSeverity.HISTORICAL_MIXED -> Color(0xFFB26A00)
+                                        LiveEscapeSeverity.NONE -> MaterialTheme.colorScheme.primary
+                                    }
+                                )
+                            }
+                        }
+                        egressState.channels.forEachIndexed { idx, ch ->
+                            if (idx > 0 || egressState.expectedInterface != null) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                            }
+                            val chLabel = resolveLiveInterfaceDisplayName(
+                                ch.interfaceName,
+                                channelLabelsByIface,
+                                otherTemplate
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "$chLabel (${ch.sharePercent}%)",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                    color = if (!ch.isExpected) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (ch.combinedBytesPerSec > 0L) {
+                                    Text(
+                                        text = "↓ ${TrafficRateFormatter.formatSpeed(ch.rxBytesPerSec)} · ↑ ${TrafficRateFormatter.formatSpeed(ch.txBytesPerSec)}",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                        color = if (!ch.isExpected) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                } else {
+                                    Text(
+                                        text = TrafficRateFormatter.formatTotalBytes(ch.totalBytes),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                        color = MaterialTheme.colorScheme.outline
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
 

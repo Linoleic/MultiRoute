@@ -33,6 +33,8 @@ import com.multiroute.util.AppTrafficSnapshot
 import com.multiroute.util.ChannelDnsDiagnosticResult
 import com.multiroute.util.ChannelHealthStatus
 import com.multiroute.util.ChannelTrafficStats
+import com.multiroute.util.LiveBidirectionalSnapshot
+import com.multiroute.util.LiveBidirectionalTrafficTracker
 import com.multiroute.util.LiveProcessSnapshot
 import com.multiroute.util.LiveProcessTrafficMonitor
 import com.multiroute.util.LiveProcessTrafficTracker
@@ -114,6 +116,10 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     private val liveProcessTracker = LiveProcessTrafficTracker()
     private val _liveProcessSnapshot = MutableStateFlow(LiveProcessSnapshot())
     val liveProcessSnapshot: StateFlow<LiveProcessSnapshot> = _liveProcessSnapshot.asStateFlow()
+
+    private val liveBidirectionalTracker = LiveBidirectionalTrafficTracker()
+    private val _liveBidirectionalSnapshot = MutableStateFlow(LiveBidirectionalSnapshot())
+    val liveBidirectionalSnapshot: StateFlow<LiveBidirectionalSnapshot> = _liveBidirectionalSnapshot.asStateFlow()
 
     internal val proxyUpstream = ProxyUpstreamController(application, viewModelScope, { _uiState.value.channels }) {
         refreshTransparentProxyDiagnostics(force = true)
@@ -231,9 +237,27 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
 
     suspend fun observeLiveProcessTraffic() {
         liveProcessTracker.reset()
+        liveBidirectionalTracker.reset()
         while (kotlinx.coroutines.currentCoroutineContext().isActive) {
             val startedAt = android.os.SystemClock.elapsedRealtime()
-            _liveProcessSnapshot.value = LiveProcessTrafficMonitor.sampleLiveProcesses(liveProcessTracker)
+            val state = _uiState.value
+            val expectedMap = resolveExpectedInterfaceMap()
+            val procSnapshot = LiveProcessTrafficMonitor.sampleLiveProcesses(liveProcessTracker)
+            _liveProcessSnapshot.value = procSnapshot
+            val kernelStats = if (state.isRootGranted && expectedMap.isNotEmpty()) {
+                SuHelper.readAppTrafficStats(expectedMap).also { _appTrafficStats.value = it }
+            } else {
+                emptyMap<Int, AppTrafficSnapshot>().also { _appTrafficStats.value = it }
+            }
+            val appLabels = buildAppMetaMap().mapValues { it.value.label }
+            _liveBidirectionalSnapshot.value = liveBidirectionalTracker.update(
+                processSnapshot = procSnapshot,
+                kernelSnapshots = kernelStats,
+                channels = state.channels,
+                expectedInterfacesByUid = expectedMap,
+                appLabelByUid = appLabels,
+                nowMs = procSnapshot.sampledAtMs.takeIf { it > 0L } ?: android.os.SystemClock.elapsedRealtime()
+            )
             val elapsed = android.os.SystemClock.elapsedRealtime() - startedAt
             val waitMs = (2_000L - elapsed).coerceAtLeast(300L)
             kotlinx.coroutines.delay(waitMs)
@@ -292,12 +316,25 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     fun resetAppTrafficStats() {
         viewModelScope.launch {
             SuHelper.resetAppTrafficStats()
+            liveBidirectionalTracker.reset()
+            val state = _uiState.value
             val expectedMap = resolveExpectedInterfaceMap()
-            _appTrafficStats.value = if (_uiState.value.isRootGranted && expectedMap.isNotEmpty()) {
+            val kernelStats = if (state.isRootGranted && expectedMap.isNotEmpty()) {
                 SuHelper.readAppTrafficStats(expectedMap)
             } else {
                 emptyMap()
             }
+            _appTrafficStats.value = kernelStats
+            val procSnapshot = _liveProcessSnapshot.value
+            val appLabels = buildAppMetaMap().mapValues { it.value.label }
+            _liveBidirectionalSnapshot.value = liveBidirectionalTracker.update(
+                processSnapshot = procSnapshot,
+                kernelSnapshots = kernelStats,
+                channels = state.channels,
+                expectedInterfacesByUid = expectedMap,
+                appLabelByUid = appLabels,
+                nowMs = android.os.SystemClock.elapsedRealtime()
+            )
             _uiState.update {
                 it.copy(snackBarMessage = getApplication<Application>().getString(com.multiroute.R.string.app_traffic_reset_done))
             }

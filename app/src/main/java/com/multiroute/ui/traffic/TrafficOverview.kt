@@ -1,6 +1,7 @@
 package com.multiroute.ui.traffic
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -10,8 +11,10 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -45,6 +48,8 @@ import com.multiroute.model.NetworkChannel
 import com.multiroute.ui.main.RollingMetricText
 import com.multiroute.ui.main.getTransportIcon
 import com.multiroute.util.ChannelTrafficStats
+import com.multiroute.util.LiveBidirectionalSnapshot
+import com.multiroute.util.LiveEscapeSeverity
 import com.multiroute.util.LiveProcessSnapshot
 import com.multiroute.util.LiveProcessTrafficEntry
 import com.multiroute.util.LiveRankStabilizer
@@ -296,11 +301,15 @@ internal fun LiveTrafficOverviewView(
     channelTraffic: Map<String, ChannelTrafficStats>,
     physicalSpeedHistory: List<TrafficPoint>,
     processSnapshot: LiveProcessSnapshot,
+    bidirectionalSnapshot: LiveBidirectionalSnapshot = LiveBidirectionalSnapshot(),
+    channelLabelsByIface: Map<String, String> = emptyMap(),
     isPaused: Boolean,
     onTogglePause: () -> Unit,
     installedByUid: Map<Int, AppItem>,
     onSwitchToChannels: () -> Unit,
     onSwitchToProcesses: () -> Unit,
+    onOpenChannelDetail: (NetworkChannel) -> Unit = {},
+    onOpenEscapeSheet: () -> Unit = {},
     onInspectProcess: (LiveProcessTrafficEntry) -> Unit
 ) {
     val context = LocalContext.current
@@ -326,9 +335,12 @@ internal fun LiveTrafficOverviewView(
     }
     val topChannels = remember(orderedChannels) { orderedChannels.take(4) }
 
+    val sourceProcesses = remember(bidirectionalSnapshot.fusedProcesses, processSnapshot.processes) {
+        bidirectionalSnapshot.fusedProcesses.ifEmpty { processSnapshot.processes }
+    }
     var prevProcessOrder by remember { mutableStateOf<List<String>>(emptyList()) }
-    val topProcs = remember(processSnapshot.processes) {
-        val external = processSnapshot.processes.filter { it.hasExternalActivity }
+    val topProcs = remember(sourceProcesses) {
+        val external = sourceProcesses.filter { it.hasExternalActivity }
         LiveRankStabilizer.stabilizeOrder(
             items = external,
             previousOrder = prevProcessOrder,
@@ -374,6 +386,67 @@ internal fun LiveTrafficOverviewView(
             .padding(bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // 0. Route-escape alert banner (only visible when anomalies exist)
+        val escapingApps = bidirectionalSnapshot.escapingApps
+        AnimatedVisibility(
+            visible = escapingApps.isNotEmpty(),
+            enter = expandVertically(spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(180)),
+            exit = shrinkVertically(spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMedium)) + fadeOut(tween(140))
+        ) {
+            val activeCount = escapingApps.count { it.escapeSeverity == LiveEscapeSeverity.ACTIVE_ESCAPE }
+            val hasActive = activeCount > 0
+            val bannerBg = if (hasActive) {
+                MaterialTheme.colorScheme.errorContainer
+            } else {
+                MaterialTheme.colorScheme.tertiaryContainer
+            }
+            val bannerFg = if (hasActive) {
+                MaterialTheme.colorScheme.onErrorContainer
+            } else {
+                MaterialTheme.colorScheme.onTertiaryContainer
+            }
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(onClick = onOpenEscapeSheet),
+                shape = RoundedCornerShape(12.dp),
+                color = bannerBg
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_symbol_warning),
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = bannerFg
+                    )
+                    Text(
+                        text = if (hasActive) {
+                            stringResource(R.string.traffic_live_escape_banner_active, activeCount)
+                        } else {
+                            stringResource(R.string.traffic_live_escape_banner_mixed, escapingApps.size)
+                        },
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = bannerFg,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = stringResource(R.string.traffic_live_escape_view_action),
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = bannerFg
+                    )
+                }
+            }
+        }
+
         // 1. Live Hero Card (60s rolling area chart)
         Card(
             modifier = Modifier.fillMaxWidth(),
@@ -541,11 +614,13 @@ internal fun LiveTrafficOverviewView(
                             else NetworkUtils.channelLabel(context, ch)
                         }
                         val st = channelTraffic[ch.interfaceName]
+                        val chApps = bidirectionalSnapshot.byInterface[ch.interfaceName].orEmpty()
+                        val hasChannelEscape = chApps.any { it.isEscapingHere }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(8.dp))
-                                .clickable(onClick = onSwitchToChannels)
+                                .clickable { onOpenChannelDetail(ch) }
                                 .padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -563,6 +638,20 @@ internal fun LiveTrafficOverviewView(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            if (hasChannelEscape) {
+                                Surface(
+                                    shape = RoundedCornerShape(4.dp),
+                                    color = MaterialTheme.colorScheme.errorContainer
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.traffic_live_escape_active_badge),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                        maxLines = 1
+                                    )
+                                }
+                            }
                             LiveDualSpeedColumn(stats = st, rxColor = rxColor, txColor = txColor)
                         }
                     }
@@ -622,6 +711,8 @@ internal fun LiveTrafficOverviewView(
                             appItem = installedByUid[proc.uid],
                             rxColor = rxColor,
                             txColor = txColor,
+                            egressState = bidirectionalSnapshot.byUid[proc.uid],
+                            channelLabelsByIface = channelLabelsByIface,
                             onClick = { onInspectProcess(proc) }
                         )
                     }

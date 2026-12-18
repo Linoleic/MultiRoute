@@ -39,6 +39,7 @@ import com.multiroute.data.TrafficDashboardSnapshot
 import com.multiroute.model.NetworkChannel
 import com.multiroute.ui.main.getTransportIcon
 import com.multiroute.util.ChannelTrafficStats
+import com.multiroute.util.LiveBidirectionalSnapshot
 import com.multiroute.util.NetworkUtils
 import com.multiroute.util.TrafficRateFormatter
 import com.multiroute.util.VpnTargets
@@ -304,7 +305,9 @@ internal fun SimQuotaProgressBanner(eval: com.multiroute.data.SimQuotaEvaluation
 internal fun LiveTrafficChannelsView(
     channels: List<NetworkChannel>,
     channelTraffic: Map<String, ChannelTrafficStats>,
-    isPaused: Boolean = false
+    bidirectionalSnapshot: LiveBidirectionalSnapshot = LiveBidirectionalSnapshot(),
+    isPaused: Boolean = false,
+    onOpenChannelDetail: (NetworkChannel) -> Unit = {}
 ) {
     val context = LocalContext.current
     val (rxColor, txColor) = rememberTrafficSemanticColors()
@@ -322,20 +325,24 @@ internal fun LiveTrafficChannelsView(
             title = stringResource(R.string.traffic_physical_channels_section),
             channels = physical,
             channelTraffic = channelTraffic,
+            bidirectionalSnapshot = bidirectionalSnapshot,
             rxColor = rxColor,
             txColor = txColor,
             isPaused = isPaused,
-            context = context
+            context = context,
+            onOpenChannelDetail = onOpenChannelDetail
         )
         if (virtual.isNotEmpty()) {
             LiveChannelsSectionCard(
                 title = stringResource(R.string.traffic_virtual_channels_section),
                 channels = virtual,
                 channelTraffic = channelTraffic,
+                bidirectionalSnapshot = bidirectionalSnapshot,
                 rxColor = rxColor,
                 txColor = txColor,
                 isPaused = isPaused,
-                context = context
+                context = context,
+                onOpenChannelDetail = onOpenChannelDetail
             )
         }
     }
@@ -347,10 +354,12 @@ private fun LiveChannelsSectionCard(
     title: String,
     channels: List<NetworkChannel>,
     channelTraffic: Map<String, ChannelTrafficStats>,
+    bidirectionalSnapshot: LiveBidirectionalSnapshot,
     rxColor: Color,
     txColor: Color,
     isPaused: Boolean,
-    context: android.content.Context
+    context: android.content.Context,
+    onOpenChannelDetail: (NetworkChannel) -> Unit
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -382,7 +391,16 @@ private fun LiveChannelsSectionCard(
                         else NetworkUtils.channelLabel(context, ch)
                     }
                     val st = channelTraffic[ch.interfaceName]
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val chApps = bidirectionalSnapshot.byInterface[ch.interfaceName].orEmpty()
+                    val hasChannelEscape = chApps.any { it.isEscapingHere }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onOpenChannelDetail(ch) }
+                            .padding(vertical = 2.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -401,6 +419,27 @@ private fun LiveChannelsSectionCard(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            if (hasChannelEscape) {
+                                Surface(
+                                    shape = RoundedCornerShape(4.dp),
+                                    color = MaterialTheme.colorScheme.errorContainer
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.traffic_live_escape_active_badge),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                        maxLines = 1
+                                    )
+                                }
+                            } else if (chApps.isNotEmpty()) {
+                                Text(
+                                    text = stringResource(R.string.traffic_live_channel_app_count, chApps.size),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                    color = MaterialTheme.colorScheme.outline,
+                                    maxLines = 1
+                                )
+                            }
                             LiveDualSpeedColumn(stats = st, rxColor = rxColor, txColor = txColor)
                         }
                         LiveSpeedAreaChart(
