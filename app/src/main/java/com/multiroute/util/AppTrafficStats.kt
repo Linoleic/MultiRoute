@@ -104,7 +104,10 @@ object AppTrafficStatsParser {
 
                 val srcIdx = tokens.indexOfFirst { it == "0.0.0.0/0" || it == "::/0" }
                 if (srcIdx < 5) continue
-                val iface = normalizeInterface(tokens[srcIdx - 1])
+                val outToken = tokens[srcIdx - 1]
+                val dstToken = tokens.getOrNull(srcIdx + 1)
+                if (outToken == "*" || (dstToken != "0.0.0.0/0" && dstToken != "::/0")) continue
+                val iface = normalizeInterface(outToken)
                 val perIface = result.getOrPut(uid) { LinkedHashMap() }
                 val prev = perIface[iface] ?: BidirectionalCounter()
                 perIface[iface] = prev.copy(
@@ -120,7 +123,10 @@ object AppTrafficStatsParser {
 
                 val srcIdx = tokens.indexOfFirst { it == "0.0.0.0/0" || it == "::/0" }
                 if (srcIdx < 5) continue
-                val iface = normalizeInterface(tokens[srcIdx - 2])
+                val inToken = tokens[srcIdx - 2]
+                val dstToken = tokens.getOrNull(srcIdx + 1)
+                if (inToken == "*" || (dstToken != "0.0.0.0/0" && dstToken != "::/0")) continue
+                val iface = normalizeInterface(inToken)
                 val perIface = result.getOrPut(uid) { LinkedHashMap() }
                 val prev = perIface[iface] ?: BidirectionalCounter()
                 perIface[iface] = prev.copy(

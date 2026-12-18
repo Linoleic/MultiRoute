@@ -58,6 +58,8 @@ import com.multiroute.util.VpnTargets
 import java.text.SimpleDateFormat
 import java.time.format.DateTimeFormatter
 import java.util.Date
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import java.util.Locale
 import kotlinx.coroutines.launch
 
@@ -233,6 +235,7 @@ internal fun TrafficStatsTab(
     val channelTraffic by viewModel.channelTraffic.collectAsState()
     val liveProcessSnapshot by viewModel.liveProcessSnapshot.collectAsState()
     val liveBidirectionalSnapshot by viewModel.liveBidirectionalSnapshot.collectAsState()
+    val hotspotState by viewModel.hotspotController.state.collectAsState()
 
     var isRealtimeMode by rememberSaveable { mutableStateOf(true) }
     var isRealtimePaused by rememberSaveable { mutableStateOf(false) }
@@ -698,14 +701,39 @@ internal fun TrafficStatsTab(
     val inspectedLiveCh = inspectedLiveChannelIface?.let { iface ->
         uiState.channels.firstOrNull { it.interfaceName == iface }
     }
+    LaunchedEffect(inspectedLiveCh?.interfaceName, inspectedLiveCh?.isHotspot, isRealtimeMode, isRealtimePaused) {
+        if (!isRealtimeMode || isRealtimePaused || inspectedLiveCh?.isHotspot != true) return@LaunchedEffect
+        while (isActive) {
+            viewModel.hotspotController.refresh(includeConfig = false)
+            delay(2_000L)
+        }
+    }
     if (inspectedLiveCh != null) {
+        val scopedHotspotClients = if (inspectedLiveCh.isHotspot) {
+            hotspotState.clients.filter { it.iface == inspectedLiveCh.interfaceName }
+                .ifEmpty { hotspotState.clients }
+        } else {
+            emptyList()
+        }
         LiveChannelDetailSheet(
             channel = inspectedLiveCh,
             channelStats = channelTraffic[inspectedLiveCh.interfaceName],
-            liveApps = liveBidirectionalSnapshot.byInterface[inspectedLiveCh.interfaceName].orEmpty(),
+            liveApps = if (inspectedLiveCh.isHotspot) {
+                emptyList()
+            } else {
+                liveBidirectionalSnapshot.byInterface[inspectedLiveCh.interfaceName].orEmpty()
+            },
             channelLabelsByIface = channelLabelsByIface,
             installedByUid = installedByUid,
             isPaused = isRealtimePaused,
+            hotspotClients = scopedHotspotClients,
+            hotspotClientTraffic = hotspotState.clientTraffic,
+            hotspotPolicies = hotspotState.savedPolicies,
+            hotspotClientStatsEnabled = hotspotState.settings.clientStatsEnabled,
+            onOpenHotspotSettings = {
+                inspectedLiveChannelIface = null
+                viewModel.openHotspotSettings()
+            },
             onDismiss = { inspectedLiveChannelIface = null },
             onSelectApp = { appRate ->
                 inspectedLiveChannelIface = null

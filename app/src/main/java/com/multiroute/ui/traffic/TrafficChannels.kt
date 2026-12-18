@@ -391,8 +391,12 @@ private fun LiveChannelsSectionCard(
                         else NetworkUtils.channelLabel(context, ch)
                     }
                     val st = channelTraffic[ch.interfaceName]
-                    val chApps = bidirectionalSnapshot.byInterface[ch.interfaceName].orEmpty()
-                    val hasChannelEscape = chApps.any { it.isEscapingHere }
+                    val chApps = if (ch.isHotspot) {
+                        emptyList()
+                    } else {
+                        bidirectionalSnapshot.byInterface[ch.interfaceName].orEmpty()
+                    }
+                    val hasChannelEscape = !ch.isHotspot && chApps.any { it.isEscapingHere }
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()

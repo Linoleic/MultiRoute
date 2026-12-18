@@ -1618,6 +1618,11 @@
     <string name="traffic_app_channels_title">各网络通道分布</string>
     <string name="traffic_edit_routing_rule">修改分流规则</string>
     <string name="traffic_hotspot_clients_title">热点客户端实时流量</string>
+    <string name="traffic_live_hotspot_clients_title">已连接热点设备</string>
+    <string name="traffic_live_hotspot_client_count">%1$d 台已连接</string>
+    <string name="traffic_live_hotspot_no_clients">当前暂无已连接热点设备</string>
+    <string name="traffic_live_hotspot_stats_hint">开启热点分设备统计后可查看各设备实时速率与流量</string>
+    <string name="traffic_live_hotspot_open_settings">前往热点管理</string>
     <string name="traffic_cat_physical">物理通道</string>
     <string name="traffic_cat_vpn">VPN 隧道</string>
     <string name="traffic_cat_hotspot">热点转发</string>

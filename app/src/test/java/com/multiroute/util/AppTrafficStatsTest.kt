@@ -143,4 +143,75 @@ class AppTrafficStatsTest {
         val txOnly = AppTrafficStatsParser.parseChainOutput(lines)
         assertEquals(12L to 2_500L, txOnly.getValue(10568).getValue("tun1"))
     }
+
+    @Test
+    fun statsAccountingExcludesLanBypassBeforeConnmarkOnlyForPhysicalUids() {
+        val cmds = RouteRuleBuilder.buildStatsAccountingCommands(
+            routedUids = listOf(10251, 10568),
+            accountingInterfaces = listOf("rmnet_data2", "wlan0", "tun0"),
+            enableBidirectional = true,
+            lanBypassUids = setOf(10251)
+        )
+        val joined = cmds.joinToString(" ")
+
+        // Chain-level link-local / multicast / broadcast skips
+        assertTrue(joined.contains("/system/bin/iptables -t mangle -A MULTIROUTE_STATS -d 169.254.0.0/16 -j RETURN;"))
+        assertTrue(joined.contains("/system/bin/iptables -t mangle -A MULTIROUTE_STATS -d 224.0.0.0/4 -j RETURN;"))
+        assertTrue(joined.contains("/system/bin/iptables -t mangle -A MULTIROUTE_STATS -d 255.255.255.255/32 -j RETURN;"))
+        assertTrue(joined.contains("/system/bin/ip6tables -t mangle -A MULTIROUTE_STATS -d fe80::/10 -j RETURN;"))
+        assertTrue(joined.contains("/system/bin/ip6tables -t mangle -A MULTIROUTE_STATS -d ff00::/8 -j RETURN;"))
+        assertTrue(joined.contains("/system/bin/iptables -t mangle -A MULTIROUTE_STATS_IN -s 169.254.0.0/16 -j RETURN;"))
+        assertTrue(joined.contains("/system/bin/ip6tables -t mangle -A MULTIROUTE_STATS_IN -s fe80::/10 -j RETURN;"))
+
+        // Physical UID 10251 gets private LAN skips BEFORE CONNMARK stamping
+        val v4LanIdx = cmds.indexOfFirst {
+            it.contains("-t mangle -A MULTIROUTE_STATS -m owner --uid-owner 10251 -d 192.168.0.0/16 -j RETURN;")
+        }
+        val v4ConnmarkIdx = cmds.indexOfFirst {
+            it.contains("-t mangle -A MULTIROUTE_STATS -m owner --uid-owner 10251 -m connmark --mark 0x0/0xff00000 -j CONNMARK")
+        }
+        assertTrue(v4LanIdx >= 0 && v4ConnmarkIdx > v4LanIdx)
+        assertTrue(joined.contains("-A MULTIROUTE_STATS -m owner --uid-owner 10251 -d 10.0.0.0/8 -j RETURN;"))
+        assertTrue(joined.contains("-A MULTIROUTE_STATS -m owner --uid-owner 10251 -d 172.16.0.0/12 -j RETURN;"))
+        assertTrue(joined.contains("-A MULTIROUTE_STATS -m owner --uid-owner 10251 -d fc00::/7 -j RETURN;"))
+        assertTrue(joined.contains("-A MULTIROUTE_STATS_IN -m connmark --mark 0x100000/0xff00000 -s 192.168.0.0/16 -j RETURN;"))
+        assertTrue(joined.contains("-A MULTIROUTE_STATS_IN -m connmark --mark 0x100000/0xff00000 -s fc00::/7 -j RETURN;"))
+
+        // VPN UID 10568 must NOT skip private LAN/intranet traffic
+        assertFalse(joined.contains("--uid-owner 10568 -d 192.168.0.0/16"))
+        assertFalse(joined.contains("--uid-owner 10568 -d 10.0.0.0/8"))
+        assertFalse(joined.contains("--uid-owner 10568 -d fc00::/7"))
+        assertFalse(joined.contains("--mark 0x200000/0xff00000 -s 192.168.0.0/16"))
+    }
+
+    @Test
+    fun parseBidirectionalChainOutputIgnoresLanSkipReturnRules() {
+        val lines = listOf(
+            "Chain MULTIROUTE_STATS (1 references)",
+            "    pkts      bytes target     prot opt in     out     source               destination",
+            "       5      600 RETURN     all  --  *      *       0.0.0.0/0            224.0.0.0/4",
+            "      27    11888 RETURN     all  --  *      *       0.0.0.0/0            192.168.0.0/16       owner UID match 10251",
+            "     100    50000 CONNMARK   all  --  *      *       0.0.0.0/0            0.0.0.0/0            owner UID match 10251 connmark match  0x0/0xff00000 CONNMARK xset 0x100000/0xff00000",
+            "     100    50000 RETURN     all  --  *      rmnet_data2 0.0.0.0/0        0.0.0.0/0            owner UID match 10251",
+            "       2      400 RETURN     all  --  *      !lo     0.0.0.0/0            0.0.0.0/0            owner UID match 10251",
+            AppTrafficStatsParser.IN_V4_SEPARATOR,
+            "Chain MULTIROUTE_STATS_IN (1 references)",
+            "    pkts      bytes target     prot opt in     out     source               destination",
+            "      12     2400 RETURN     all  --  *      *       192.168.0.0/16       0.0.0.0/0            connmark match  0x100000/0xff00000",
+            "      80    90000 RETURN     all  --  rmnet_data2 *  0.0.0.0/0            0.0.0.0/0            connmark match  0x100000/0xff00000"
+        )
+
+        val summary = AppTrafficStatsParser.parseAndSummarize(
+            lines = lines,
+            expectedInterfacesByUid = mapOf(10251 to "rmnet_data2")
+        )
+
+        val flclash = summary.getValue(10251)
+        assertEquals(AppEgressVerificationState.MIXED, flclash.verification)
+        assertEquals(90_000L, flclash.rxBytes)
+        assertEquals(50_400L, flclash.txBytes)
+        assertEquals(2, flclash.breakdown.size)
+        assertEquals("rmnet_data2", flclash.breakdown[0].interfaceName)
+        assertEquals(AppTrafficStatsParser.OTHER_INTERFACE_KEY, flclash.breakdown[1].interfaceName)
+    }
 }

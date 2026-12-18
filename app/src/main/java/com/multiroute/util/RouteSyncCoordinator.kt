@@ -58,7 +58,8 @@ internal class RouteSyncCoordinator(
     private data class StatsSyncSignature(
         val uids: List<Int>,
         val ifaces: List<String>,
-        val bidirectional: Boolean
+        val bidirectional: Boolean,
+        val lanBypassUids: List<Int>
     )
 
     private var lastStatsSignature: StatsSyncSignature? = null
@@ -894,8 +895,12 @@ internal class RouteSyncCoordinator(
         // 5. Deploy / update Magisk/KernelSU boot-time service.d restore script
         if (success) {
             val routedUids = activeChannelMap.values.flatten()
+            val physicalRoutedUids = activeChannelMap
+                .filterKeys { RouteRuleBuilder.isValidInterfaceName(it) && it !in vpnChannels.keys && !RouteRuleBuilder.isTunnelInterface(it) }
+                .values
+                .flatten()
             val accountingIfaces = runtimeChannels.filterNot { it.isHotspot }.map { it.interfaceName } + activeChannelMap.keys
-            syncStatsAccounting(context, routedUids, accountingIfaces)
+            syncStatsAccounting(context, routedUids, accountingIfaces, physicalRoutedUids)
 
             val dynamicUids = scenario.effectiveRules.filterValues {
                 CellularTargets.isSim(it) || VpnTargets.isVpn(it)
@@ -960,7 +965,8 @@ internal class RouteSyncCoordinator(
     private fun syncStatsAccounting(
         context: Context,
         routedUids: Collection<Int>,
-        accountingInterfaces: Collection<String>
+        accountingInterfaces: Collection<String>,
+        lanBypassUids: Collection<Int> = emptyList()
     ) {
         val safeUids = routedUids.filter(RouteRuleBuilder::isValidUid).distinct().sorted()
         val safeIfaces = accountingInterfaces
@@ -968,6 +974,7 @@ internal class RouteSyncCoordinator(
             .distinct()
             .sorted()
             .take(12)
+        val safeLanBypassUids = lanBypassUids.filter(RouteRuleBuilder::isValidUid).distinct().sorted()
 
         if (safeUids.isEmpty()) {
             com.multiroute.data.TrafficSnapshotCollector.captureAppStatsBeforeFlushSync(context)
@@ -978,7 +985,7 @@ internal class RouteSyncCoordinator(
         }
 
         val bidirectional = probeConnmarkSupport()
-        val signature = StatsSyncSignature(safeUids, safeIfaces, bidirectional)
+        val signature = StatsSyncSignature(safeUids, safeIfaces, bidirectional, safeLanBypassUids)
         if (signature == lastStatsSignature) {
             val v4Present = shell.executeCommand(
                 "${RouteRuleBuilder.IPTABLES_BIN} -t mangle -C POSTROUTING -j ${RouteRuleBuilder.STATS_MANGLE_CHAIN} 2>/dev/null",
@@ -995,7 +1002,8 @@ internal class RouteSyncCoordinator(
         val cmd = RouteRuleBuilder.buildStatsAccountingCommands(
             routedUids = safeUids,
             accountingInterfaces = safeIfaces,
-            enableBidirectional = bidirectional
+            enableBidirectional = bidirectional,
+            lanBypassUids = safeLanBypassUids.toSet()
         ).joinToString(" ")
         if (shell.executeCommand(cmd, timeoutSeconds = RULE_SCRIPT_TIMEOUT_SECONDS)) {
             lastStatsSignature = signature
@@ -1005,10 +1013,11 @@ internal class RouteSyncCoordinator(
             val fallbackCmd = RouteRuleBuilder.buildStatsAccountingCommands(
                 routedUids = safeUids,
                 accountingInterfaces = safeIfaces,
-                enableBidirectional = false
+                enableBidirectional = false,
+                lanBypassUids = safeLanBypassUids.toSet()
             ).joinToString(" ")
             if (shell.executeCommand(fallbackCmd, timeoutSeconds = RULE_SCRIPT_TIMEOUT_SECONDS)) {
-                lastStatsSignature = StatsSyncSignature(safeUids, safeIfaces, false)
+                lastStatsSignature = StatsSyncSignature(safeUids, safeIfaces, false, safeLanBypassUids)
             } else {
                 Log.w(TAG, "Failed to sync MULTIROUTE_STATS accounting chain")
             }

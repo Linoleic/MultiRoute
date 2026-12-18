@@ -1623,6 +1623,11 @@
     <string name="traffic_app_channels_title">Traffic by channel</string>
     <string name="traffic_edit_routing_rule">Edit routing rule</string>
     <string name="traffic_hotspot_clients_title">Hotspot client traffic</string>
+    <string name="traffic_live_hotspot_clients_title">Connected hotspot clients</string>
+    <string name="traffic_live_hotspot_client_count">%1$d connected</string>
+    <string name="traffic_live_hotspot_no_clients">No hotspot clients connected</string>
+    <string name="traffic_live_hotspot_stats_hint">Enable per-client hotspot stats to view per-device speed and usage</string>
+    <string name="traffic_live_hotspot_open_settings">Hotspot manager</string>
     <string name="traffic_cat_physical">Physical</string>
     <string name="traffic_cat_vpn">VPN tunnel</string>
     <string name="traffic_cat_hotspot">Hotspot</string>

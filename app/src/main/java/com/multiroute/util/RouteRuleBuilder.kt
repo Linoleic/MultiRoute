@@ -399,12 +399,15 @@ object RouteRuleBuilder {
      * for [routedUids] across [accountingInterfaces], plus a non-loopback catch-all rule per UID.
      * When [enableBidirectional] is true, also stamps CONNMARK bits 20..27 on outbound packets
      * and creates [STATS_IN_MANGLE_CHAIN] in `mangle INPUT` for incoming RX accounting.
+     * Excludes non-routable link-local/multicast/broadcast traffic chain-wide and private LAN
+     * subnets for [lanBypassUids] so legitimate LAN bypass traffic is not misreported as escape.
      * Drops and deletes the chains cleanly when [routedUids] has no valid entries.
      */
     fun buildStatsAccountingCommands(
         routedUids: Collection<Int>,
         accountingInterfaces: Collection<String>,
-        enableBidirectional: Boolean = false
+        enableBidirectional: Boolean = false,
+        lanBypassUids: Set<Int> = emptySet()
     ): List<String> {
         val safeUids = routedUids.filter(::isValidUid).distinct().sorted()
         val safeIfaces = accountingInterfaces
@@ -415,7 +418,15 @@ object RouteRuleBuilder {
 
         val commands = mutableListOf<String>()
         val maskHex = "0x${STATS_CONNMARK_MASK.toString(16)}"
+        val v4ChainSkipCidrs = listOf("169.254.0.0/16", "224.0.0.0/4", "255.255.255.255/32")
+        val v6ChainSkipCidrs = listOf("fe80::/10", "ff00::/8")
+        val v4InSkipCidrs = listOf("169.254.0.0/16", "224.0.0.0/4")
+        val v6InSkipCidrs = listOf("fe80::/10", "ff00::/8")
+        val v4LanCidrs = listOf("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
+        val v6LanCidrs = listOf("fc00::/7")
+
         for (bin in listOf(IPTABLES_BIN, IP6TABLES_BIN)) {
+            val isV6 = bin == IP6TABLES_BIN
             if (safeUids.isEmpty() || !enableBidirectional) {
                 commands.add("$bin -t mangle -D INPUT -j $STATS_IN_MANGLE_CHAIN 2>/dev/null || true;")
                 commands.add("$bin -t mangle -F $STATS_IN_MANGLE_CHAIN 2>/dev/null || true;")
@@ -432,6 +443,9 @@ object RouteRuleBuilder {
                     "$bin -t mangle -C POSTROUTING -j $STATS_MANGLE_CHAIN 2>/dev/null || " +
                         "$bin -t mangle -A POSTROUTING -j $STATS_MANGLE_CHAIN;"
                 )
+                for (cidr in if (isV6) v6ChainSkipCidrs else v4ChainSkipCidrs) {
+                    commands.add("$bin -t mangle -A $STATS_MANGLE_CHAIN -d $cidr -j RETURN;")
+                }
                 if (enableBidirectional) {
                     commands.add("$bin -t mangle -N $STATS_IN_MANGLE_CHAIN 2>/dev/null || true;")
                     commands.add("$bin -t mangle -F $STATS_IN_MANGLE_CHAIN;")
@@ -439,8 +453,20 @@ object RouteRuleBuilder {
                         "$bin -t mangle -C INPUT -j $STATS_IN_MANGLE_CHAIN 2>/dev/null || " +
                             "$bin -t mangle -A INPUT -j $STATS_IN_MANGLE_CHAIN;"
                     )
+                    for (cidr in if (isV6) v6InSkipCidrs else v4InSkipCidrs) {
+                        commands.add("$bin -t mangle -A $STATS_IN_MANGLE_CHAIN -s $cidr -j RETURN;")
+                    }
                 }
                 safeUids.forEachIndexed { idx, uid ->
+                    val skipLan = uid in lanBypassUids
+                    val lanCidrs = if (isV6) v6LanCidrs else v4LanCidrs
+                    if (skipLan) {
+                        for (cidr in lanCidrs) {
+                            commands.add(
+                                "$bin -t mangle -A $STATS_MANGLE_CHAIN -m owner --uid-owner $uid -d $cidr -j RETURN;"
+                            )
+                        }
+                    }
                     val markHex = if (enableBidirectional && idx < STATS_CONNMARK_MAX_UIDS) {
                         "0x${((idx + 1) shl STATS_CONNMARK_SHIFT).toString(16)}"
                     } else null
@@ -455,6 +481,13 @@ object RouteRuleBuilder {
                     }
                     commands.add("$bin -t mangle -A $STATS_MANGLE_CHAIN -m owner --uid-owner $uid ! -o lo -j RETURN;")
                     if (markHex != null) {
+                        if (skipLan) {
+                            for (cidr in lanCidrs) {
+                                commands.add(
+                                    "$bin -t mangle -A $STATS_IN_MANGLE_CHAIN -m connmark --mark $markHex/$maskHex -s $cidr -j RETURN;"
+                                )
+                            }
+                        }
                         for (iface in safeIfaces) {
                             commands.add(
                                 "$bin -t mangle -A $STATS_IN_MANGLE_CHAIN -m connmark --mark $markHex/$maskHex -i $iface -j RETURN;"

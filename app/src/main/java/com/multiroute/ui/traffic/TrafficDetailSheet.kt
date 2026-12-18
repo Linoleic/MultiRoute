@@ -138,107 +138,115 @@ internal fun ChannelDetailSheet(
                 }
             }
 
-            if (hotspotClients.isNotEmpty()) {
+            if (channel.category == ChannelCategory.HOTSPOT) {
                 Text(
                     text = stringResource(R.string.traffic_hotspot_clients_title),
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.primary
                 )
-                Surface(
-                    shape = MaterialTheme.shapes.large,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        hotspotClients.forEachIndexed { idx, client ->
-                            if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = client.mac,
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Text(
-                                    text = "↓ ${TrafficRateFormatter.formatTotalBytes(client.rxBytes)} · ↑ ${TrafficRateFormatter.formatTotalBytes(client.txBytes)}",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                if (hotspotClients.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.traffic_live_hotspot_no_clients),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.outline
+                    )
+                } else {
+                    Surface(
+                        shape = MaterialTheme.shapes.large,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            hotspotClients.forEachIndexed { idx, client ->
+                                if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = client.mac,
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        text = "↓ ${TrafficRateFormatter.formatTotalBytes(client.rxBytes)} · ↑ ${TrafficRateFormatter.formatTotalBytes(client.txBytes)}",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
                     }
                 }
-            }
-
-            Text(
-                text = stringResource(R.string.traffic_channel_apps_title),
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.primary
-            )
-            if (apps.isEmpty()) {
-                Text(
-                    text = stringResource(R.string.traffic_no_app_data),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.outline
-                )
             } else {
-                Surface(
-                    shape = MaterialTheme.shapes.large,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        apps.forEachIndexed { idx, app ->
-                            if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-                            val appItem = installedByRuleKey[app.appKey] ?: installedByUid[app.uid]
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable { onSelectApp(app.appKey) }
-                                    .padding(vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                if (appItem != null) {
-                                    AppIcon(drawable = appItem.icon, size = 28.dp)
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Text(
-                                            text = appItem?.appName ?: app.label,
-                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                            modifier = Modifier.weight(1f, fill = false),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        if (appItem == null && app.uid >= 0 && app.label != "UID ${app.uid}") {
-                                            SystemUidBadge(uid = app.uid)
+                Text(
+                    text = stringResource(R.string.traffic_channel_apps_title),
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.primary
+                )
+                if (apps.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.traffic_no_app_data),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.outline
+                    )
+                } else {
+                    Surface(
+                        shape = MaterialTheme.shapes.large,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            apps.forEachIndexed { idx, app ->
+                                if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                                val appItem = installedByRuleKey[app.appKey] ?: installedByUid[app.uid]
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { onSelectApp(app.appKey) }
+                                        .padding(vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    if (appItem != null) {
+                                        AppIcon(drawable = appItem.icon, size = 28.dp)
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = appItem?.appName ?: app.label,
+                                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                modifier = Modifier.weight(1f, fill = false),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (appItem == null && app.uid >= 0 && app.label != "UID ${app.uid}") {
+                                                SystemUidBadge(uid = app.uid)
+                                            }
                                         }
+                                        Text(
+                                            text = "↓ ${TrafficRateFormatter.formatTotalBytes(app.rxBytes)} · ↑ ${TrafficRateFormatter.formatTotalBytes(app.txBytes)}",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                            color = MaterialTheme.colorScheme.outline
+                                        )
                                     }
                                     Text(
-                                        text = "↓ ${TrafficRateFormatter.formatTotalBytes(app.rxBytes)} · ↑ ${TrafficRateFormatter.formatTotalBytes(app.txBytes)}",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                        color = MaterialTheme.colorScheme.outline
+                                        text = "${TrafficRateFormatter.formatTotalBytes(app.totalBytes)} (${app.sharePercent}%)",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_symbol_chevron_right),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                        tint = MaterialTheme.colorScheme.outline
                                     )
                                 }
-                                Text(
-                                    text = "${TrafficRateFormatter.formatTotalBytes(app.totalBytes)} (${app.sharePercent}%)",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_symbol_chevron_right),
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                    tint = MaterialTheme.colorScheme.outline
-                                )
                             }
                         }
                     }
