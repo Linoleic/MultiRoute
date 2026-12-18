@@ -63,7 +63,7 @@ internal fun AppsSubView(
     var showSortMenu by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
-    LaunchedEffect(dashboard.range, sortMode, selectedChannelFilter, routedOnly) {
+    LaunchedEffect(dashboard.range, dashboard.customRange, sortMode, selectedChannelFilter, routedOnly) {
         listState.scrollToItem(0)
     }
 

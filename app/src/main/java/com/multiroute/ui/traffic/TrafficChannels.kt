@@ -50,10 +50,18 @@ internal fun ChannelsSubView(
     onOpenChannel: (String) -> Unit
 ) {
     AnimatedContent(
-        targetState = dashboard.range,
+        targetState = dashboard.range to dashboard.customRange,
         modifier = Modifier.fillMaxSize(),
         transitionSpec = {
-            val forward = targetState.displayOrder() > initialState.displayOrder()
+            val forward = when {
+                targetState.first != initialState.first ->
+                    targetState.first.displayOrder() > initialState.first.displayOrder()
+                else -> {
+                    val tDate = targetState.second?.startDate
+                    val iDate = initialState.second?.startDate
+                    if (tDate != null && iDate != null) tDate > iDate else true
+                }
+            }
             val enter = slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) {
                 if (forward) it / 16 else -it / 16
             } + fadeIn(tween(200))

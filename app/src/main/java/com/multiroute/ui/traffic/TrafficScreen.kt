@@ -5,9 +5,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -16,7 +16,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -28,6 +30,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
@@ -308,6 +311,25 @@ internal fun TrafficStatsTab(
                 isCustomActive -> -1
                 else -> timeOptions.indexOfFirst { it.first == range }.coerceAtLeast(1)
             }
+            val calendarHaptic = LocalHapticFeedback.current
+            val calendarBg by animateColorAsState(
+                targetValue = if (isCustomActive) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHigh
+                },
+                animationSpec = tween(180),
+                label = "calendar_btn_bg"
+            )
+            val calendarTint by animateColorAsState(
+                targetValue = if (isCustomActive) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                animationSpec = tween(180),
+                label = "calendar_btn_tint"
+            )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -333,24 +355,19 @@ internal fun TrafficStatsTab(
                     modifier = Modifier
                         .size(36.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .clickable { showDateRangePicker = true },
+                        .clickable {
+                            calendarHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            showDateRangePicker = true
+                        },
                     shape = RoundedCornerShape(12.dp),
-                    color = if (isCustomActive) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerHigh
-                    }
+                    color = calendarBg
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             painter = painterResource(R.drawable.ic_symbol_date_range),
                             contentDescription = stringResource(R.string.traffic_custom_range_cd),
                             modifier = Modifier.size(18.dp),
-                            tint = if (isCustomActive) {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            }
+                            tint = calendarTint
                         )
                     }
                 }
@@ -358,8 +375,12 @@ internal fun TrafficStatsTab(
 
             AnimatedVisibility(
                 visible = isCustomActive,
-                enter = expandVertically(tween(200)) + fadeIn(tween(180)),
-                exit = shrinkVertically(tween(160)) + fadeOut(tween(140))
+                enter = expandVertically(
+                    spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)
+                ) + fadeIn(tween(200)),
+                exit = shrinkVertically(
+                    spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMedium)
+                ) + fadeOut(tween(150))
             ) {
                 val activeCustom = customRange ?: return@AnimatedVisibility
                 val dateFmt = remember { DateTimeFormatter.ofPattern("yyyy/MM/dd", Locale.US) }
@@ -368,11 +389,23 @@ internal fun TrafficStatsTab(
                 } else {
                     "${activeCustom.startDate.format(dateFmt)} – ${activeCustom.endDate.format(dateFmt)}"
                 }
+                val bannerText = if (activeCustom.isSingleDay) {
+                    rangeLabel
+                } else {
+                    stringResource(
+                        R.string.traffic_custom_range_banner_days,
+                        rangeLabel,
+                        activeCustom.dayCount.toInt()
+                    )
+                }
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
-                        .clickable { showDateRangePicker = true },
+                        .clickable {
+                            calendarHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            showDateRangePicker = true
+                        },
                     shape = RoundedCornerShape(10.dp),
                     color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
                 ) {
@@ -389,26 +422,31 @@ internal fun TrafficStatsTab(
                             modifier = Modifier.size(16.dp),
                             tint = MaterialTheme.colorScheme.onSecondaryContainer
                         )
-                        Text(
-                            text = if (activeCustom.isSingleDay) {
-                                rangeLabel
-                            } else {
-                                stringResource(
-                                    R.string.traffic_custom_range_banner_days,
-                                    rangeLabel,
-                                    activeCustom.dayCount.toInt()
-                                )
-                            },
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontWeight = FontWeight.Medium,
-                                fontFeatureSettings = "tnum"
-                            ),
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        AnimatedContent(
+                            targetState = bannerText,
                             modifier = Modifier.weight(1f),
-                            maxLines = 1
-                        )
+                            transitionSpec = {
+                                (fadeIn(tween(180)) + slideInVertically(tween(180)) { it / 6 })
+                                    .togetherWith(fadeOut(tween(120)) + slideOutVertically(tween(120)) { -it / 6 })
+                                    .using(null)
+                            },
+                            label = "custom_range_banner_text"
+                        ) { label ->
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.Medium,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                maxLines = 1
+                            )
+                        }
                         IconButton(
-                            onClick = { viewModel.clearCustomTrafficDateRange() },
+                            onClick = {
+                                calendarHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                viewModel.clearCustomTrafficDateRange()
+                            },
                             modifier = Modifier.size(28.dp)
                         ) {
                             Icon(
@@ -678,11 +716,32 @@ private fun AnimatedTimeRangeBar(
 ) {
     val haptic = LocalHapticFeedback.current
     val hasSelection = selectedIndex in options.indices
-    val safeIndex = if (hasSelection) selectedIndex else 0
+    var wasSelected by remember { mutableStateOf(hasSelection) }
+    val slotProgress = remember { Animatable(if (hasSelection) selectedIndex.toFloat() else 0f) }
+
+    LaunchedEffect(selectedIndex, hasSelection) {
+        if (hasSelection) {
+            if (!wasSelected) {
+                slotProgress.snapTo(selectedIndex.toFloat())
+            } else {
+                slotProgress.animateTo(
+                    targetValue = selectedIndex.toFloat(),
+                    animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMedium)
+                )
+            }
+        }
+        wasSelected = hasSelection
+    }
+
     val indicatorAlpha by animateFloatAsState(
         targetValue = if (hasSelection) 1f else 0f,
         animationSpec = tween(180),
         label = "time_range_indicator_alpha"
+    )
+    val indicatorScale by animateFloatAsState(
+        targetValue = if (hasSelection) 1f else 0.92f,
+        animationSpec = tween(180),
+        label = "time_range_indicator_scale"
     )
 
     Surface(
@@ -698,17 +757,16 @@ private fun AnimatedTimeRangeBar(
                 .padding(3.dp)
         ) {
             val slotWidth = maxWidth / options.size.coerceAtLeast(1)
-            val indicatorOffset by animateDpAsState(
-                targetValue = slotWidth * safeIndex,
-                animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMedium),
-                label = "time_range_indicator"
-            )
 
             Surface(
                 modifier = Modifier
-                    .offset(x = indicatorOffset)
+                    .offset(x = slotWidth * slotProgress.value)
                     .width(slotWidth)
-                    .fillMaxHeight(),
+                    .fillMaxHeight()
+                    .graphicsLayer {
+                        scaleX = indicatorScale
+                        scaleY = indicatorScale
+                    },
                 shape = RoundedCornerShape(9.dp),
                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = indicatorAlpha)
             ) {}
@@ -718,7 +776,7 @@ private fun AnimatedTimeRangeBar(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 options.forEachIndexed { idx, (_, labelRes) ->
-                    val isSelected = hasSelection && idx == safeIndex
+                    val isSelected = hasSelection && idx == selectedIndex
                     val textColor by animateColorAsState(
                         targetValue = if (isSelected) {
                             MaterialTheme.colorScheme.onPrimaryContainer

@@ -1642,7 +1642,7 @@
     <string name="traffic_custom_range_hint">可查询跨度受系统 NetStats 与本地 90 天快照保留期限制</string>
     <string name="traffic_custom_preset_yesterday">昨天</string>
     <string name="traffic_custom_preset_last_month">上月</string>
-    <string name="traffic_custom_preset_last_cycle">上个账期</string>
+    <string name="traffic_custom_preset_last_cycle">上个账期（%1$d日起）</string>
     <string name="traffic_custom_range_banner_days">%1$s · 共 %2$d 天</string>
     <string name="traffic_custom_range_clear_cd">退出自定义日期范围</string>
     <string name="traffic_custom_range_confirm">应用</string>

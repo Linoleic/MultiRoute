@@ -121,11 +121,18 @@ internal fun TrafficDateRangePickerDialog(
                         onClick = { onApply(lastMonth) },
                         label = { Text(stringResource(R.string.traffic_custom_preset_last_month), maxLines = 1) }
                     )
-                    FilterChip(
-                        selected = initialRange == lastCycle,
-                        onClick = { onApply(lastCycle) },
-                        label = { Text(stringResource(R.string.traffic_custom_preset_last_cycle), maxLines = 1) }
-                    )
+                    if (billingStartDay != 1) {
+                        FilterChip(
+                            selected = initialRange == lastCycle,
+                            onClick = { onApply(lastCycle) },
+                            label = {
+                                Text(
+                                    stringResource(R.string.traffic_custom_preset_last_cycle, billingStartDay),
+                                    maxLines = 1
+                                )
+                            }
+                        )
+                    }
                 }
                 Text(
                     text = stringResource(R.string.traffic_custom_range_hint),

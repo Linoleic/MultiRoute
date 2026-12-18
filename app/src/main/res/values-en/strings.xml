@@ -1647,7 +1647,7 @@
     <string name="traffic_custom_range_hint">Available history depends on system NetStats and 90-day local snapshots</string>
     <string name="traffic_custom_preset_yesterday">Yesterday</string>
     <string name="traffic_custom_preset_last_month">Last month</string>
-    <string name="traffic_custom_preset_last_cycle">Last cycle</string>
+    <string name="traffic_custom_preset_last_cycle">Last cycle (day %1$d)</string>
     <string name="traffic_custom_range_banner_days">%1$s · %2$d days</string>
     <string name="traffic_custom_range_clear_cd">Clear custom date range</string>
     <string name="traffic_custom_range_confirm">Apply</string>
