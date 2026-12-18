@@ -135,6 +135,18 @@ import kotlin.math.sin
 
 internal enum class TopologyOrientation { VERTICAL, HORIZONTAL }
 
+internal fun resolveDefaultTopologyOrientation(
+    widthDp: Float,
+    heightDp: Float,
+    configurationOrientation: Int
+): TopologyOrientation = when {
+    widthDp > 0f && heightDp > 0f ->
+        if (widthDp > heightDp) TopologyOrientation.HORIZONTAL else TopologyOrientation.VERTICAL
+    configurationOrientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE ->
+        TopologyOrientation.HORIZONTAL
+    else -> TopologyOrientation.VERTICAL
+}
+
 private data class TopologyPalette(
     val solid: Color,
     val cidr: Color,

@@ -35,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -112,7 +113,6 @@ fun ChannelsTab(
     var viewMode by rememberSaveable { mutableStateOf(ChannelViewMode.LIST) }
     var showTopologyDetail by rememberSaveable { mutableStateOf(false) }
     var selectedTopologyNodeId by rememberSaveable { mutableStateOf<String?>(null) }
-    var topologyOrientationOverride by rememberSaveable { mutableStateOf<String?>(null) }
     var vpnForPicker by remember { mutableStateOf<NetworkChannel?>(null) }
     var showProxyPicker by rememberSaveable { mutableStateOf(false) }
     var showProxySetup by rememberSaveable { mutableStateOf(false) }
@@ -126,9 +126,17 @@ fun ChannelsTab(
         if (proxyProfile != null && proxyController.state.value.selector == null) proxyController.refresh()
     }
 
+    val configuration = LocalConfiguration.current
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val dualPane = maxWidth >= RoutingDimensions.dualPaneMinWidth
-        val wideTopologyLayout = maxWidth >= 600.dp
+        val defaultTopologyOrientation = resolveDefaultTopologyOrientation(
+            widthDp = maxWidth.value,
+            heightDp = maxHeight.value,
+            configurationOrientation = configuration.orientation
+        )
+        var topologyOrientationOverride by rememberSaveable(defaultTopologyOrientation) {
+            mutableStateOf<String?>(null)
+        }
         val dockTopologyDetail = maxWidth >= RoutingDimensions.dualPaneMinWidth + 360.dp
         val leftPaneWidth = RoutingDimensions.dualPaneLeftWidth(
             availableWidth = maxWidth,
@@ -461,15 +469,10 @@ fun ChannelsTab(
                                 activeFailovers = uiState.activeFailovers
                             )
                         }
-                        val defaultOrientation = if (wideTopologyLayout) {
-                            TopologyOrientation.HORIZONTAL
-                        } else {
-                            TopologyOrientation.VERTICAL
-                        }
                         val topologyOrientation = when (topologyOrientationOverride) {
                             "VERTICAL" -> TopologyOrientation.VERTICAL
                             "HORIZONTAL" -> TopologyOrientation.HORIZONTAL
-                            else -> defaultOrientation
+                            else -> defaultTopologyOrientation
                         }
                         val selectedNode = remember(topology, selectedTopologyNodeId, channels.isNotEmpty(), hotspot.isHotspotEnabled) {
                             if (channels.isEmpty() && !hotspot.isHotspotEnabled) null

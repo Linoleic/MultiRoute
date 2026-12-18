@@ -931,6 +931,38 @@ class NetworkTopologyTest {
         assertEquals(listOf("rmnet_data3", "wlan0"), ordered.egresses.map { (it as TopologyNode.Physical).channel.id })
     }
 
+    @Test
+    fun defaultTopologyOrientationFollowsViewportAspectRatioWithConfigurationFallback() {
+        assertEquals(
+            TopologyOrientation.VERTICAL,
+            resolveDefaultTopologyOrientation(369f, 740f, android.content.res.Configuration.ORIENTATION_PORTRAIT)
+        )
+        assertEquals(
+            TopologyOrientation.HORIZONTAL,
+            resolveDefaultTopologyOrientation(740f, 369f, android.content.res.Configuration.ORIENTATION_LANDSCAPE)
+        )
+        assertEquals(
+            TopologyOrientation.VERTICAL,
+            resolveDefaultTopologyOrientation(720f, 1100f, android.content.res.Configuration.ORIENTATION_PORTRAIT)
+        )
+        assertEquals(
+            TopologyOrientation.HORIZONTAL,
+            resolveDefaultTopologyOrientation(1100f, 720f, android.content.res.Configuration.ORIENTATION_LANDSCAPE)
+        )
+        assertEquals(
+            TopologyOrientation.VERTICAL,
+            resolveDefaultTopologyOrientation(600f, 600f, android.content.res.Configuration.ORIENTATION_PORTRAIT)
+        )
+        assertEquals(
+            TopologyOrientation.HORIZONTAL,
+            resolveDefaultTopologyOrientation(0f, 0f, android.content.res.Configuration.ORIENTATION_LANDSCAPE)
+        )
+        assertEquals(
+            TopologyOrientation.VERTICAL,
+            resolveDefaultTopologyOrientation(0f, 0f, android.content.res.Configuration.ORIENTATION_PORTRAIT)
+        )
+    }
+
     private fun channel(iface: String) = NetworkChannel(iface, iface, "WLAN", iface, ipAddress = null)
 
     private fun app(index: Int, target: String = CHANNEL_DEFAULT) = AppItem(
