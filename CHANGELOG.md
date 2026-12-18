@@ -5,6 +5,48 @@ Release notes are generated from the matching `## vX.Y.Z` section, verbatim. Kee
 bilingual, Chinese first: the release page is what most users read.
 -->
 
+## v1.18.0 - 2026-12-18
+
+**中文**
+
+### 新增
+
+- **实时双向流量与分流出口监测**：支持查看实时通道下的活跃应用及应用对应的出口通道拆分，并对非预期出口流量提供告警与计数重置。
+- **自定义日期范围统计**：新增自定义日期范围选择与预设（昨天 / 上月 / 上个账期），按跨度切换小时、天或周粒度，并支持对应范围的 CSV 导出。
+- **双卡独立账单起始日**：SIM 套餐配额用量独立于当前时间筛选范围，支持为各 SIM 卡单独设置账单起始日。
+
+### 变更
+
+- **流量图表与数值显示调整**：实时速率图与历史趋势图改为全宽带刻度上限布局与平滑曲线；滚动数字拆分为整数、小数点与小数位独立槽位。
+- **按进程列表排版调整**：实时「按进程」列表改为双行结构（首行显示应用或进程名，次行显示精简通道标签与连接数），并缩短顶部筛选标签文案。
+
+### 修复
+
+- **修复规则同步期间的短暂漏流**：规则同步改为先写入临时规则再替换原规则，避免同步窗口内新建连接回退到默认网络。
+- **修复分流出口监测误判**：统计链排除局域网直连、副 VPN 内网穿透、同链 IPv6 前缀及离线回退场景，并在切换分流目标或故障转移时重置旧计数。
+- **修复热点通道详情与设备状态偏差**：热点通道详情改为展示在线热点设备列表并过滤离线 ARP 缓存，不再显示本地应用流量区块。
+- **修复实时总览下拉卡片分离及自定义日期选择器窄屏换行问题**。
+
+**English**
+
+### Added
+
+- **Realtime Bidirectional Traffic & Egress Monitoring**: Added live per-channel app breakdowns, per-app egress interface splits, unexpected-egress alerts, and counter reset.
+- **Custom Date Range Statistics**: Added a custom date range picker with presets (Yesterday / Last Month / Last Cycle), span-based hourly/daily/weekly granularity, and matching CSV export.
+- **Per-SIM Billing Cycle Start Days**: Decoupled SIM quota progress from the active chart time range and added independent billing start days per SIM.
+
+### Changed
+
+- **Traffic Charts & Rolling Digits**: Updated live speed and history trend charts to full-width layouts with stepped scale ceilings and smooth curves; split rolling metrics into separate integer, decimal-point, and fractional slots.
+- **Compact Two-Line Process Rows**: Updated the live Processes list to two-line rows (name on line 1, compact channel badge and socket summary on line 2) with shorter filter pill labels.
+
+### Fixed
+
+- **Fixed Brief Traffic Leaks During Route Sync**: Switched policy-route updates to a make-before-break sequence so new connections do not fall back to the default network mid-sync.
+- **Fixed False-Positive Egress Alerts**: Excluded LAN bypass, secondary VPN intranet passthrough, on-link IPv6 prefixes, and offline-fallback channels from escape accounting, and cleared stale counters on target or failover changes.
+- **Fixed Hotspot Channel Details & Client Status**: Replaced local app lists on hotspot channels with online tethered clients, filtering out stale offline ARP entries.
+- **Fixed card tearing when pulling down the live overview and header wrapping in the custom date range picker on narrow screens**.
+
 ## v1.17.0 - 2026-12-18
 
 **中文**
