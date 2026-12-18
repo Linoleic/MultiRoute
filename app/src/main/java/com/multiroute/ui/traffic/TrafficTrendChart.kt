@@ -435,7 +435,8 @@ internal fun LiveSpeedAreaChart(
     txColor: Color,
     height: Dp = 128.dp,
     showXAxis: Boolean = true,
-    isPaused: Boolean = false
+    isPaused: Boolean = false,
+    topLeftLabel: String? = null
 ) {
     val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
     val dashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f) }
@@ -473,8 +474,20 @@ internal fun LiveSpeedAreaChart(
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
+            if (!topLeftLabel.isNullOrBlank()) {
+                Text(
+                    text = topLeftLabel,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.outline,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            } else {
+                Spacer(Modifier.width(1.dp))
+            }
             Text(
                 text = formatChartScaleLabel(scaleMax, isSpeed = true),
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontFeatureSettings = "tnum"),

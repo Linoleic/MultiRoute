@@ -461,43 +461,30 @@ internal fun LiveTrafficOverviewView(
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp)
                         )
-                        Column(horizontalAlignment = Alignment.End) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                RollingMetricText(
-                                    formattedText = TrafficRateFormatter.formatSpeed(physRxSec),
-                                    rawValue = physRxSec,
-                                    prefix = "↓ ",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = " · ",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                                RollingMetricText(
-                                    formattedText = TrafficRateFormatter.formatSpeed(physTxSec),
-                                    rawValue = physTxSec,
-                                    prefix = "↑ ",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(bottom = 4.dp)
+                        ) {
+                            RollingMetricText(
+                                formattedText = TrafficRateFormatter.formatSpeed(physRxSec),
+                                rawValue = physRxSec,
+                                prefix = "↓ ",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                             Text(
-                                text = if (peakCombined > 0L) {
-                                    stringResource(
-                                        R.string.traffic_live_peak_inline,
-                                        TrafficRateFormatter.formatSpeed(peakCombined)
-                                    )
-                                } else {
-                                    " "
-                                },
-                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                color = if (peakCombined > 0L) MaterialTheme.colorScheme.outline else Color.Transparent,
+                                text = " · ",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 softWrap = false
+                            )
+                            RollingMetricText(
+                                formattedText = TrafficRateFormatter.formatSpeed(physTxSec),
+                                rawValue = physTxSec,
+                                prefix = "↑ ",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -507,7 +494,15 @@ internal fun LiveTrafficOverviewView(
                         rxColor = rxColor,
                         txColor = txColor,
                         height = 128.dp,
-                        isPaused = isPaused
+                        isPaused = isPaused,
+                        topLeftLabel = if (peakCombined > 0L) {
+                            stringResource(
+                                R.string.traffic_live_peak_inline,
+                                TrafficRateFormatter.formatSpeed(peakCombined)
+                            )
+                        } else {
+                            null
+                        }
                     )
                 }
             }
