@@ -119,4 +119,14 @@ object SimTrafficQuotaPolicy {
         simSubId: Int
     ): SimTrafficQuota? = quotas[channelKey]
         ?: simSubId.takeIf { it > 0 }?.let { quotas["sim:sub:$it"] }
+
+    fun billingStartDayForChannel(
+        quotas: Map<String, SimTrafficQuota>,
+        channelKey: String,
+        simSubId: Int,
+        fallbackStartDay: Int = effectiveBillingStartDay(quotas)
+    ): Int {
+        val perChannel = findQuotaForChannel(quotas, channelKey, simSubId)
+        return (perChannel?.billingStartDay ?: fallbackStartDay).coerceIn(1, 31)
+    }
 }

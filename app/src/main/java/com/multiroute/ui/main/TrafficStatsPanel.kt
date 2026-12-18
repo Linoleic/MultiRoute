@@ -1287,8 +1287,9 @@ private fun ChannelUsageRow(
     ) {
         SimTrafficQuotaPolicy.findQuotaForChannel(simQuotas, channel.key, channel.simSubId)
     } else null
-    val quotaEval = quota?.let { SimTrafficQuotaPolicy.evaluate(channel.totalBytes, it) }
-        ?.takeIf { it.level != QuotaAlertLevel.NONE }
+    val quotaEval = quota?.let {
+        SimTrafficQuotaPolicy.evaluate(channel.billingCycleUsageBytes ?: channel.totalBytes, it)
+    }?.takeIf { it.level != QuotaAlertLevel.NONE }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1437,7 +1438,9 @@ private fun SimQuotaConfigDialog(
         listOf(SimTrafficQuotaPolicy.DEFAULT_KEY to "") + simOptions
     }
     var selectedKey by remember { mutableStateOf(simOptions.firstOrNull()?.first ?: SimTrafficQuotaPolicy.DEFAULT_KEY) }
-    val existing = quotas[selectedKey] ?: SimTrafficQuota()
+    val existing = quotas[selectedKey] ?: SimTrafficQuota(
+        billingStartDay = quotas[SimTrafficQuotaPolicy.DEFAULT_KEY]?.billingStartDay ?: 1
+    )
     var startDayInput by remember(selectedKey, quotas) { mutableStateOf(existing.billingStartDay.toString()) }
     var quotaGbInput by remember(selectedKey, quotas) {
         mutableStateOf(
@@ -1710,8 +1713,9 @@ private fun ChannelDetailSheet(
                 channel.transportType.equals("cellular", ignoreCase = true)
             ) {
                 val quota = SimTrafficQuotaPolicy.findQuotaForChannel(simQuotas, channel.key, channel.simSubId)
-                val eval = quota?.let { SimTrafficQuotaPolicy.evaluate(channel.totalBytes, it) }
-                    ?.takeIf { it.level != QuotaAlertLevel.NONE }
+                val eval = quota?.let {
+                    SimTrafficQuotaPolicy.evaluate(channel.billingCycleUsageBytes ?: channel.totalBytes, it)
+                }?.takeIf { it.level != QuotaAlertLevel.NONE }
                 if (eval != null) {
                     SimQuotaProgressBanner(eval = eval)
                 }

@@ -308,4 +308,122 @@ class TrafficFusionEngineTest {
         val tetheringApp = snapshot.apps.first { it.uid == NetStatsParser.UID_TETHERING }
         assertEquals(60_000L, tetheringApp.totalBytes)
     }
+
+    @Test
+    fun fuse_keepsPerSimBillingCycleUsageInvariantAcrossTimeRangesAndSupportsDualSimStartDays() {
+        val today = LocalDate.of(2026, 12, 18)
+        val zone = ZoneId.of("UTC")
+        fun epochOn(date: LocalDate) = date.atTime(10, 0).atZone(zone).toEpochSecond()
+
+        val wifiIdentity = NetStatsNetworkIdentity(NetStatsTransport.WIFI, wifiSsid = "F5G", activeInterface = "wlan0")
+        val sim1Identity = NetStatsNetworkIdentity(NetStatsTransport.MOBILE, subId = 1, activeInterface = "rmnet_data0")
+        val sim2Identity = NetStatsNetworkIdentity(NetStatsTransport.MOBILE, subId = 2, activeInterface = "rmnet_data1")
+
+        val netStats = NetStatsParseResult(
+            buckets = listOf(
+                // Wi-Fi today
+                NetStatsUidBucket(10315, wifiIdentity, true, epochOn(today), 4_000L, 4L, 1_000L, 1L),
+                // SIM 1 (billing start day = 1 -> 2026-12-01..12-18): 1000 (Nov 30, excluded) + 2000 (Dec 5) + 3000 (Dec 13) + 500 (Dec 18) = 5500
+                NetStatsUidBucket(10315, sim1Identity, true, epochOn(LocalDate.of(2026, 11, 30)), 900L, 1L, 100L, 1L),
+                NetStatsUidBucket(10315, sim1Identity, true, epochOn(LocalDate.of(2026, 12, 5)), 1_500L, 1L, 500L, 1L),
+                NetStatsUidBucket(10315, sim1Identity, true, epochOn(LocalDate.of(2026, 12, 13)), 2_500L, 2L, 500L, 1L),
+                NetStatsUidBucket(10315, sim1Identity, true, epochOn(today), 400L, 1L, 100L, 1L),
+                // SIM 2 (billing start day = 15 -> 2026-12-15..12-18): 4000 (Dec 10, excluded) + 6000 (Dec 15) + 1200 (Dec 18) = 7200
+                NetStatsUidBucket(10315, sim2Identity, true, epochOn(LocalDate.of(2026, 12, 10)), 3_000L, 3L, 1_000L, 1L),
+                NetStatsUidBucket(10315, sim2Identity, true, epochOn(LocalDate.of(2026, 12, 15)), 5_000L, 5L, 1_000L, 1L),
+                NetStatsUidBucket(10315, sim2Identity, true, epochOn(today), 1_000L, 1L, 200L, 1L)
+            )
+        )
+
+        val liveChannels = listOf(
+            TrafficLiveChannelDescriptor("wlan0", "wlan0", "WLAN · F5G", "WLAN", ssid = "F5G"),
+            TrafficLiveChannelDescriptor("sim:slot0", "rmnet_data0", "SIM 1", "cellular", simSlotIndex = 1, simSubId = 1),
+            TrafficLiveChannelDescriptor("sim:slot1", "rmnet_data1", "SIM 2", "cellular", simSlotIndex = 2, simSubId = 2)
+        )
+        val quotas = mapOf(
+            SimTrafficQuotaPolicy.DEFAULT_KEY to SimTrafficQuota(billingStartDay = 10),
+            "sim:slot0" to SimTrafficQuota(billingStartDay = 1, monthlyQuotaMb = 100L),
+            "sim:slot1" to SimTrafficQuota(billingStartDay = 15, monthlyQuotaMb = 200L)
+        )
+
+        for (range in listOf(TrafficTimeRange.TODAY, TrafficTimeRange.DAYS_7, TrafficTimeRange.BILLING_CYCLE)) {
+            val snapshot = TrafficFusionEngine.fuse(
+                range = range,
+                netStats = netStats,
+                historyState = TrafficHistoryState(),
+                liveChannels = liveChannels,
+                today = today,
+                billingCycleStartDay = 10,
+                simQuotas = quotas,
+                zoneId = zone
+            )
+            val sim1 = snapshot.physicalChannels.first { it.key == "sim:slot0" }
+            val sim2 = snapshot.physicalChannels.first { it.key == "sim:slot1" }
+            val wifi = snapshot.physicalChannels.first { it.key == "wlan0" }
+
+            assertEquals("SIM 1 cycle usage must stay invariant on $range", 5_500L, sim1.billingCycleUsageBytes)
+            assertEquals("SIM 2 cycle usage must stay invariant on $range", 7_200L, sim2.billingCycleUsageBytes)
+            assertEquals(null, wifi.billingCycleUsageBytes)
+
+            when (range) {
+                TrafficTimeRange.TODAY -> {
+                    assertEquals(500L, sim1.totalBytes)
+                    assertEquals(1_200L, sim2.totalBytes)
+                }
+                TrafficTimeRange.DAYS_7 -> {
+                    assertEquals(3_500L, sim1.totalBytes)
+                    assertEquals(7_200L, sim2.totalBytes)
+                }
+                TrafficTimeRange.BILLING_CYCLE -> {
+                    // Default cycle start day = 10 -> Dec 10..18
+                    assertEquals(3_500L, sim1.totalBytes)
+                    assertEquals(11_200L, sim2.totalBytes)
+                }
+                else -> Unit
+            }
+        }
+    }
+
+    @Test
+    fun fuse_computesPerSimBillingCycleUsageInHistoryFallbackWithMonthRollover() {
+        val today = LocalDate.of(2026, 12, 10)
+        val historyState = TrafficHistoryState().apply {
+            channelMeta["sim:slot0"] = ChannelTrafficMeta("sim:slot0", "rmnet_data0", "SIM 1", "cellular")
+            channelMeta["sim:slot1"] = ChannelTrafficMeta("sim:slot1", "rmnet_data1", "SIM 2", "cellular")
+            // SIM 1 startDay = 1 -> Dec 1..10 (Nov 20 excluded, Dec 2 included, Dec 10 included)
+            // SIM 2 startDay = 15 -> Nov 15..Dec 10 (Nov 10 excluded, Nov 20 included, Dec 2 included, Dec 10 included)
+            channelDaily["2026-11-10"] = linkedMapOf(
+                "sim:slot1" to ChannelByteTotal(9_000L, 1_000L)
+            )
+            channelDaily["2026-11-20"] = linkedMapOf(
+                "sim:slot0" to ChannelByteTotal(8_000L, 1_000L),
+                "sim:slot1" to ChannelByteTotal(4_000L, 500L)
+            )
+            channelDaily["2026-12-02"] = linkedMapOf(
+                "sim:slot0" to ChannelByteTotal(2_000L, 300L),
+                "sim:slot1" to ChannelByteTotal(1_000L, 200L)
+            )
+            channelDaily["2026-12-10"] = linkedMapOf(
+                "sim:slot0" to ChannelByteTotal(500L, 100L),
+                "sim:slot1" to ChannelByteTotal(300L, 100L)
+            )
+        }
+        val quotas = mapOf(
+            "sim:slot0" to SimTrafficQuota(billingStartDay = 1, monthlyQuotaMb = 100L),
+            "sim:slot1" to SimTrafficQuota(billingStartDay = 15, monthlyQuotaMb = 100L)
+        )
+        val snapshot = TrafficFusionEngine.fuse(
+            range = TrafficTimeRange.TODAY,
+            netStats = NetStatsParseResult(),
+            historyState = historyState,
+            today = today,
+            simQuotas = quotas
+        )
+        val sim1 = snapshot.physicalChannels.first { it.key == "sim:slot0" }
+        val sim2 = snapshot.physicalChannels.first { it.key == "sim:slot1" }
+        assertEquals(600L, sim1.totalBytes)
+        assertEquals(400L, sim2.totalBytes)
+        assertEquals(2_900L, sim1.billingCycleUsageBytes)
+        assertEquals(6_100L, sim2.billingCycleUsageBytes)
+    }
 }

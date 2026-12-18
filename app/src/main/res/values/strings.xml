@@ -1634,7 +1634,7 @@
     <string name="traffic_quota_warn_threshold">预警阈值</string>
     <string name="traffic_quota_saved">已保存账期与配额设置</string>
     <string name="traffic_quota_clear">清除配额</string>
-    <string name="traffic_quota_progress">配额 %1$s / %2$s (%3$d%%)</string>
+    <string name="traffic_quota_progress">账期配额 %1$s / %2$s (%3$d%%)</string>
     <string name="traffic_quota_badge_warning">即将达限</string>
     <string name="traffic_quota_badge_exceeded">已超配额</string>
     <string name="sys_uid_0_title">内核与 Root 进程</string>

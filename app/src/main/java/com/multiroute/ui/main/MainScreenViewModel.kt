@@ -320,7 +320,8 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         val app = getApplication<Application>()
         val state = _uiState.value
         val clients = hotspotController.state.value.clientTraffic.values.toList()
-        val billingStartDay = SimTrafficQuotaPolicy.effectiveBillingStartDay(_simTrafficQuotas.value)
+        val quotas = _simTrafficQuotas.value
+        val billingStartDay = SimTrafficQuotaPolicy.effectiveBillingStartDay(quotas)
         return TrafficFusionRepository.loadDashboard(
             context = app,
             range = range,
@@ -328,7 +329,8 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
             appDescriptorsByUid = buildAppDescriptorsMap(),
             liveAppStats = _appTrafficStats.value,
             hotspotClients = clients,
-            billingCycleStartDay = billingStartDay
+            billingCycleStartDay = billingStartDay,
+            simQuotas = quotas
         )
     }
 

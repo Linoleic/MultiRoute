@@ -54,5 +54,8 @@ class SimTrafficQuotaTest {
 
         assertEquals(20480L, SimTrafficQuotaPolicy.findQuotaForChannel(quotas, "sim:slot1", 3)?.monthlyQuotaMb)
         assertNull(SimTrafficQuotaPolicy.findQuotaForChannel(quotas, "wlan0", -1))
+
+        assertEquals(25, SimTrafficQuotaPolicy.billingStartDayForChannel(quotas, "sim:slot1", 3))
+        assertEquals(10, SimTrafficQuotaPolicy.billingStartDayForChannel(quotas, "sim:slot0", 1))
     }
 }

@@ -1639,7 +1639,7 @@
     <string name="traffic_quota_warn_threshold">Warning threshold</string>
     <string name="traffic_quota_saved">Billing cycle &amp; quota saved</string>
     <string name="traffic_quota_clear">Clear quota</string>
-    <string name="traffic_quota_progress">Quota %1$s / %2$s (%3$d%%)</string>
+    <string name="traffic_quota_progress">Cycle quota %1$s / %2$s (%3$d%%)</string>
     <string name="traffic_quota_badge_warning">Near limit</string>
     <string name="traffic_quota_badge_exceeded">Over quota</string>
     <string name="sys_uid_0_title">Kernel &amp; Root Processes</string>
