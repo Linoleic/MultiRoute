@@ -317,25 +317,14 @@ internal fun LiveTrafficOverviewView(
     val physCombined = physRxSec + physTxSec
     val peakCombined = physicalSpeedHistory.maxOfOrNull { it.rxBytesPerSec + it.txBytesPerSec } ?: 0L
 
-    val listState = rememberLazyListState()
-    var prevChannelOrder by remember { mutableStateOf<List<String>>(emptyList()) }
-    val sortedChannels = remember(channels, channelTraffic) {
-        LiveRankStabilizer.stabilizeOrder(
-            items = channels,
-            previousOrder = prevChannelOrder,
-            keyOf = { it.interfaceName },
-            primaryMetric = { ch ->
-                val st = channelTraffic[ch.interfaceName]
-                (st?.rxBytesPerSec ?: 0L) + (st?.txBytesPerSec ?: 0L)
-            },
-            secondaryComparator = compareBy<NetworkChannel> { it.isVpn || it.isHotspot }
+    val orderedChannels = remember(channels) {
+        channels.sortedWith(
+            compareBy<NetworkChannel> { it.isVpn || it.isHotspot }
+                .thenBy { it.isHotspot }
                 .thenBy { it.interfaceName }
         )
     }
-    SideEffect {
-        prevChannelOrder = sortedChannels.map { it.interfaceName }
-    }
-    val topChannels = remember(sortedChannels) { sortedChannels.take(4) }
+    val topChannels = remember(orderedChannels) { orderedChannels.take(4) }
 
     var prevProcessOrder by remember { mutableStateOf<List<String>>(emptyList()) }
     val topProcs = remember(processSnapshot.processes) {
@@ -378,148 +367,144 @@ internal fun LiveTrafficOverviewView(
         0f
     }
 
-    LazyColumn(
-        state = listState,
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 20.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(bottom = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item(key = "__overview_top_anchor__") {
-            Spacer(Modifier.height(0.dp))
-        }
-
         // 1. Live Hero Card (60s rolling area chart)
-        item(key = "hero_card") {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = MaterialTheme.shapes.large,
-                colors = CardDefaults.cardColors(containerColor = cardColor)
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = MaterialTheme.shapes.large,
+            colors = CardDefaults.cardColors(containerColor = cardColor)
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        Box(
+                            modifier = Modifier.size(12.dp),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Box(
-                                modifier = Modifier.size(12.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (!isPaused) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(12.dp)
-                                            .background(
-                                                color = statusDotColor.copy(alpha = pulseAlpha),
-                                                shape = CircleShape
-                                            )
-                                    )
-                                }
+                            if (!isPaused) {
                                 Box(
                                     modifier = Modifier
-                                        .size(7.dp)
-                                        .background(color = statusDotColor, shape = CircleShape)
+                                        .size(12.dp)
+                                        .background(
+                                            color = statusDotColor.copy(alpha = pulseAlpha),
+                                            shape = CircleShape
+                                        )
                                 )
                             }
-                            Text(
-                                text = stringResource(
-                                    if (isPaused) R.string.traffic_live_paused
-                                    else R.string.traffic_live_physical_rate
-                                ),
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .background(color = statusDotColor, shape = CircleShape)
                             )
                         }
-
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            ChartLegendDot(color = rxColor, label = stringResource(R.string.traffic_download_short))
-                            ChartLegendDot(color = txColor, label = stringResource(R.string.traffic_upload_short))
-                            LivePauseIconButton(isPaused = isPaused, onClick = onTogglePause, size = 28.dp)
-                        }
+                        Text(
+                            text = stringResource(
+                                if (isPaused) R.string.traffic_live_paused
+                                else R.string.traffic_live_physical_rate
+                            ),
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
 
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 44.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.Bottom
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        RollingMetricText(
-                            formattedText = TrafficRateFormatter.formatSpeed(physCombined),
-                            rawValue = physCombined,
-                            style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp)
-                        )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(bottom = 4.dp)
-                        ) {
-                            RollingMetricText(
-                                formattedText = TrafficRateFormatter.formatSpeed(physRxSec),
-                                rawValue = physRxSec,
-                                prefix = "↓ ",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = " · ",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                            RollingMetricText(
-                                formattedText = TrafficRateFormatter.formatSpeed(physTxSec),
-                                rawValue = physTxSec,
-                                prefix = "↑ ",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                        ChartLegendDot(color = rxColor, label = stringResource(R.string.traffic_download_short))
+                        ChartLegendDot(color = txColor, label = stringResource(R.string.traffic_upload_short))
+                        LivePauseIconButton(isPaused = isPaused, onClick = onTogglePause, size = 28.dp)
                     }
-
-                    LiveSpeedAreaChart(
-                        history = physicalSpeedHistory,
-                        rxColor = rxColor,
-                        txColor = txColor,
-                        height = 128.dp,
-                        isPaused = isPaused,
-                        topLeftLabel = if (peakCombined > 0L) {
-                            stringResource(
-                                R.string.traffic_live_peak_inline,
-                                TrafficRateFormatter.formatSpeed(peakCombined)
-                            )
-                        } else {
-                            null
-                        }
-                    )
                 }
-            }
-            Spacer(Modifier.height(12.dp))
-        }
 
-        // 2. Live active channels preview (seamless grouped card items with animateItem)
-        item(key = "ch_header") {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = groupedCardShape(isFirst = true, isLast = false),
-                color = cardColor
-            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 10.dp),
+                        .heightIn(min = 44.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    RollingMetricText(
+                        formattedText = TrafficRateFormatter.formatSpeed(physCombined),
+                        rawValue = physCombined,
+                        style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp)
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(bottom = 4.dp)
+                    ) {
+                        RollingMetricText(
+                            formattedText = TrafficRateFormatter.formatSpeed(physRxSec),
+                            rawValue = physRxSec,
+                            prefix = "↓ ",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = " · ",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        RollingMetricText(
+                            formattedText = TrafficRateFormatter.formatSpeed(physTxSec),
+                            rawValue = physTxSec,
+                            prefix = "↑ ",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                LiveSpeedAreaChart(
+                    history = physicalSpeedHistory,
+                    rxColor = rxColor,
+                    txColor = txColor,
+                    height = 128.dp,
+                    isPaused = isPaused,
+                    topLeftLabel = if (peakCombined > 0L) {
+                        stringResource(
+                            R.string.traffic_live_peak_inline,
+                            TrafficRateFormatter.formatSpeed(peakCombined)
+                        )
+                    } else {
+                        null
+                    }
+                )
+            }
+        }
+
+        // 2. Live active channels preview (intact Card to prevent LazyColumn item tearing)
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = MaterialTheme.shapes.large,
+            colors = CardDefaults.cardColors(containerColor = cardColor)
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -540,58 +525,22 @@ internal fun LiveTrafficOverviewView(
                         )
                     }
                 }
-            }
-        }
-        if (topChannels.isEmpty()) {
-            item(key = "ch_empty") {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = groupedCardShape(isFirst = false, isLast = true),
-                    color = cardColor
-                ) {
+                if (topChannels.isEmpty()) {
                     Text(
                         text = stringResource(R.string.traffic_no_channel_data),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.outline,
-                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
+                        color = MaterialTheme.colorScheme.outline
                     )
-                }
-            }
-        } else {
-            itemsIndexed(
-                items = topChannels,
-                key = { _, ch -> "ch_${ch.interfaceName}" }
-            ) { idx, ch ->
-                val isLast = idx == topChannels.lastIndex
-                val label = remember(ch.id, ch.interfaceName) {
-                    if (VpnTargets.isVpn(ch.id)) NetworkUtils.savedTargetLabel(context, ch.id)
-                    else NetworkUtils.channelLabel(context, ch)
-                }
-                val st = channelTraffic[ch.interfaceName]
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .animateItem(
-                            fadeInSpec = tween(180),
-                            placementSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
-                            fadeOutSpec = tween(150)
-                        ),
-                    shape = groupedCardShape(isFirst = false, isLast = isLast),
-                    color = cardColor
-                ) {
-                    Column(
-                        modifier = Modifier.padding(
-                            start = 16.dp,
-                            end = 16.dp,
-                            bottom = if (isLast) 12.dp else 0.dp
-                        )
-                    ) {
+                } else {
+                    topChannels.forEachIndexed { idx, ch ->
                         if (idx > 0) {
-                            HorizontalDivider(
-                                modifier = Modifier.padding(vertical = 4.dp),
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
                         }
+                        val label = remember(ch.id, ch.interfaceName) {
+                            if (VpnTargets.isVpn(ch.id)) NetworkUtils.savedTargetLabel(context, ch.id)
+                            else NetworkUtils.channelLabel(context, ch)
+                        }
+                        val st = channelTraffic[ch.interfaceName]
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -621,21 +570,18 @@ internal fun LiveTrafficOverviewView(
             }
         }
 
-        item(key = "gap_channels_procs") {
-            Spacer(Modifier.height(12.dp))
-        }
-
-        // 3. Top active processes preview (seamless grouped card items with animateItem)
-        item(key = "proc_header") {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = groupedCardShape(isFirst = true, isLast = false),
-                color = cardColor
+        // 3. Top active processes preview (intact Card)
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = MaterialTheme.shapes.large,
+            colors = CardDefaults.cardColors(containerColor = cardColor)
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 10.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -654,59 +600,22 @@ internal fun LiveTrafficOverviewView(
                             .padding(horizontal = 6.dp, vertical = 2.dp)
                     )
                 }
-            }
-        }
-
-        val procEmptyMsg = when {
-            !processSnapshot.hasRootAccess -> R.string.traffic_live_need_root
-            !processSnapshot.socketProbeAvailable -> R.string.traffic_live_no_ss
-            topProcessesPreview.isEmpty() -> R.string.traffic_live_no_processes
-            else -> null
-        }
-        if (procEmptyMsg != null) {
-            item(key = "proc_empty") {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = groupedCardShape(isFirst = false, isLast = true),
-                    color = cardColor
-                ) {
+                val procEmptyMsg = when {
+                    !processSnapshot.hasRootAccess -> R.string.traffic_live_need_root
+                    !processSnapshot.socketProbeAvailable -> R.string.traffic_live_no_ss
+                    topProcessesPreview.isEmpty() -> R.string.traffic_live_no_processes
+                    else -> null
+                }
+                if (procEmptyMsg != null) {
                     Text(
                         text = stringResource(procEmptyMsg),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.outline,
-                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
+                        color = MaterialTheme.colorScheme.outline
                     )
-                }
-            }
-        } else {
-            itemsIndexed(
-                items = topProcessesPreview,
-                key = { _, proc -> "proc_${proc.stableKey()}" }
-            ) { idx, proc ->
-                val isLast = idx == topProcessesPreview.lastIndex
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .animateItem(
-                            fadeInSpec = tween(180),
-                            placementSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
-                            fadeOutSpec = tween(150)
-                        ),
-                    shape = groupedCardShape(isFirst = false, isLast = isLast),
-                    color = cardColor
-                ) {
-                    Column(
-                        modifier = Modifier.padding(
-                            start = 16.dp,
-                            end = 16.dp,
-                            bottom = if (isLast) 12.dp else 0.dp
-                        )
-                    ) {
+                } else {
+                    topProcessesPreview.forEachIndexed { idx, proc ->
                         if (idx > 0) {
-                            HorizontalDivider(
-                                modifier = Modifier.padding(vertical = 4.dp),
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
                         }
                         LiveProcessRow(
                             proc = proc,

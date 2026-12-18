@@ -412,17 +412,6 @@ internal fun LiveDualSpeedColumn(
 }
 
 
-internal fun groupedCardShape(isFirst: Boolean, isLast: Boolean): RoundedCornerShape {
-    val r = 16.dp
-    return RoundedCornerShape(
-        topStart = if (isFirst) r else 0.dp,
-        topEnd = if (isFirst) r else 0.dp,
-        bottomStart = if (isLast) r else 0.dp,
-        bottomEnd = if (isLast) r else 0.dp
-    )
-}
-
-
 @Composable
 internal fun LivePauseIconButton(
     isPaused: Boolean,
