@@ -934,31 +934,31 @@ class NetworkTopologyTest {
     @Test
     fun defaultTopologyOrientationFollowsViewportAspectRatioWithConfigurationFallback() {
         assertEquals(
-            TopologyOrientation.VERTICAL,
+            TopologyOrientation.HORIZONTAL,
             resolveDefaultTopologyOrientation(369f, 740f, android.content.res.Configuration.ORIENTATION_PORTRAIT)
         )
         assertEquals(
-            TopologyOrientation.HORIZONTAL,
+            TopologyOrientation.VERTICAL,
             resolveDefaultTopologyOrientation(740f, 369f, android.content.res.Configuration.ORIENTATION_LANDSCAPE)
         )
         assertEquals(
-            TopologyOrientation.VERTICAL,
+            TopologyOrientation.HORIZONTAL,
             resolveDefaultTopologyOrientation(720f, 1100f, android.content.res.Configuration.ORIENTATION_PORTRAIT)
         )
         assertEquals(
-            TopologyOrientation.HORIZONTAL,
+            TopologyOrientation.VERTICAL,
             resolveDefaultTopologyOrientation(1100f, 720f, android.content.res.Configuration.ORIENTATION_LANDSCAPE)
         )
         assertEquals(
-            TopologyOrientation.VERTICAL,
+            TopologyOrientation.HORIZONTAL,
             resolveDefaultTopologyOrientation(600f, 600f, android.content.res.Configuration.ORIENTATION_PORTRAIT)
         )
         assertEquals(
-            TopologyOrientation.HORIZONTAL,
+            TopologyOrientation.VERTICAL,
             resolveDefaultTopologyOrientation(0f, 0f, android.content.res.Configuration.ORIENTATION_LANDSCAPE)
         )
         assertEquals(
-            TopologyOrientation.VERTICAL,
+            TopologyOrientation.HORIZONTAL,
             resolveDefaultTopologyOrientation(0f, 0f, android.content.res.Configuration.ORIENTATION_PORTRAIT)
         )
     }

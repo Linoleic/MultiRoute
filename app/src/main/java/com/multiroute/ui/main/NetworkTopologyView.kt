@@ -141,10 +141,10 @@ internal fun resolveDefaultTopologyOrientation(
     configurationOrientation: Int
 ): TopologyOrientation = when {
     widthDp > 0f && heightDp > 0f ->
-        if (widthDp > heightDp) TopologyOrientation.HORIZONTAL else TopologyOrientation.VERTICAL
+        if (widthDp > heightDp) TopologyOrientation.VERTICAL else TopologyOrientation.HORIZONTAL
     configurationOrientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE ->
-        TopologyOrientation.HORIZONTAL
-    else -> TopologyOrientation.VERTICAL
+        TopologyOrientation.VERTICAL
+    else -> TopologyOrientation.HORIZONTAL
 }
 
 private data class TopologyPalette(
