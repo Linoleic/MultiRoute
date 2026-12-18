@@ -3,14 +3,18 @@ package com.multiroute.ui.traffic
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -46,6 +50,7 @@ import com.multiroute.util.LiveProcessTrafficEntry
 import com.multiroute.util.SystemUidCatalog
 import com.multiroute.util.TrafficPoint
 import java.text.SimpleDateFormat
+import java.time.format.DateTimeFormatter
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.launch
@@ -111,7 +116,12 @@ internal fun TrafficStatsActionsMenu(
                     onClick = {
                         showMenu = false
                         val stamp = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
-                        csvLauncher.launch("multiroute-traffic-${range.name.lowercase(Locale.US)}-$stamp.csv")
+                        val tag = if (range == TrafficTimeRange.CUSTOM && dashboard.customRange != null) {
+                            dashboard.customRange!!.filenameTag()
+                        } else {
+                            "${range.name.lowercase(Locale.US)}-$stamp"
+                        }
+                        csvLauncher.launch("multiroute-traffic-$tag.csv")
                     }
                 )
                 DropdownMenuItem(
@@ -210,6 +220,7 @@ internal fun TrafficStatsTab(
     viewModel: MainScreenViewModel
 ) {
     val range by viewModel.trafficTimeRange.collectAsState()
+    val customRange by viewModel.customTrafficDateRange.collectAsState()
     val dashboard by viewModel.trafficDashboard.collectAsState()
     val simQuotas by viewModel.simTrafficQuotas.collectAsState()
     val isRefreshing by viewModel.isRefreshingTrafficHistory.collectAsState()
@@ -218,6 +229,7 @@ internal fun TrafficStatsTab(
 
     var isRealtimeMode by rememberSaveable { mutableStateOf(true) }
     var isRealtimePaused by rememberSaveable { mutableStateOf(false) }
+    var showDateRangePicker by rememberSaveable { mutableStateOf(false) }
     var subView by rememberSaveable { mutableStateOf(TrafficSubView.OVERVIEW) }
     var inspectedChannelKey by rememberSaveable { mutableStateOf<String?>(null) }
     var inspectedAppKey by rememberSaveable { mutableStateOf<String?>(null) }
@@ -282,7 +294,7 @@ internal fun TrafficStatsTab(
                 .padding(horizontal = RoutingDimensions.contentPadding),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Animated 5-slot sliding-pill time-range switcher (Realtime | Today | 7d | 30d | Cycle)
+            // Animated 5-slot sliding-pill time-range switcher (Realtime | Today | 7d | 30d | Cycle) + calendar button
             val timeOptions = listOf(
                 null to R.string.traffic_range_realtime,
                 TrafficTimeRange.TODAY to R.string.traffic_range_today,
@@ -290,20 +302,125 @@ internal fun TrafficStatsTab(
                 TrafficTimeRange.DAYS_30 to R.string.traffic_range_30d_short,
                 TrafficTimeRange.BILLING_CYCLE to R.string.traffic_range_billing_short
             )
-            AnimatedTimeRangeBar(
-                options = timeOptions,
-                selectedIndex = if (isRealtimeMode) 0 else timeOptions.indexOfFirst { it.first == range }.coerceAtLeast(1),
-                onSelect = { idx ->
-                    val target = timeOptions[idx].first
-                    if (target == null) {
-                        isRealtimeMode = true
+            val isCustomActive = !isRealtimeMode && range == TrafficTimeRange.CUSTOM && customRange != null
+            val selectedRangeIndex = when {
+                isRealtimeMode -> 0
+                isCustomActive -> -1
+                else -> timeOptions.indexOfFirst { it.first == range }.coerceAtLeast(1)
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                AnimatedTimeRangeBar(
+                    options = timeOptions,
+                    selectedIndex = selectedRangeIndex,
+                    onSelect = { idx ->
+                        val target = timeOptions[idx].first
+                        if (target == null) {
+                            isRealtimeMode = true
+                        } else {
+                            isRealtimeMode = false
+                            viewModel.setTrafficTimeRange(target)
+                        }
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+                Surface(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { showDateRangePicker = true },
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (isCustomActive) {
+                        MaterialTheme.colorScheme.primaryContainer
                     } else {
-                        isRealtimeMode = false
-                        viewModel.setTrafficTimeRange(target)
+                        MaterialTheme.colorScheme.surfaceContainerHigh
                     }
-                },
-                modifier = Modifier.padding(top = 6.dp)
-            )
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_symbol_date_range),
+                            contentDescription = stringResource(R.string.traffic_custom_range_cd),
+                            modifier = Modifier.size(18.dp),
+                            tint = if (isCustomActive) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = isCustomActive,
+                enter = expandVertically(tween(200)) + fadeIn(tween(180)),
+                exit = shrinkVertically(tween(160)) + fadeOut(tween(140))
+            ) {
+                val activeCustom = customRange ?: return@AnimatedVisibility
+                val dateFmt = remember { DateTimeFormatter.ofPattern("yyyy/MM/dd", Locale.US) }
+                val rangeLabel = if (activeCustom.isSingleDay) {
+                    activeCustom.startDate.format(dateFmt)
+                } else {
+                    "${activeCustom.startDate.format(dateFmt)} – ${activeCustom.endDate.format(dateFmt)}"
+                }
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { showDateRangePicker = true },
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_symbol_date_range),
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        Text(
+                            text = if (activeCustom.isSingleDay) {
+                                rangeLabel
+                            } else {
+                                stringResource(
+                                    R.string.traffic_custom_range_banner_days,
+                                    rangeLabel,
+                                    activeCustom.dayCount.toInt()
+                                )
+                            },
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.Medium,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1
+                        )
+                        IconButton(
+                            onClick = { viewModel.clearCustomTrafficDateRange() },
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_symbol_close),
+                                contentDescription = stringResource(R.string.traffic_custom_range_clear_cd),
+                                modifier = Modifier.size(16.dp),
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
+                    }
+                }
+            }
 
             // 3-segment view switcher: Overview | Channels | (Apps or Processes)
             val toggleColors = ToggleButtonDefaults.colors(
@@ -523,6 +640,22 @@ internal fun TrafficStatsTab(
             onDismiss = { inspectedLiveProcess = null }
         )
     }
+
+    if (showDateRangePicker) {
+        val defaultBillingDay = remember(simQuotas) {
+            SimTrafficQuotaPolicy.effectiveBillingStartDay(simQuotas)
+        }
+        TrafficDateRangePickerDialog(
+            initialRange = customRange,
+            billingStartDay = defaultBillingDay,
+            onApply = { selected ->
+                isRealtimeMode = false
+                showDateRangePicker = false
+                viewModel.setCustomTrafficDateRange(selected)
+            },
+            onDismiss = { showDateRangePicker = false }
+        )
+    }
 }
 
 
@@ -532,6 +665,7 @@ internal fun TrafficTimeRange.displayOrder(): Int = when (this) {
     TrafficTimeRange.DAYS_30 -> 2
     TrafficTimeRange.BILLING_CYCLE -> 3
     TrafficTimeRange.ALL -> 4
+    TrafficTimeRange.CUSTOM -> 5
 }
 
 
@@ -543,7 +677,13 @@ private fun AnimatedTimeRangeBar(
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
-    val safeIndex = selectedIndex.coerceIn(0, (options.size - 1).coerceAtLeast(0))
+    val hasSelection = selectedIndex in options.indices
+    val safeIndex = if (hasSelection) selectedIndex else 0
+    val indicatorAlpha by animateFloatAsState(
+        targetValue = if (hasSelection) 1f else 0f,
+        animationSpec = tween(180),
+        label = "time_range_indicator_alpha"
+    )
 
     Surface(
         modifier = modifier
@@ -570,7 +710,7 @@ private fun AnimatedTimeRangeBar(
                     .width(slotWidth)
                     .fillMaxHeight(),
                 shape = RoundedCornerShape(9.dp),
-                color = MaterialTheme.colorScheme.primaryContainer
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = indicatorAlpha)
             ) {}
 
             Row(
@@ -578,7 +718,7 @@ private fun AnimatedTimeRangeBar(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 options.forEachIndexed { idx, (_, labelRes) ->
-                    val isSelected = idx == safeIndex
+                    val isSelected = hasSelection && idx == safeIndex
                     val textColor by animateColorAsState(
                         targetValue = if (isSelected) {
                             MaterialTheme.colorScheme.onPrimaryContainer

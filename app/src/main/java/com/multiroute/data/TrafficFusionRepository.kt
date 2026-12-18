@@ -94,6 +94,7 @@ data class AppUsageSummary(
 
 data class TrafficDashboardSnapshot(
     val range: TrafficTimeRange = TrafficTimeRange.TODAY,
+    val customRange: CustomDateRange? = null,
     val usedSystemNetStats: Boolean = false,
     val physicalChannels: List<ChannelUsageSummary> = emptyList(),
     val virtualChannels: List<ChannelUsageSummary> = emptyList(),
@@ -170,17 +171,30 @@ object TrafficFusionEngine {
         today: LocalDate = LocalDate.now(),
         billingCycleStartDay: Int = 1,
         simQuotas: Map<String, SimTrafficQuota> = emptyMap(),
+        customRange: CustomDateRange? = null,
         zoneId: ZoneId = ZoneId.systemDefault(),
         vpnFallbackLabel: String = "VPN",
         hotspotFallbackLabel: String = "Hotspot"
     ): TrafficDashboardSnapshot {
+        val resolvedRange = if (range == TrafficTimeRange.CUSTOM) {
+            customRange?.let { CustomDateRange.normalized(it.startDate, it.endDate, maxDate = today) }
+                ?: CustomDateRange(today, today)
+        } else {
+            null
+        }
         val minDate = when (range) {
             TrafficTimeRange.TODAY -> today
             TrafficTimeRange.DAYS_7 -> today.minusDays(6L)
             TrafficTimeRange.BILLING_CYCLE -> TrafficHistoryCodec.billingCycleStartDate(today, billingCycleStartDay)
             TrafficTimeRange.DAYS_30 -> today.minusDays(29L)
             TrafficTimeRange.ALL -> LocalDate.MIN
+            TrafficTimeRange.CUSTOM -> resolvedRange!!.startDate
         }
+        val maxDate = resolvedRange?.endDate ?: today
+        val effectiveStart = if (minDate == LocalDate.MIN) today.minusDays(29L) else minDate
+        val spanDays = java.time.temporal.ChronoUnit.DAYS.between(effectiveStart, maxDate) + 1L
+        val isSingleDayTrend = range == TrafficTimeRange.TODAY || (range == TrafficTimeRange.CUSTOM && spanDays <= 1L)
+        val isWeeklyTrend = range == TrafficTimeRange.CUSTOM && spanDays > 45L
 
         val liveByKey = liveChannels.associateBy { it.key }
         val liveByIface = liveChannels.associateBy { it.interfaceName }
@@ -361,15 +375,20 @@ object TrafficFusionEngine {
             )
         }
 
-        fun trendBucketKeyForDate(d: LocalDate): String = d.toString()
+        fun trendBucketKeyForDate(d: LocalDate): String = if (isWeeklyTrend) {
+            val weekIndex = (java.time.temporal.ChronoUnit.DAYS.between(effectiveStart, d) / 7L).coerceAtLeast(0L)
+            effectiveStart.plusDays(weekIndex * 7L).toString()
+        } else {
+            d.toString()
+        }
         fun trendBucketKeyForEpochSec(epochSec: Long): Pair<LocalDate, String> {
             val dt = Instant.ofEpochSecond(epochSec).atZone(zoneId).toLocalDateTime()
             val d = dt.toLocalDate()
-            val bucketKey = if (range == TrafficTimeRange.TODAY) {
+            val bucketKey = if (isSingleDayTrend) {
                 val twoHourStart = (dt.hour / 2) * 2
                 "${d}T${twoHourStart.toString().padStart(2, '0')}"
             } else {
-                d.toString()
+                trendBucketKeyForDate(d)
             }
             return d to bucketKey
         }
@@ -392,7 +411,7 @@ object TrafficFusionEngine {
         if (hasNetStats) {
             for (bucket in netStats.buckets) {
                 val (d, _) = trendBucketKeyForEpochSec(bucket.startEpochSec)
-                if (d < minDate || d > today) continue
+                if (d < minDate || d > maxDate) continue
                 if (bucket.identity.transport == NetStatsTransport.VPN) {
                     netStatsVpnTotal += bucket.totalBytes
                 } else if (bucket.uid == NetStatsParser.UID_TETHERING) {
@@ -404,7 +423,7 @@ object TrafficFusionEngine {
         var historyHotspotTotal = 0L
         for ((dateStr, buckets) in historyState.channelDaily) {
             val d = runCatching { LocalDate.parse(dateStr) }.getOrNull() ?: continue
-            if (d < minDate || d > today) continue
+            if (d < minDate || d > maxDate) continue
             for ((chKey, v) in buckets) {
                 when (resolveHistoryChannel(chKey).category) {
                     ChannelCategory.VPN -> historyVpnTotal += v.totalBytes
@@ -429,7 +448,7 @@ object TrafficFusionEngine {
                             (billingCycleUsageByChannel[mobCh.key] ?: 0L) + bucket.totalBytes
                     }
                 }
-                if (d < minDate) continue
+                if (d < minDate || d > maxDate) continue
 
                 if (isVpnBucket && preferHistoryVpn) continue
 
@@ -479,7 +498,8 @@ object TrafficFusionEngine {
             state = historyState,
             range = range,
             today = today,
-            billingCycleStartDay = billingCycleStartDay
+            billingCycleStartDay = billingCycleStartDay,
+            customRange = resolvedRange
         )
         for ((dateStr, buckets) in historyState.channelDaily) {
             val d = runCatching { LocalDate.parse(dateStr) }.getOrNull() ?: continue
@@ -496,7 +516,7 @@ object TrafficFusionEngine {
                     }
                 }
             }
-            if (d < minDate) continue
+            if (d < minDate || d > maxDate) continue
             for ((chKey, v) in buckets) {
                 val ch = resolveHistoryChannel(chKey)
                 if (ch.category == ChannelCategory.PHYSICAL && hasPhysicalNetStats) continue
@@ -504,19 +524,19 @@ object TrafficFusionEngine {
                 if (ch.category == ChannelCategory.HOTSPOT && !preferHistoryHotspot && netStatsHotspotTotal > 0L) continue
                 channelInfos[ch.key] = ch
                 channelTotals.getOrPut(ch.key) { MutableRxTx() }.add(v.rxBytes, v.txBytes)
-                if (range != TrafficTimeRange.TODAY) {
+                if (!isSingleDayTrend) {
                     channelTrendMap.getOrPut(ch.key) { LinkedHashMap() }
                         .getOrPut(trendBucketKeyForDate(d)) { MutableRxTx() }
                         .add(v.rxBytes, v.txBytes)
                 }
             }
         }
-        if (range == TrafficTimeRange.TODAY) {
-            val todayPrefix = today.toString()
+        if (isSingleDayTrend) {
+            val dayPrefix = maxDate.toString()
             for ((hourKey, buckets) in historyState.channelHourly) {
-                if (!hourKey.startsWith(todayPrefix)) continue
+                if (!hourKey.startsWith(dayPrefix)) continue
                 val hour = hourKey.substringAfter('T').toIntOrNull() ?: continue
-                val twoHourKey = "${todayPrefix}T${((hour / 2) * 2).toString().padStart(2, '0')}"
+                val twoHourKey = "${dayPrefix}T${((hour / 2) * 2).toString().padStart(2, '0')}"
                 for ((chKey, v) in buckets) {
                     val ch = resolveHistoryChannel(chKey)
                     if (ch.category == ChannelCategory.PHYSICAL && hasPhysicalNetStats) continue
@@ -532,7 +552,7 @@ object TrafficFusionEngine {
         // 3. Fuse History per-app VPN (and fallback physical if NetStats empty)
         for ((dateStr, appsMap) in historyState.appDaily) {
             val d = runCatching { LocalDate.parse(dateStr) }.getOrNull() ?: continue
-            if (d < minDate || d > today) continue
+            if (d < minDate || d > maxDate) continue
             for ((rawAppKey, ifacesMap) in appsMap) {
                 val histMeta = historyState.appMeta[rawAppKey]
                 val appMeta = registerApp(
@@ -624,7 +644,7 @@ object TrafficFusionEngine {
         }
 
         // 5. Build Trend Slots (shared across overall, channels, and apps)
-        val trendSlots = buildTrendSlots(range, today, billingCycleStartDay)
+        val trendSlots = buildTrendSlots(range, today, billingCycleStartDay, resolvedRange)
         val overallTrend = trendSlots.map { (slotKey, slotLabel) ->
             var rx = 0L
             var tx = 0L
@@ -745,6 +765,7 @@ object TrafficFusionEngine {
 
         return TrafficDashboardSnapshot(
             range = range,
+            customRange = resolvedRange,
             usedSystemNetStats = hasNetStats,
             physicalChannels = physicalChannels,
             virtualChannels = virtualChannels,
@@ -767,23 +788,43 @@ object TrafficFusionEngine {
     private fun buildTrendSlots(
         range: TrafficTimeRange,
         today: LocalDate,
-        billingCycleStartDay: Int
+        billingCycleStartDay: Int,
+        customRange: CustomDateRange? = null
     ): List<Pair<String, String>> {
-        if (range == TrafficTimeRange.TODAY) {
-            val todayStr = today.toString()
-            return (0 until 24 step 2).map { h ->
-                val hh = h.toString().padStart(2, '0')
-                "${todayStr}T$hh" to "$hh:00"
-            }
-        }
         val startDate = when (range) {
+            TrafficTimeRange.TODAY -> today
             TrafficTimeRange.DAYS_7 -> today.minusDays(6L)
             TrafficTimeRange.BILLING_CYCLE -> TrafficHistoryCodec.billingCycleStartDate(today, billingCycleStartDay)
             TrafficTimeRange.DAYS_30 -> today.minusDays(29L)
             TrafficTimeRange.ALL -> today.minusDays(29L)
-            TrafficTimeRange.TODAY -> today
+            TrafficTimeRange.CUSTOM -> customRange?.startDate ?: today
         }
-        return generateSequence(startDate) { d -> if (d < today) d.plusDays(1L) else null }
+        val endDate = if (range == TrafficTimeRange.CUSTOM) customRange?.endDate ?: today else today
+        val spanDays = java.time.temporal.ChronoUnit.DAYS.between(startDate, endDate) + 1L
+        if (range == TrafficTimeRange.TODAY || (range == TrafficTimeRange.CUSTOM && spanDays <= 1L)) {
+            val dayStr = endDate.toString()
+            return (0 until 24 step 2).map { h ->
+                val hh = h.toString().padStart(2, '0')
+                "${dayStr}T$hh" to "$hh:00"
+            }
+        }
+        if (range == TrafficTimeRange.CUSTOM && spanDays > 45L) {
+            val slots = ArrayList<Pair<String, String>>()
+            var ws = startDate
+            while (ws <= endDate) {
+                val rawEnd = ws.plusDays(6L)
+                val we = if (rawEnd > endDate) endDate else rawEnd
+                val label = if (ws == we) {
+                    "${ws.monthValue}/${ws.dayOfMonth}"
+                } else {
+                    "${ws.monthValue}/${ws.dayOfMonth}–${we.monthValue}/${we.dayOfMonth}"
+                }
+                slots.add(ws.toString() to label)
+                ws = ws.plusDays(7L)
+            }
+            return slots
+        }
+        return generateSequence(startDate) { d -> if (d < endDate) d.plusDays(1L) else null }
             .map { d -> d.toString() to "${d.monthValue}/${d.dayOfMonth}" }
             .toList()
     }
@@ -794,7 +835,11 @@ object TrafficCsvExporter {
         val sb = StringBuilder()
         sb.append('\uFEFF') // UTF-8 BOM for Excel compatibility
         sb.appendLine("Section,Range,Key,Name,Category,RX_Bytes,TX_Bytes,Total_Bytes,Share_Percent,FG_Bytes,BG_Bytes")
-        val rangeName = snapshot.range.name
+        val rangeName = if (snapshot.range == TrafficTimeRange.CUSTOM && snapshot.customRange != null) {
+            snapshot.customRange.csvTag()
+        } else {
+            snapshot.range.name
+        }
         for (ch in snapshot.physicalChannels + snapshot.virtualChannels) {
             sb.appendLine(
                 listOf(
@@ -849,7 +894,8 @@ object TrafficFusionRepository {
         liveAppStats: Map<Int, AppTrafficSnapshot>,
         hotspotClients: List<HotspotClientTraffic>,
         billingCycleStartDay: Int = 1,
-        simQuotas: Map<String, SimTrafficQuota> = emptyMap()
+        simQuotas: Map<String, SimTrafficQuota> = emptyMap(),
+        customRange: CustomDateRange? = null
     ): TrafficDashboardSnapshot = withContext(Dispatchers.IO) {
         val historyState = TrafficHistoryStore.snapshotState(context)
         val netStats = runCatching { SuHelper.readSystemNetStats() }
@@ -955,6 +1001,7 @@ object TrafficFusionRepository {
             hotspotClients = hotspotClients,
             billingCycleStartDay = billingCycleStartDay,
             simQuotas = simQuotas,
+            customRange = customRange,
             vpnFallbackLabel = context.getString(R.string.traffic_cat_vpn),
             hotspotFallbackLabel = context.getString(R.string.traffic_cat_hotspot)
         )

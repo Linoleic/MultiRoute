@@ -412,7 +412,7 @@ internal fun InteractiveTrendBarChart(
             axisIndices.forEach { idx ->
                 val isSelected = activeIdx == idx
                 Text(
-                    text = points[idx].label,
+                    text = points[idx].label.substringBefore('–'),
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontSize = 10.sp,
                         fontFeatureSettings = "tnum",

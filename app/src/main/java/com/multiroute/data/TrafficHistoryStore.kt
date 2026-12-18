@@ -20,7 +20,58 @@ enum class TrafficTimeRange {
     DAYS_7,
     BILLING_CYCLE,
     DAYS_30,
-    ALL
+    ALL,
+    CUSTOM
+}
+
+data class CustomDateRange(
+    val startDate: LocalDate,
+    val endDate: LocalDate
+) {
+    val dayCount: Long
+        get() = java.time.temporal.ChronoUnit.DAYS.between(startDate, endDate) + 1L
+
+    val isSingleDay: Boolean
+        get() = startDate == endDate
+
+    fun csvTag(): String = if (isSingleDay) startDate.toString() else "${startDate}..${endDate}"
+
+    fun filenameTag(): String = if (isSingleDay) startDate.toString() else "${startDate}_to_${endDate}"
+
+    companion object {
+        fun normalized(
+            a: LocalDate,
+            b: LocalDate,
+            maxDate: LocalDate = LocalDate.now()
+        ): CustomDateRange {
+            val ca = if (a > maxDate) maxDate else a
+            val cb = if (b > maxDate) maxDate else b
+            return if (ca <= cb) CustomDateRange(ca, cb) else CustomDateRange(cb, ca)
+        }
+
+        fun yesterday(today: LocalDate = LocalDate.now()): CustomDateRange {
+            val y = today.minusDays(1L)
+            return CustomDateRange(y, y)
+        }
+
+        fun previousMonth(today: LocalDate = LocalDate.now()): CustomDateRange {
+            val prev = today.minusMonths(1L)
+            return CustomDateRange(
+                startDate = prev.withDayOfMonth(1),
+                endDate = prev.withDayOfMonth(prev.lengthOfMonth())
+            )
+        }
+
+        fun previousBillingCycle(
+            today: LocalDate = LocalDate.now(),
+            billingStartDay: Int = 1
+        ): CustomDateRange {
+            val currentStart = TrafficHistoryCodec.billingCycleStartDate(today, billingStartDay)
+            val prevEnd = currentStart.minusDays(1L)
+            val prevStart = TrafficHistoryCodec.billingCycleStartDate(prevEnd, billingStartDay)
+            return CustomDateRange(prevStart, prevEnd)
+        }
+    }
 }
 
 enum class ChannelCategory {
@@ -367,20 +418,29 @@ internal object TrafficHistoryCodec {
         state: TrafficHistoryState,
         range: TrafficTimeRange,
         today: LocalDate = LocalDate.now(),
-        billingCycleStartDay: Int = 1
+        billingCycleStartDay: Int = 1,
+        customRange: CustomDateRange? = null
     ): TrafficHistorySummary {
+        val resolvedCustom = if (range == TrafficTimeRange.CUSTOM) {
+            customRange?.let { CustomDateRange.normalized(it.startDate, it.endDate, maxDate = today) }
+                ?: CustomDateRange(today, today)
+        } else {
+            null
+        }
         val minDate = when (range) {
             TrafficTimeRange.TODAY -> today
             TrafficTimeRange.DAYS_7 -> today.minusDays(6L)
             TrafficTimeRange.BILLING_CYCLE -> billingCycleStartDate(today, billingCycleStartDay)
             TrafficTimeRange.DAYS_30 -> today.minusDays(29L)
             TrafficTimeRange.ALL -> LocalDate.MIN
+            TrafficTimeRange.CUSTOM -> resolvedCustom!!.startDate
         }
+        val maxDate = resolvedCustom?.endDate ?: today
 
         val channelAcc = LinkedHashMap<String, ChannelByteTotal>()
         for ((dateStr, buckets) in state.channelDaily) {
             val d = runCatching { LocalDate.parse(dateStr) }.getOrNull() ?: continue
-            if (d < minDate) continue
+            if (d < minDate || d > maxDate) continue
             for ((key, total) in buckets) {
                 val old = channelAcc[key] ?: ChannelByteTotal(0L, 0L)
                 channelAcc[key] = ChannelByteTotal(old.rxBytes + total.rxBytes, old.txBytes + total.txBytes)
@@ -476,12 +536,12 @@ internal object TrafficHistoryCodec {
             DailyChannelTraffic(date = d.toString(), rxBytes = rx, txBytes = tx)
         }
 
-        val trendPoints = buildTrendPoints(state, range, today, billingCycleStartDay)
+        val trendPoints = buildTrendPoints(state, range, today, billingCycleStartDay, resolvedCustom)
 
         val appAcc = LinkedHashMap<String, LinkedHashMap<String, AppByteTotal>>()
         for ((dateStr, appsMap) in state.appDaily) {
             val d = runCatching { LocalDate.parse(dateStr) }.getOrNull() ?: continue
-            if (d < minDate) continue
+            if (d < minDate || d > maxDate) continue
             for ((appKey, ifacesMap) in appsMap) {
                 val target = appAcc.getOrPut(appKey) { LinkedHashMap() }
                 for ((iface, total) in ifacesMap) {
@@ -561,15 +621,19 @@ internal object TrafficHistoryCodec {
         state: TrafficHistoryState,
         range: TrafficTimeRange,
         today: LocalDate,
-        billingCycleStartDay: Int
+        billingCycleStartDay: Int,
+        customRange: CustomDateRange? = null
     ): List<TrafficTrendPoint> {
-        if (range == TrafficTimeRange.TODAY) {
-            val todayPrefix = today.toString()
+        val isSingleDay = range == TrafficTimeRange.TODAY ||
+            (range == TrafficTimeRange.CUSTOM && customRange != null && customRange.isSingleDay)
+        if (isSingleDay) {
+            val targetDay = customRange?.startDate ?: today
+            val dayPrefix = targetDay.toString()
             return (0 until 24 step 2).map { startHour ->
                 var rx = 0L
                 var tx = 0L
                 for (h in startHour..(startHour + 1)) {
-                    val key = "${todayPrefix}T${h.toString().padStart(2, '0')}"
+                    val key = "${dayPrefix}T${h.toString().padStart(2, '0')}"
                     val buckets = state.channelHourly[key].orEmpty()
                     for ((chKey, v) in buckets) {
                         val meta = state.channelMeta[chKey]
@@ -582,7 +646,7 @@ internal object TrafficHistoryCodec {
                     }
                 }
                 TrafficTrendPoint(
-                    key = "${todayPrefix}T${startHour.toString().padStart(2, '0')}",
+                    key = "${dayPrefix}T${startHour.toString().padStart(2, '0')}",
                     label = "${startHour.toString().padStart(2, '0')}:00",
                     rxBytes = rx,
                     txBytes = tx
@@ -595,8 +659,10 @@ internal object TrafficHistoryCodec {
             TrafficTimeRange.DAYS_30 -> today.minusDays(29L)
             TrafficTimeRange.ALL -> today.minusDays(29L)
             TrafficTimeRange.TODAY -> today
+            TrafficTimeRange.CUSTOM -> customRange?.startDate ?: today
         }
-        val days = generateSequence(startDate) { d -> if (d < today) d.plusDays(1L) else null }.toList()
+        val endDate = if (range == TrafficTimeRange.CUSTOM) customRange?.endDate ?: today else today
+        val days = generateSequence(startDate) { d -> if (d < endDate) d.plusDays(1L) else null }.toList()
         return days.map { d ->
             val buckets = state.channelDaily[d.toString()].orEmpty()
             var rx = 0L
@@ -945,13 +1011,15 @@ object TrafficHistoryStore {
     fun querySummary(
         context: Context,
         range: TrafficTimeRange,
-        billingCycleStartDay: Int = 1
+        billingCycleStartDay: Int = 1,
+        customRange: CustomDateRange? = null
     ): TrafficHistorySummary =
         synchronized(lock) {
             TrafficHistoryCodec.querySummary(
                 state = loadStateLocked(context),
                 range = range,
-                billingCycleStartDay = billingCycleStartDay
+                billingCycleStartDay = billingCycleStartDay,
+                customRange = customRange
             )
         }
 }

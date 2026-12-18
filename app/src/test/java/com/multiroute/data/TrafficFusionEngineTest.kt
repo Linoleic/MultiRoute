@@ -469,4 +469,138 @@ class TrafficFusionEngineTest {
         assertEquals(2_900L, sim1.billingCycleUsageBytes)
         assertEquals(6_100L, sim2.billingCycleUsageBytes)
     }
+
+    @Test
+    fun customDateRange_normalizesAndComputesPresetsIncludingMonthEndClamping() {
+        val today = LocalDate.of(2026, 3, 15)
+        val clamped = CustomDateRange.normalized(
+            a = LocalDate.of(2026, 4, 1),
+            b = LocalDate.of(2026, 3, 10),
+            maxDate = today
+        )
+        assertEquals(LocalDate.of(2026, 3, 10), clamped.startDate)
+        assertEquals(today, clamped.endDate)
+        assertEquals(6L, clamped.dayCount)
+
+        val yesterday = CustomDateRange.yesterday(today)
+        assertEquals(LocalDate.of(2026, 3, 14), yesterday.startDate)
+        assertEquals(LocalDate.of(2026, 3, 14), yesterday.endDate)
+        assertTrue(yesterday.isSingleDay)
+        assertEquals("2026-03-14", yesterday.csvTag())
+
+        val lastMonth = CustomDateRange.previousMonth(today)
+        assertEquals(LocalDate.of(2026, 2, 1), lastMonth.startDate)
+        assertEquals(LocalDate.of(2026, 2, 28), lastMonth.endDate)
+
+        // Billing day 31 in March 2026: current cycle started Feb 28 -> previous cycle was Jan 31..Feb 27
+        val prevCycle31 = CustomDateRange.previousBillingCycle(today, billingStartDay = 31)
+        assertEquals(LocalDate.of(2026, 1, 31), prevCycle31.startDate)
+        assertEquals(LocalDate.of(2026, 2, 27), prevCycle31.endDate)
+    }
+
+    @Test
+    fun fuse_singleDayCustomRangeProducesHourlyTrendAndExcludesToday() {
+        val today = LocalDate.of(2026, 12, 18)
+        val yesterday = today.minusDays(1L)
+        val zone = ZoneId.of("UTC")
+        val epochYesterday14 = yesterday.atTime(14, 0).atZone(zone).toEpochSecond()
+        val epochToday10 = today.atTime(10, 0).atZone(zone).toEpochSecond()
+
+        val wifiId = NetStatsNetworkIdentity(NetStatsTransport.WIFI, wifiSsid = "F5G", activeInterface = "wlan0")
+        val netStats = NetStatsParseResult(
+            buckets = listOf(
+                NetStatsUidBucket(10315, wifiId, true, epochYesterday14, 4_000L, 4L, 1_000L, 1L),
+                NetStatsUidBucket(10315, wifiId, true, epochToday10, 99_000L, 9L, 9_000L, 1L)
+            )
+        )
+        val historyState = TrafficHistoryState().apply {
+            channelMeta["vpn:tailscale"] = ChannelTrafficMeta("vpn:tailscale", "tun0", "VPN", "vpn")
+            channelDaily[yesterday.toString()] = linkedMapOf("vpn:tailscale" to ChannelByteTotal(2_000L, 500L))
+            channelDaily[today.toString()] = linkedMapOf("vpn:tailscale" to ChannelByteTotal(80_000L, 10_000L))
+            channelHourly["${yesterday}T14"] = linkedMapOf("vpn:tailscale" to ChannelByteTotal(2_000L, 500L))
+        }
+        val liveChannels = listOf(
+            TrafficLiveChannelDescriptor("wlan0", "wlan0", "WLAN", "WLAN", ssid = "F5G")
+        )
+
+        val snapshot = TrafficFusionEngine.fuse(
+            range = TrafficTimeRange.CUSTOM,
+            netStats = netStats,
+            historyState = historyState,
+            liveChannels = liveChannels,
+            today = today,
+            customRange = CustomDateRange(yesterday, yesterday),
+            zoneId = zone
+        )
+
+        assertEquals(5_000L, snapshot.totalPhysicalBytes)
+        assertEquals(2_500L, snapshot.totalVpnRxBytes + snapshot.totalVpnTxBytes)
+        assertEquals(12, snapshot.overallTrend.size)
+        assertEquals(5_000L, snapshot.overallTrend.first { it.label == "14:00" }.totalBytes)
+        assertEquals(2_500L, snapshot.channelTrends.getValue("vpn:tailscale").first { it.label == "14:00" }.totalBytes)
+
+        val csv = TrafficCsvExporter.export(snapshot)
+        assertTrue(csv.contains("CHANNEL,2026-12-17,wlan0,"))
+    }
+
+    @Test
+    fun fuse_longCustomRangeAggregatesWeeklyBucketsAndKeepsSimCycleQuotaInvariant() {
+        val today = LocalDate.of(2026, 12, 18)
+        val start = today.minusDays(59L) // 60 days -> 9 weekly buckets (8*7 + 4)
+        val zone = ZoneId.of("UTC")
+        val simId = NetStatsNetworkIdentity(NetStatsTransport.MOBILE, subId = 1, activeInterface = "rmnet_data0")
+
+        val buckets = (0L until 60L).map { offset ->
+            val d = start.plusDays(offset)
+            NetStatsUidBucket(
+                uid = 10315,
+                identity = simId,
+                isForeground = true,
+                startEpochSec = d.atTime(10, 0).atZone(zone).toEpochSecond(),
+                rxBytes = 1_000L,
+                rxPackets = 1L,
+                txBytes = 0L,
+                txPackets = 0L
+            )
+        }
+        val liveChannels = listOf(
+            TrafficLiveChannelDescriptor("sim:slot0", "rmnet_data0", "SIM 1", "cellular", simSlotIndex = 1, simSubId = 1)
+        )
+        val quotas = mapOf(
+            "sim:slot0" to SimTrafficQuota(billingStartDay = 1, monthlyQuotaMb = 100L)
+        )
+
+        val snapshot60d = TrafficFusionEngine.fuse(
+            range = TrafficTimeRange.CUSTOM,
+            netStats = NetStatsParseResult(buckets = buckets),
+            historyState = TrafficHistoryState(),
+            liveChannels = liveChannels,
+            today = today,
+            simQuotas = quotas,
+            customRange = CustomDateRange(start, today),
+            zoneId = zone
+        )
+        assertEquals(9, snapshot60d.overallTrend.size)
+        assertEquals(60_000L, snapshot60d.overallTrend.sumOf { it.totalBytes })
+        assertTrue(snapshot60d.overallTrend.first().label.contains("–"))
+
+        // Viewing a past-month range must still report current billing-cycle SIM quota usage (Dec 1..18 = 18 * 1000)
+        val lastMonth = CustomDateRange.previousMonth(today)
+        val snapshotPastMonth = TrafficFusionEngine.fuse(
+            range = TrafficTimeRange.CUSTOM,
+            netStats = NetStatsParseResult(buckets = buckets),
+            historyState = TrafficHistoryState(),
+            liveChannels = liveChannels,
+            today = today,
+            simQuotas = quotas,
+            customRange = lastMonth,
+            zoneId = zone
+        )
+        val sim1Past = snapshotPastMonth.physicalChannels.first { it.key == "sim:slot0" }
+        assertEquals(30_000L, sim1Past.totalBytes)
+        assertEquals(18_000L, sim1Past.billingCycleUsageBytes)
+
+        val csv = TrafficCsvExporter.export(snapshotPastMonth)
+        assertTrue(csv.contains("CHANNEL,2026-11-01..2026-11-30,sim:slot0,"))
+    }
 }

@@ -19,6 +19,7 @@ import com.multiroute.data.TrafficFusionRepository
 import com.multiroute.data.TrafficHistoryStore
 import com.multiroute.data.TrafficHistorySummary
 import com.multiroute.data.TrafficSnapshotCollector
+import com.multiroute.data.CustomDateRange
 import com.multiroute.data.TrafficTimeRange
 import com.multiroute.data.AppTrafficMeta
 import com.multiroute.service.TrafficSnapshotScheduler
@@ -92,6 +93,11 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
 
     private val _trafficTimeRange = MutableStateFlow(TrafficTimeRange.TODAY)
     val trafficTimeRange: StateFlow<TrafficTimeRange> = _trafficTimeRange.asStateFlow()
+
+    private val _customTrafficDateRange = MutableStateFlow<CustomDateRange?>(null)
+    val customTrafficDateRange: StateFlow<CustomDateRange?> = _customTrafficDateRange.asStateFlow()
+
+    private var lastPresetTrafficRange: TrafficTimeRange = TrafficTimeRange.TODAY
 
     private val _trafficHistorySummary = MutableStateFlow(TrafficHistorySummary())
     val trafficHistorySummary: StateFlow<TrafficHistorySummary> = _trafficHistorySummary.asStateFlow()
@@ -330,7 +336,8 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
             liveAppStats = _appTrafficStats.value,
             hotspotClients = clients,
             billingCycleStartDay = billingStartDay,
-            simQuotas = quotas
+            simQuotas = quotas,
+            customRange = if (range == TrafficTimeRange.CUSTOM) _customTrafficDateRange.value else null
         )
     }
 
@@ -385,14 +392,39 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun setTrafficTimeRange(range: TrafficTimeRange) {
+        if (range != TrafficTimeRange.CUSTOM) {
+            lastPresetTrafficRange = range
+        }
         _trafficTimeRange.value = range
         viewModelScope.launch {
+            val custom = if (range == TrafficTimeRange.CUSTOM) _customTrafficDateRange.value else null
             val summary = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                TrafficHistoryStore.querySummary(getApplication(), range)
+                TrafficHistoryStore.querySummary(getApplication(), range, customRange = custom)
             }
             _trafficHistorySummary.value = summary
             _trafficDashboard.value = loadTrafficDashboardLocked(range)
         }
+    }
+
+    fun setCustomTrafficDateRange(customRange: CustomDateRange) {
+        val normalized = CustomDateRange.normalized(customRange.startDate, customRange.endDate)
+        _customTrafficDateRange.value = normalized
+        _trafficTimeRange.value = TrafficTimeRange.CUSTOM
+        viewModelScope.launch {
+            val summary = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                TrafficHistoryStore.querySummary(
+                    getApplication(),
+                    TrafficTimeRange.CUSTOM,
+                    customRange = normalized
+                )
+            }
+            _trafficHistorySummary.value = summary
+            _trafficDashboard.value = loadTrafficDashboardLocked(TrafficTimeRange.CUSTOM)
+        }
+    }
+
+    fun clearCustomTrafficDateRange() {
+        setTrafficTimeRange(lastPresetTrafficRange)
     }
 
     fun refreshTrafficHistory(captureNow: Boolean = true) {
@@ -416,8 +448,9 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
                     _appTrafficStats.value = emptyMap()
                 }
                 val range = _trafficTimeRange.value
+                val custom = if (range == TrafficTimeRange.CUSTOM) _customTrafficDateRange.value else null
                 _trafficHistorySummary.value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    TrafficHistoryStore.querySummary(app, range)
+                    TrafficHistoryStore.querySummary(app, range, customRange = custom)
                 }
                 _trafficDashboard.value = loadTrafficDashboardLocked(range)
             } finally {
@@ -437,8 +470,9 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
                 emptyMap()
             }
             val range = _trafficTimeRange.value
+            val custom = if (range == TrafficTimeRange.CUSTOM) _customTrafficDateRange.value else null
             _trafficHistorySummary.value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                TrafficHistoryStore.querySummary(app, range)
+                TrafficHistoryStore.querySummary(app, range, customRange = custom)
             }
             _trafficDashboard.value = loadTrafficDashboardLocked(range)
             _uiState.update {

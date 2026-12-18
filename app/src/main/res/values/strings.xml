@@ -1637,6 +1637,15 @@
     <string name="traffic_quota_progress">账期配额 %1$s / %2$s (%3$d%%)</string>
     <string name="traffic_quota_badge_warning">即将达限</string>
     <string name="traffic_quota_badge_exceeded">已超配额</string>
+    <string name="traffic_custom_range_cd">自定义日期范围</string>
+    <string name="traffic_custom_range_title">自定义日期范围</string>
+    <string name="traffic_custom_range_hint">可查询跨度受系统 NetStats 与本地 90 天快照保留期限制</string>
+    <string name="traffic_custom_preset_yesterday">昨天</string>
+    <string name="traffic_custom_preset_last_month">上月</string>
+    <string name="traffic_custom_preset_last_cycle">上个账期</string>
+    <string name="traffic_custom_range_banner_days">%1$s · 共 %2$d 天</string>
+    <string name="traffic_custom_range_clear_cd">退出自定义日期范围</string>
+    <string name="traffic_custom_range_confirm">应用</string>
     <string name="sys_uid_0_title">内核与 Root 进程</string>
     <string name="sys_uid_0_desc">Linux 内核网络协议栈与所有以 Root 权限运行的守护进程共用 UID 0（如内核残留连接、adbd、Root 代理核心等）。</string>
     <string name="sys_uid_1000_title">Android 系统</string>
