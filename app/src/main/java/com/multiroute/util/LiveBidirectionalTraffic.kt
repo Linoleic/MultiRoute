@@ -1,5 +1,6 @@
 package com.multiroute.util
 
+import com.multiroute.model.AppItem
 import com.multiroute.model.NetworkChannel
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
@@ -125,6 +126,40 @@ object LiveInterfaceIpMatcher {
         if (isLoopbackOrWildcard(ip)) return null
         return ipToInterface[ip]
     }
+}
+
+/**
+ * Resolves the active expected interface per routed UID for live escape verification,
+ * excluding apps whose target (or failover) interface is currently offline and allowed
+ * to fall back to the system default network.
+ */
+internal fun resolveExpectedInterfacesForStats(
+    apps: List<AppItem>,
+    channels: List<NetworkChannel>,
+    effectiveTargetsByRuleKey: Map<String, String>,
+    activeFailovers: Map<String, String>,
+    defaultChannelId: String
+): Map<Int, String> {
+    val channelsById = channels.associateBy { it.id }
+    val activeIfaces = channels.mapNotNullTo(HashSet()) { ch ->
+        ch.interfaceName.takeIf(RouteRuleBuilder::isValidInterfaceName)
+    }
+    val expected = LinkedHashMap<Int, String>()
+    for (app in apps) {
+        if (!RouteRuleBuilder.isValidUid(app.uid)) continue
+        val rawTarget = effectiveTargetsByRuleKey[app.ruleKey] ?: app.targetChannelId
+        if (rawTarget == defaultChannelId) continue
+        val resolvedChannel = channelsById[rawTarget] ?: channels.firstOrNull { it.interfaceName == rawTarget }
+        val rawIface = resolvedChannel?.interfaceName ?: rawTarget
+        val activeIface = activeFailovers[rawTarget]
+            ?: activeFailovers[rawIface]
+            ?: rawIface
+        val finalIface = channelsById[activeIface]?.interfaceName ?: activeIface
+        if (RouteRuleBuilder.isValidInterfaceName(finalIface) && finalIface in activeIfaces) {
+            expected[app.uid] = finalIface
+        }
+    }
+    return expected
 }
 
 /**

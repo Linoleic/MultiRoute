@@ -214,4 +214,26 @@ class AppTrafficStatsTest {
         assertEquals("rmnet_data2", flclash.breakdown[0].interfaceName)
         assertEquals(AppTrafficStatsParser.OTHER_INTERFACE_KEY, flclash.breakdown[1].interfaceName)
     }
+
+    @Test
+    fun statsAccountingSkipsVpnPassthroughCidrsAndLanExtraPrefixes() {
+        val cmds = RouteRuleBuilder.buildStatsAccountingCommands(
+            routedUids = listOf(10251, 10575),
+            accountingInterfaces = listOf("rmnet_data2", "tun1"),
+            enableBidirectional = true,
+            lanBypassUids = setOf(10251),
+            lanBypassExtraPrefixes = listOf("240e:47c:c28:4fe3::/64", "fe80::/64"),
+            vpnPassthroughCidrs = listOf(10575 to listOf("100.64.0.0/10"))
+        ).joinToString(" ")
+
+        // Physical UID 10251 skips on-link IPv6 GUA prefix (not fe80::/64 duplicate) and secondary VPN CGNAT CIDR
+        assertTrue(cmds.contains("-A MULTIROUTE_STATS -m owner --uid-owner 10251 -d 240e:47c:c28:4fe3::/64 -j RETURN;"))
+        assertTrue(cmds.contains("-A MULTIROUTE_STATS -m owner --uid-owner 10251 -d 100.64.0.0/10 -j RETURN;"))
+        assertTrue(cmds.contains("-A MULTIROUTE_STATS_IN -m connmark --mark 0x100000/0xff00000 -s 100.64.0.0/10 -j RETURN;"))
+        assertFalse(cmds.contains("--uid-owner 10251 -d fe80::/64"))
+
+        // VPN owner UID 10575 must NOT skip its own passthrough CIDR or physical LAN extra prefixes
+        assertFalse(cmds.contains("--uid-owner 10575 -d 100.64.0.0/10"))
+        assertFalse(cmds.contains("--uid-owner 10575 -d 240e:47c:c28:4fe3::/64"))
+    }
 }

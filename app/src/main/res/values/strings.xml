@@ -1670,7 +1670,7 @@
     <string name="traffic_live_channel_kernel_tag">内核双向</string>
     <string name="traffic_live_channel_socket_tag">Socket 映射</string>
     <string name="traffic_live_other_interface">其他网卡 (%1$s)</string>
-    <string name="traffic_live_filter_routed">受控 / 异常</string>
+    <string name="traffic_live_filter_routed">受控</string>
     <string name="traffic_live_egress_section_title">实时出口通道拆分</string>
     <string name="traffic_live_expected_channel">预期出口：%1$s</string>
     <string name="traffic_live_status_verified">出口一致</string>
@@ -1740,9 +1740,9 @@
     <string name="traffic_live_active_channels">实时通道速率</string>
     <string name="traffic_live_top_processes">活跃网络进程</string>
     <string name="traffic_live_no_processes">当前暂无活跃网络连接</string>
-    <string name="traffic_live_filter_external">仅外联</string>
-    <string name="traffic_live_filter_all">全部含监听</string>
-    <string name="traffic_live_filter_active">仅活跃</string>
+    <string name="traffic_live_filter_external">外联</string>
+    <string name="traffic_live_filter_all">全部</string>
+    <string name="traffic_live_filter_active">活跃</string>
     <string name="traffic_live_search_hint">搜索进程名、包名或 PID</string>
     <string name="traffic_live_need_root">需要 Root 权限才能实时探测进程与连接速率。</string>
     <string name="traffic_live_no_ss">当前系统未提供 /system/bin/ss，无法读取进程级连接。</string>

@@ -1675,7 +1675,7 @@
     <string name="traffic_live_channel_kernel_tag">Kernel bidir</string>
     <string name="traffic_live_channel_socket_tag">Socket map</string>
     <string name="traffic_live_other_interface">Other (%1$s)</string>
-    <string name="traffic_live_filter_routed">Routed / Alerts</string>
+    <string name="traffic_live_filter_routed">Routed</string>
     <string name="traffic_live_egress_section_title">Live egress channel breakdown</string>
     <string name="traffic_live_expected_channel">Expected: %1$s</string>
     <string name="traffic_live_status_verified">Verified</string>
@@ -1746,7 +1746,7 @@
     <string name="traffic_live_top_processes">Active processes</string>
     <string name="traffic_live_no_processes">No active network sockets right now</string>
     <string name="traffic_live_filter_external">External</string>
-    <string name="traffic_live_filter_all">All + listen</string>
+    <string name="traffic_live_filter_all">All</string>
     <string name="traffic_live_filter_active">Active</string>
     <string name="traffic_live_search_hint">Search process, package, or PID</string>
     <string name="traffic_live_need_root">Root access is required to inspect live process sockets.</string>

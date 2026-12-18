@@ -10,6 +10,7 @@ object RouteRuleBuilder {
     private val SAFE_IPV6_PREFIX_REGEX = Regex("""^[0-9a-fA-F:]+/(?:[0-9]|[1-9][0-9]|1[0-2][0-8])$""")
 
     const val DEFAULT_RULE_PREF = 14500
+    const val TRANSIENT_RULE_GUARD_PREF = DEFAULT_RULE_PREF - 1
     const val VPN_CIDR_PASSTHROUGH_PREF = 12900
     const val IPV6_DISABLE_PREF = 12850
     const val IPV6_DNS_BLOCK_PREF = 12810
@@ -327,7 +328,20 @@ object RouteRuleBuilder {
         offlineBlockedUids: Set<Int> = emptySet(),
         strictFailClosedUids: Set<Int> = emptySet()
     ): String {
+        val uidCmds = buildUidRoutingCommands(channelToUidsMap, pref, vpnInterfaces, strictFailClosedUids)
+        val routedUids = channelToUidsMap.filterKeys(::isValidInterfaceName).values.flatten().toSet()
+        val offlineCmds = buildOfflineBlockCommands(offlineBlockedUids - routedUids, pref, ipv6Capabilities)
+        val transientPref = pref - 1
+        val hasPrimaryRules = uidCmds.isNotEmpty() || offlineCmds.isNotEmpty()
+
         val commands = mutableListOf<String>()
+        commands.addAll(buildCleanupCommands(listOf(transientPref)))
+        if (hasPrimaryRules) {
+            // Make-before-break: install transient guard rules at [pref - 1] before deleting [pref]
+            // so high-frequency apps never hit a routing vacuum window mid-sync.
+            commands.addAll(buildUidRoutingCommands(channelToUidsMap, transientPref, vpnInterfaces, strictFailClosedUids))
+            commands.addAll(buildOfflineBlockCommands(offlineBlockedUids - routedUids, transientPref, ipv6Capabilities))
+        }
         commands.addAll(
             buildCleanupCommands(
                 listOf(
@@ -344,7 +358,6 @@ object RouteRuleBuilder {
         commands.addAll(buildIpv6DisableCommands(ipv6DisabledUids, ipv6DisablePref, ipv6Capabilities))
         commands.addAll(buildVpnCidrPassthroughCommands(vpnCidrTargets, vpnCidrPref))
 
-        val uidCmds = buildUidRoutingCommands(channelToUidsMap, pref, vpnInterfaces, strictFailClosedUids)
         if (uidCmds.isNotEmpty()) {
             val physicalPrefixes = connectedPrefixes.filterKeys {
                 it !in vpnInterfaces && !isTunnelInterface(it)
@@ -357,8 +370,10 @@ object RouteRuleBuilder {
             }
             commands.addAll(uidCmds)
         }
-        val routedUids = channelToUidsMap.filterKeys(::isValidInterfaceName).values.flatten().toSet()
-        commands.addAll(buildOfflineBlockCommands(offlineBlockedUids - routedUids, pref, ipv6Capabilities))
+        commands.addAll(offlineCmds)
+        if (hasPrimaryRules) {
+            commands.addAll(buildCleanupCommands(listOf(transientPref)))
+        }
         // DNS redirection is applied together with the routing rules so both are atomic and both are
         // replayed by the boot script. An empty [channelResolvers] flushes the chain and drops the jump.
         val uidResolvers = resolveUidResolvers(channelToUidsMap, channelResolvers, dnsExcludedUids)
@@ -407,7 +422,9 @@ object RouteRuleBuilder {
         routedUids: Collection<Int>,
         accountingInterfaces: Collection<String>,
         enableBidirectional: Boolean = false,
-        lanBypassUids: Set<Int> = emptySet()
+        lanBypassUids: Set<Int> = emptySet(),
+        lanBypassExtraPrefixes: Collection<String> = emptyList(),
+        vpnPassthroughCidrs: List<Pair<Int, List<String>>> = emptyList()
     ): List<String> {
         val safeUids = routedUids.filter(::isValidUid).distinct().sorted()
         val safeIfaces = accountingInterfaces
@@ -415,6 +432,14 @@ object RouteRuleBuilder {
             .distinct()
             .sorted()
             .take(12)
+        val safeLanExtra = lanBypassExtraPrefixes
+            .filter { isValidPrefix(it) && !isLinkLocalIpv6Prefix(it) }
+            .distinct()
+            .sorted()
+        val safeVpnCidrs = vpnPassthroughCidrs.mapNotNull { (ownerUid, prefixes) ->
+            val valid = prefixes.filter(::isValidPrefix).distinct().sorted()
+            if (valid.isEmpty()) null else ownerUid to valid
+        }
 
         val commands = mutableListOf<String>()
         val maskHex = "0x${STATS_CONNMARK_MASK.toString(16)}"
@@ -422,8 +447,10 @@ object RouteRuleBuilder {
         val v6ChainSkipCidrs = listOf("fe80::/10", "ff00::/8")
         val v4InSkipCidrs = listOf("169.254.0.0/16", "224.0.0.0/4")
         val v6InSkipCidrs = listOf("fe80::/10", "ff00::/8")
-        val v4LanCidrs = listOf("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
-        val v6LanCidrs = listOf("fc00::/7")
+        val v4LanCidrs = listOf("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16") +
+            safeLanExtra.filterNot { it.contains(':') }
+        val v6LanCidrs = listOf("fc00::/7") +
+            safeLanExtra.filter { it.contains(':') }
 
         for (bin in listOf(IPTABLES_BIN, IP6TABLES_BIN)) {
             val isV6 = bin == IP6TABLES_BIN
@@ -460,12 +487,20 @@ object RouteRuleBuilder {
                 safeUids.forEachIndexed { idx, uid ->
                     val skipLan = uid in lanBypassUids
                     val lanCidrs = if (isV6) v6LanCidrs else v4LanCidrs
-                    if (skipLan) {
-                        for (cidr in lanCidrs) {
-                            commands.add(
-                                "$bin -t mangle -A $STATS_MANGLE_CHAIN -m owner --uid-owner $uid -d $cidr -j RETURN;"
-                            )
-                        }
+                    val vpnCidrsForUid = safeVpnCidrs
+                        .asSequence()
+                        .filter { (ownerUid, _) -> ownerUid != uid }
+                        .flatMap { (_, cidrs) -> cidrs.asSequence() }
+                        .filter { if (isV6) it.contains(':') else !it.contains(':') }
+                        .toList()
+                    val uidSkipCidrs = buildList {
+                        if (skipLan) addAll(lanCidrs)
+                        addAll(vpnCidrsForUid)
+                    }.distinct()
+                    for (cidr in uidSkipCidrs) {
+                        commands.add(
+                            "$bin -t mangle -A $STATS_MANGLE_CHAIN -m owner --uid-owner $uid -d $cidr -j RETURN;"
+                        )
                     }
                     val markHex = if (enableBidirectional && idx < STATS_CONNMARK_MAX_UIDS) {
                         "0x${((idx + 1) shl STATS_CONNMARK_SHIFT).toString(16)}"
@@ -481,12 +516,10 @@ object RouteRuleBuilder {
                     }
                     commands.add("$bin -t mangle -A $STATS_MANGLE_CHAIN -m owner --uid-owner $uid ! -o lo -j RETURN;")
                     if (markHex != null) {
-                        if (skipLan) {
-                            for (cidr in lanCidrs) {
-                                commands.add(
-                                    "$bin -t mangle -A $STATS_IN_MANGLE_CHAIN -m connmark --mark $markHex/$maskHex -s $cidr -j RETURN;"
-                                )
-                            }
+                        for (cidr in uidSkipCidrs) {
+                            commands.add(
+                                "$bin -t mangle -A $STATS_IN_MANGLE_CHAIN -m connmark --mark $markHex/$maskHex -s $cidr -j RETURN;"
+                            )
                         }
                         for (iface in safeIfaces) {
                             commands.add(

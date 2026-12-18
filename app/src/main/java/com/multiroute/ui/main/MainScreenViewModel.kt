@@ -268,24 +268,14 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     private fun resolveExpectedInterfaceMap(): Map<Int, String> {
         val state = _uiState.value
         if (state.scenario.routingPaused) return emptyMap()
-        val channelsById = state.channels.associateBy { it.id }
         val effective = resolveEffectiveAppTargets(state.routing.baseApps, state.channels, state.scenario).targetsByRuleKey
-        val expected = LinkedHashMap<Int, String>()
-        for (app in state.routing.baseApps) {
-            if (!RouteRuleBuilder.isValidUid(app.uid)) continue
-            val rawTarget = effective[app.ruleKey] ?: app.targetChannelId
-            if (rawTarget == CHANNEL_DEFAULT) continue
-            val resolvedChannel = channelsById[rawTarget] ?: state.channels.firstOrNull { it.interfaceName == rawTarget }
-            val rawIface = resolvedChannel?.interfaceName ?: rawTarget
-            val activeIface = state.activeFailovers[rawTarget]
-                ?: state.activeFailovers[rawIface]
-                ?: rawIface
-            val finalIface = channelsById[activeIface]?.interfaceName ?: activeIface
-            if (RouteRuleBuilder.isValidInterfaceName(finalIface)) {
-                expected[app.uid] = finalIface
-            }
-        }
-        return expected
+        return com.multiroute.util.resolveExpectedInterfacesForStats(
+            apps = state.routing.baseApps,
+            channels = state.channels,
+            effectiveTargetsByRuleKey = effective,
+            activeFailovers = state.activeFailovers,
+            defaultChannelId = CHANNEL_DEFAULT
+        )
     }
 
     fun refreshAppTrafficStats() {

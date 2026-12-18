@@ -59,7 +59,10 @@ internal class RouteSyncCoordinator(
         val uids: List<Int>,
         val ifaces: List<String>,
         val bidirectional: Boolean,
-        val lanBypassUids: List<Int>
+        val lanBypassUids: List<Int>,
+        val expectedIfaceByUid: Map<Int, String>,
+        val lanBypassExtraPrefixes: List<String>,
+        val vpnPassthroughCidrs: List<Pair<Int, List<String>>>
     )
 
     private var lastStatsSignature: StatsSyncSignature? = null
@@ -899,8 +902,30 @@ internal class RouteSyncCoordinator(
                 .filterKeys { RouteRuleBuilder.isValidInterfaceName(it) && it !in vpnChannels.keys && !RouteRuleBuilder.isTunnelInterface(it) }
                 .values
                 .flatten()
+            val expectedIfaceByUid = activeChannelMap
+                .flatMap { (iface, uids) -> uids.map { it to iface } }
+                .toMap()
+            val physicalExtraV6Prefixes = connectedPrefixes
+                .filterKeys { it !in vpnChannels.keys && !RouteRuleBuilder.isTunnelInterface(it) }
+                .values
+                .flatten()
+                .filter { it.contains(':') && RouteRuleBuilder.isValidPrefix(it) && !RouteRuleBuilder.isLinkLocalIpv6Prefix(it) }
+                .distinct()
+                .sorted()
+            val vpnPassthroughList = vpnCidrTargets
+                .map { it.ownerUid to it.prefixes.filter(RouteRuleBuilder::isValidPrefix).distinct().sorted() }
+                .filter { it.second.isNotEmpty() }
+                .sortedBy { it.first }
             val accountingIfaces = runtimeChannels.filterNot { it.isHotspot }.map { it.interfaceName } + activeChannelMap.keys
-            syncStatsAccounting(context, routedUids, accountingIfaces, physicalRoutedUids)
+            syncStatsAccounting(
+                context = context,
+                routedUids = routedUids,
+                accountingInterfaces = accountingIfaces,
+                lanBypassUids = physicalRoutedUids,
+                expectedIfaceByUid = expectedIfaceByUid,
+                lanBypassExtraPrefixes = physicalExtraV6Prefixes,
+                vpnPassthroughCidrs = vpnPassthroughList
+            )
 
             val dynamicUids = scenario.effectiveRules.filterValues {
                 CellularTargets.isSim(it) || VpnTargets.isVpn(it)
@@ -966,7 +991,10 @@ internal class RouteSyncCoordinator(
         context: Context,
         routedUids: Collection<Int>,
         accountingInterfaces: Collection<String>,
-        lanBypassUids: Collection<Int> = emptyList()
+        lanBypassUids: Collection<Int> = emptyList(),
+        expectedIfaceByUid: Map<Int, String> = emptyMap(),
+        lanBypassExtraPrefixes: Collection<String> = emptyList(),
+        vpnPassthroughCidrs: List<Pair<Int, List<String>>> = emptyList()
     ) {
         val safeUids = routedUids.filter(RouteRuleBuilder::isValidUid).distinct().sorted()
         val safeIfaces = accountingInterfaces
@@ -975,6 +1003,17 @@ internal class RouteSyncCoordinator(
             .sorted()
             .take(12)
         val safeLanBypassUids = lanBypassUids.filter(RouteRuleBuilder::isValidUid).distinct().sorted()
+        val safeExpectedMap = expectedIfaceByUid
+            .filterKeys(RouteRuleBuilder::isValidUid)
+            .toSortedMap()
+        val safeLanExtra = lanBypassExtraPrefixes
+            .filter { RouteRuleBuilder.isValidPrefix(it) && !RouteRuleBuilder.isLinkLocalIpv6Prefix(it) }
+            .distinct()
+            .sorted()
+        val safeVpnCidrs = vpnPassthroughCidrs.mapNotNull { (ownerUid, prefixes) ->
+            val valid = prefixes.filter(RouteRuleBuilder::isValidPrefix).distinct().sorted()
+            if (valid.isEmpty()) null else ownerUid to valid
+        }.sortedBy { it.first }
 
         if (safeUids.isEmpty()) {
             com.multiroute.data.TrafficSnapshotCollector.captureAppStatsBeforeFlushSync(context)
@@ -985,7 +1024,15 @@ internal class RouteSyncCoordinator(
         }
 
         val bidirectional = probeConnmarkSupport()
-        val signature = StatsSyncSignature(safeUids, safeIfaces, bidirectional, safeLanBypassUids)
+        val signature = StatsSyncSignature(
+            uids = safeUids,
+            ifaces = safeIfaces,
+            bidirectional = bidirectional,
+            lanBypassUids = safeLanBypassUids,
+            expectedIfaceByUid = safeExpectedMap,
+            lanBypassExtraPrefixes = safeLanExtra,
+            vpnPassthroughCidrs = safeVpnCidrs
+        )
         if (signature == lastStatsSignature) {
             val v4Present = shell.executeCommand(
                 "${RouteRuleBuilder.IPTABLES_BIN} -t mangle -C POSTROUTING -j ${RouteRuleBuilder.STATS_MANGLE_CHAIN} 2>/dev/null",
@@ -1003,7 +1050,9 @@ internal class RouteSyncCoordinator(
             routedUids = safeUids,
             accountingInterfaces = safeIfaces,
             enableBidirectional = bidirectional,
-            lanBypassUids = safeLanBypassUids.toSet()
+            lanBypassUids = safeLanBypassUids.toSet(),
+            lanBypassExtraPrefixes = safeLanExtra,
+            vpnPassthroughCidrs = safeVpnCidrs
         ).joinToString(" ")
         if (shell.executeCommand(cmd, timeoutSeconds = RULE_SCRIPT_TIMEOUT_SECONDS)) {
             lastStatsSignature = signature
@@ -1014,10 +1063,12 @@ internal class RouteSyncCoordinator(
                 routedUids = safeUids,
                 accountingInterfaces = safeIfaces,
                 enableBidirectional = false,
-                lanBypassUids = safeLanBypassUids.toSet()
+                lanBypassUids = safeLanBypassUids.toSet(),
+                lanBypassExtraPrefixes = safeLanExtra,
+                vpnPassthroughCidrs = safeVpnCidrs
             ).joinToString(" ")
             if (shell.executeCommand(fallbackCmd, timeoutSeconds = RULE_SCRIPT_TIMEOUT_SECONDS)) {
-                lastStatsSignature = StatsSyncSignature(safeUids, safeIfaces, false, safeLanBypassUids)
+                lastStatsSignature = signature.copy(bidirectional = false)
             } else {
                 Log.w(TAG, "Failed to sync MULTIROUTE_STATS accounting chain")
             }

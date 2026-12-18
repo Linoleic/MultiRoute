@@ -75,20 +75,43 @@ internal fun LiveProcessTrafficEntry.stableKey(): String =
     if (pid > 0) "$pid:$uid" else "$pid:$uid:$processName"
 
 
-private fun formatLiveProcessSubtitle(proc: LiveProcessTrafficEntry, appItem: AppItem?): String {
+private val COMPACT_PAREN_REGEX = Regex("""\s*(?:\([^)]*\)|（[^）]*）)""")
+
+/**
+ * Compacts verbose channel labels for narrow inline pills in process rows
+ * (e.g. `"SIM 2 · 中国电信（默认数据卡）"` -> `"SIM 2 · 中国电信"`,
+ * `"WLAN (wlan0) · F5G"` -> `"WLAN · F5G"`).
+ */
+internal fun compactLiveChannelBadgeLabel(fullLabel: String): String {
+    val stripped = fullLabel.replace(COMPACT_PAREN_REGEX, " ")
+    return stripped
+        .split('·')
+        .map { it.trim().replace(Regex("""\s+"""), " ") }
+        .filter { it.isNotEmpty() }
+        .joinToString(" · ")
+        .ifEmpty { fullLabel.trim() }
+}
+
+private fun formatLiveProcessCompactSubtitle(
+    proc: LiveProcessTrafficEntry,
+    appItem: AppItem?,
+    hasChannelBadge: Boolean
+): String {
     val pkg = appItem?.packageName
-    val procDisplay = when {
-        pkg != null && proc.processName == pkg -> null
+    val subProcess = when {
+        appItem == null -> null
+        proc.processName == pkg -> null
         pkg != null && proc.processName.startsWith("$pkg:") -> proc.processName.removePrefix(pkg)
         else -> proc.processName
     }
-    return buildList {
-        if (procDisplay != null) add(procDisplay)
-        add("PID ${proc.pid}")
+    val parts = buildList {
+        if (subProcess != null) add(subProcess)
         if (proc.tcpCount > 0) add("TCP ${proc.tcpCount}")
         if (proc.udpCount > 0) add("UDP ${proc.udpCount}")
         if (proc.listenCount > 0) add("LISTEN ${proc.listenCount}")
-    }.joinToString(" · ")
+    }
+    if (parts.isNotEmpty()) return parts.joinToString(" · ")
+    return if (hasChannelBadge) "" else "PID ${proc.pid}"
 }
 
 
@@ -509,8 +532,9 @@ internal fun LiveProcessRow(
 ) {
     val sysInfo = remember(proc.uid) { SystemUidCatalog.find(proc.uid) }
     val primaryTitle = appItem?.appName
+        ?: proc.processName.takeIf { it.isNotBlank() }
         ?: sysInfo?.let { stringResource(it.titleRes) }
-        ?: proc.processName
+        ?: "UID ${proc.uid}"
 
     Row(
         modifier = Modifier
@@ -531,7 +555,7 @@ internal fun LiveProcessRow(
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Text(
-                        text = proc.processName.take(1).uppercase(Locale.ROOT),
+                        text = primaryTitle.take(1).uppercase(Locale.ROOT),
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -539,7 +563,7 @@ internal fun LiveProcessRow(
             }
         }
 
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -554,10 +578,22 @@ internal fun LiveProcessRow(
                 if (appItem == null && proc.uid >= 0) {
                     SystemUidBadge(uid = proc.uid)
                 }
-                val otherTemplate = stringResource(R.string.traffic_live_other_interface)
-                val primaryIface = egressState?.primaryInterface
+            }
+            val otherTemplate = stringResource(R.string.traffic_live_other_interface)
+            val primaryIface = egressState?.primaryInterface
+            val socketSummary = remember(proc, appItem, primaryIface) {
+                formatLiveProcessCompactSubtitle(proc, appItem, hasChannelBadge = primaryIface != null)
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 if (primaryIface != null) {
-                    val chLabel = resolveLiveInterfaceDisplayName(primaryIface, channelLabelsByIface, otherTemplate)
+                    val chLabel = remember(primaryIface, channelLabelsByIface, otherTemplate) {
+                        compactLiveChannelBadgeLabel(
+                            resolveLiveInterfaceDisplayName(primaryIface, channelLabelsByIface, otherTemplate)
+                        )
+                    }
                     val isEscape = egressState.escapeSeverity == LiveEscapeSeverity.ACTIVE_ESCAPE
                     val isMixed = egressState.escapeSeverity == LiveEscapeSeverity.HISTORICAL_MIXED
                     val pillBg = when {
@@ -570,7 +606,11 @@ internal fun LiveProcessRow(
                         isMixed -> MaterialTheme.colorScheme.onTertiaryContainer
                         else -> MaterialTheme.colorScheme.onSecondaryContainer
                     }
-                    Surface(shape = RoundedCornerShape(4.dp), color = pillBg) {
+                    Surface(
+                        shape = RoundedCornerShape(4.dp),
+                        color = pillBg,
+                        modifier = Modifier.widthIn(max = 136.dp)
+                    ) {
                         Text(
                             text = if (isEscape) "${stringResource(R.string.traffic_live_escape_active_badge)} · $chLabel" else chLabel,
                             style = MaterialTheme.typography.labelSmall,
@@ -581,17 +621,17 @@ internal fun LiveProcessRow(
                         )
                     }
                 }
+                if (socketSummary.isNotEmpty()) {
+                    Text(
+                        text = socketSummary,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.outline,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
-            val socketSummary = remember(proc, appItem) {
-                formatLiveProcessSubtitle(proc, appItem)
-            }
-            Text(
-                text = socketSummary,
-                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                color = MaterialTheme.colorScheme.outline,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
         }
 
         Box(

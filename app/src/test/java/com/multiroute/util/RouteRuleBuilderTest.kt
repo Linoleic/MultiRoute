@@ -169,9 +169,26 @@ class RouteRuleBuilderTest {
         val emptyMap = emptyMap<String, List<Int>>()
         val script = RouteRuleBuilder.buildFullSyncScript(emptyMap)
 
+        assertTrue(script.contains("while /system/bin/ip rule del pref 14499 2>/dev/null; do :; done;"))
         assertTrue(script.contains("while /system/bin/ip rule del pref 14500 2>/dev/null; do :; done;"))
         assertFalse(script.contains("/system/bin/ip rule add"))
         assertFalse(script.contains("/system/bin/ip -6 rule add"))
+    }
+
+    @Test
+    fun testFullSyncUsesMakeBeforeBreakTransientGuard() {
+        val script = RouteRuleBuilder.buildFullSyncScript(
+            channelToUidsMap = mapOf("rmnet_data2" to listOf(10251))
+        )
+        val addGuardIdx = script.indexOf("/system/bin/ip rule add uidrange 10251-10251 lookup rmnet_data2 pref 14499;")
+        val delMainIdx = script.indexOf("while /system/bin/ip rule del pref 14500 2>/dev/null; do :; done;")
+        val addMainIdx = script.indexOf("/system/bin/ip rule add uidrange 10251-10251 lookup rmnet_data2 pref 14500;")
+        val finalDelGuardIdx = script.lastIndexOf("while /system/bin/ip rule del pref 14499 2>/dev/null; do :; done;")
+
+        assertTrue(addGuardIdx >= 0)
+        assertTrue(delMainIdx > addGuardIdx)
+        assertTrue(addMainIdx > delMainIdx)
+        assertTrue(finalDelGuardIdx > addMainIdx)
     }
 
     @Test

@@ -1,6 +1,8 @@
 package com.multiroute.util
 
+import com.multiroute.model.AppItem
 import com.multiroute.model.NetworkChannel
+import com.multiroute.ui.traffic.compactLiveChannelBadgeLabel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -243,5 +245,70 @@ class LiveBidirectionalTrafficTest {
         assertEquals(0L, resetApp.totalTxBytesPerSec)
         assertTrue(snap.escapingApps.isEmpty())
         assertEquals(2, snap.byInterface.getValue("wlan0").size)
+    }
+
+    @Test
+    fun resolveExpectedInterfacesForStats_excludesOfflineFallbackAndKeepsFailover() {
+        val channels = listOf(
+            testChannel("wlan0", "192.168.1.10"),
+            testChannel("rmnet_data2", "10.5.92.249")
+        )
+        val apps = listOf(
+            AppItem(
+                packageName = "com.active.app",
+                appName = "Active",
+                icon = null,
+                uid = 10100,
+                targetChannelId = "rmnet_data2",
+                isSystemApp = false
+            ),
+            AppItem(
+                packageName = "com.offline.fallback",
+                appName = "Offline",
+                icon = null,
+                uid = 10200,
+                targetChannelId = "wlan1", // offline interface
+                isSystemApp = false
+            ),
+            AppItem(
+                packageName = "com.failover.app",
+                appName = "Failover",
+                icon = null,
+                uid = 10300,
+                targetChannelId = "wlan1",
+                isSystemApp = false
+            )
+        )
+        val resolved = resolveExpectedInterfacesForStats(
+            apps = apps,
+            channels = channels,
+            effectiveTargetsByRuleKey = mapOf(
+                "com.active.app" to "rmnet_data2",
+                "com.offline.fallback" to "wlan1",
+                "com.failover.app" to "wlan1"
+            ),
+            activeFailovers = mapOf(
+                // Only com.failover.app isn't keyed per-app, activeFailovers maps channel -> active channel
+                // Simulate wlan1 failing over only when mapped: test offline vs failover separately below
+            ),
+            defaultChannelId = "default"
+        )
+        assertEquals(mapOf(10100 to "rmnet_data2"), resolved)
+
+        val resolvedWithFailover = resolveExpectedInterfacesForStats(
+            apps = listOf(apps[2]),
+            channels = channels,
+            effectiveTargetsByRuleKey = mapOf("com.failover.app" to "wlan1"),
+            activeFailovers = mapOf("wlan1" to "wlan0"),
+            defaultChannelId = "default"
+        )
+        assertEquals(mapOf(10300 to "wlan0"), resolvedWithFailover)
+    }
+
+    @Test
+    fun compactLiveChannelBadgeLabel_stripsParentheticalSuffixesCleanly() {
+        assertEquals("SIM 2 · 中国电信", compactLiveChannelBadgeLabel("SIM 2 · 中国电信（默认数据卡）"))
+        assertEquals("WLAN · F5G", compactLiveChannelBadgeLabel("WLAN (wlan0) · F5G"))
+        assertEquals("VPN · FlClash", compactLiveChannelBadgeLabel("VPN · FlClash"))
     }
 }
