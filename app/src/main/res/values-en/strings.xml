@@ -1651,6 +1651,8 @@
     <string name="traffic_custom_range_banner_days">%1$s · %2$d days</string>
     <string name="traffic_custom_range_clear_cd">Clear custom date range</string>
     <string name="traffic_custom_range_confirm">Apply</string>
+    <string name="traffic_custom_start_placeholder">Start date</string>
+    <string name="traffic_custom_end_placeholder">End date</string>
     <string name="sys_uid_0_title">Kernel &amp; Root Processes</string>
     <string name="sys_uid_0_desc">Shared by Linux kernel networking and all root-privileged daemons (residual sockets, adbd, root proxy cores, etc.).</string>
     <string name="sys_uid_1000_title">Android System</string>

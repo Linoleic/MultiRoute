@@ -28,6 +28,8 @@ import com.multiroute.data.CustomDateRange
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -63,6 +65,7 @@ internal fun TrafficDateRangePickerDialog(
     )
 
     val canConfirm = pickerState.selectedStartDateMillis != null
+    val headlineFmt = remember { DateTimeFormatter.ofPattern("yyyy/MM/dd", Locale.US) }
 
     DatePickerDialog(
         onDismissRequest = onDismiss,
@@ -86,59 +89,78 @@ internal fun TrafficDateRangePickerDialog(
             }
         }
     ) {
-        DateRangePicker(
-            state = pickerState,
-            showModeToggle = true,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = 520.dp),
-            title = {
-                Column(
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 20.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.traffic_custom_range_title),
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 20.dp, end = 12.dp, top = 16.dp, bottom = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(
-                        text = stringResource(R.string.traffic_custom_range_title),
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        val yesterday = remember(today) { CustomDateRange.yesterday(today) }
-                        val lastMonth = remember(today) { CustomDateRange.previousMonth(today) }
-                        val lastCycle = remember(today, billingStartDay) {
-                            CustomDateRange.previousBillingCycle(today, billingStartDay)
-                        }
-                        FilterChip(
-                            selected = initialRange == yesterday,
-                            onClick = { onApply(yesterday) },
-                            label = { Text(stringResource(R.string.traffic_custom_preset_yesterday), maxLines = 1) }
-                        )
-                        FilterChip(
-                            selected = initialRange == lastMonth,
-                            onClick = { onApply(lastMonth) },
-                            label = { Text(stringResource(R.string.traffic_custom_preset_last_month), maxLines = 1) }
-                        )
-                        FilterChip(
-                            selected = initialRange == lastCycle,
-                            onClick = { onApply(lastCycle) },
-                            label = { Text(stringResource(R.string.traffic_custom_preset_last_cycle), maxLines = 1) }
-                        )
+                    val yesterday = remember(today) { CustomDateRange.yesterday(today) }
+                    val lastMonth = remember(today) { CustomDateRange.previousMonth(today) }
+                    val lastCycle = remember(today, billingStartDay) {
+                        CustomDateRange.previousBillingCycle(today, billingStartDay)
                     }
-                    Text(
-                        text = stringResource(R.string.traffic_custom_range_hint),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.outline,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+                    FilterChip(
+                        selected = initialRange == yesterday,
+                        onClick = { onApply(yesterday) },
+                        label = { Text(stringResource(R.string.traffic_custom_preset_yesterday), maxLines = 1) }
+                    )
+                    FilterChip(
+                        selected = initialRange == lastMonth,
+                        onClick = { onApply(lastMonth) },
+                        label = { Text(stringResource(R.string.traffic_custom_preset_last_month), maxLines = 1) }
+                    )
+                    FilterChip(
+                        selected = initialRange == lastCycle,
+                        onClick = { onApply(lastCycle) },
+                        label = { Text(stringResource(R.string.traffic_custom_preset_last_cycle), maxLines = 1) }
                     )
                 }
+                Text(
+                    text = stringResource(R.string.traffic_custom_range_hint),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.outline,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
-        )
+
+            DateRangePicker(
+                state = pickerState,
+                showModeToggle = true,
+                title = null,
+                headline = {
+                    val startText = pickerState.selectedStartDateMillis?.let {
+                        Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate().format(headlineFmt)
+                    } ?: stringResource(R.string.traffic_custom_start_placeholder)
+                    val endText = pickerState.selectedEndDateMillis?.let {
+                        Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate().format(headlineFmt)
+                    } ?: stringResource(R.string.traffic_custom_end_placeholder)
+                    Text(
+                        text = "$startText – $endText",
+                        style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(start = 20.dp, end = 8.dp, bottom = 8.dp)
+                    )
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .heightIn(min = 340.dp, max = 440.dp)
+            )
+        }
     }
 }

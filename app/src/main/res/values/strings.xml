@@ -1646,6 +1646,8 @@
     <string name="traffic_custom_range_banner_days">%1$s · 共 %2$d 天</string>
     <string name="traffic_custom_range_clear_cd">退出自定义日期范围</string>
     <string name="traffic_custom_range_confirm">应用</string>
+    <string name="traffic_custom_start_placeholder">开始日期</string>
+    <string name="traffic_custom_end_placeholder">结束日期</string>
     <string name="sys_uid_0_title">内核与 Root 进程</string>
     <string name="sys_uid_0_desc">Linux 内核网络协议栈与所有以 Root 权限运行的守护进程共用 UID 0（如内核残留连接、adbd、Root 代理核心等）。</string>
     <string name="sys_uid_1000_title">Android 系统</string>
