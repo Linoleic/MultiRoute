@@ -258,6 +258,49 @@ class TrafficFusionEngineTest {
     }
 
     @Test
+    fun selectSteppedChartScale_respectsFloorProgressesCleanlyAndPassesThroughOverflow() {
+        val kb = 1024L
+        val mb = 1024L * kb
+        val gb = 1024L * mb
+        assertEquals(32L * kb, com.multiroute.ui.traffic.selectSteppedChartScale(0L, 32L * kb))
+        assertEquals(64L * kb, com.multiroute.ui.traffic.selectSteppedChartScale(40L * kb, 32L * kb))
+        assertEquals(2L * mb, com.multiroute.ui.traffic.selectSteppedChartScale(1200L * kb, 32L * kb))
+        assertEquals(20L * mb, com.multiroute.ui.traffic.selectSteppedChartScale(12L * mb, 32L * kb))
+        assertEquals(1L * gb, com.multiroute.ui.traffic.selectSteppedChartScale(600L * mb, 32L * kb))
+        val huge = 20L * 1024L * gb
+        assertEquals(huge, com.multiroute.ui.traffic.selectSteppedChartScale(huge, 32L * kb))
+    }
+
+    @Test
+    fun formatChartScaleLabel_trimsRedundantTrailingZerosAndKeepsFractions() {
+        val kb = 1024L
+        val mb = 1024L * kb
+        val gb = 1024L * mb
+        assertEquals("64 KB/s", com.multiroute.ui.traffic.formatChartScaleLabel(64L * kb, isSpeed = true))
+        assertEquals("10 MB/s", com.multiroute.ui.traffic.formatChartScaleLabel(10L * mb, isSpeed = true))
+        assertEquals("1 GB", com.multiroute.ui.traffic.formatChartScaleLabel(1L * gb, isSpeed = false))
+        assertEquals("1.5 MB/s", com.multiroute.ui.traffic.formatChartScaleLabel(1536L * kb, isSpeed = true))
+    }
+
+    @Test
+    fun computeMonotoneTangents_preventsOvershootAtPlateausAndExtrema() {
+        val xs = floatArrayOf(0f, 10f, 20f, 30f)
+        val ys = floatArrayOf(0f, 100f, 100f, 0f)
+        val tangents = com.multiroute.ui.traffic.computeMonotoneTangents(xs, ys)
+        assertEquals(0f, tangents[1], 1e-4f)
+        assertEquals(0f, tangents[2], 1e-4f)
+        for (i in 0 until xs.size - 1) {
+            val third = (xs[i + 1] - xs[i]) / 3f
+            val c1y = ys[i] + tangents[i] * third
+            val c2y = ys[i + 1] - tangents[i + 1] * third
+            val minY = minOf(ys[i], ys[i + 1])
+            val maxY = maxOf(ys[i], ys[i + 1])
+            assertTrue("c1y=$c1y out of [$minY, $maxY]", c1y in minY..maxY)
+            assertTrue("c2y=$c2y out of [$minY, $maxY]", c2y in minY..maxY)
+        }
+    }
+
+    @Test
     fun fuse_mapsUidTetheringToHotspotChannelWithoutDoubleCountingPhysicalOrApps() {
         val today = LocalDate.of(2026, 12, 17)
         val zone = ZoneId.of("Asia/Shanghai")
