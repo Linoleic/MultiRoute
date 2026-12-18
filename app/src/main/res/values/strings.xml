@@ -1587,6 +1587,7 @@
     <string name="test_server_copy_url_cd">复制节点地址</string>
     <string name="test_server_url_copied">已复制节点地址</string>
     <string name="tab_stats">统计</string>
+    <string name="stats_top_bar_title">流量统计</string>
     <string name="stats_subtitle">通道与全应用双向流量统计</string>
     <string name="traffic_range_billing_cycle">本月</string>
     <string name="traffic_tab_overview">总览</string>

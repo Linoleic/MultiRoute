@@ -1592,6 +1592,7 @@
     <string name="test_server_copy_url_cd">Copy endpoint URL</string>
     <string name="test_server_url_copied">Endpoint URL copied</string>
     <string name="tab_stats">Stats</string>
+    <string name="stats_top_bar_title">Traffic stats</string>
     <string name="stats_subtitle">Channel &amp; app traffic analytics</string>
     <string name="traffic_range_billing_cycle">This month</string>
     <string name="traffic_tab_overview">Overview</string>

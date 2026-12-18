@@ -7,6 +7,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
 import androidx.compose.animation.*
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -47,6 +48,17 @@ import com.multiroute.util.ProxyGatewayFormat
 import com.multiroute.util.RouteRuleBuilder
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
+
+@StringRes
+internal fun mainTopBarTitleRes(selectedTab: Int, isSelectionMode: Boolean): Int =
+    if (isSelectionMode) com.multiroute.R.string.ui_batch_title
+    else when (selectedTab) {
+        0 -> com.multiroute.R.string.tab_routing
+        1 -> com.multiroute.R.string.tab_channels
+        2 -> com.multiroute.R.string.stats_top_bar_title
+        3 -> com.multiroute.R.string.tab_tools
+        else -> com.multiroute.R.string.tab_settings
+    }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -155,42 +167,31 @@ fun MainScreen(
                     expandedHeight = if (useCompactTopBar) 52.dp else TopAppBarDefaults.TopAppBarExpandedHeight,
                     title = {
                         Column {
+                            val titleKey = if (uiState.isSelectionMode) -1 else uiState.selectedTab
                             AnimatedContent(
-                                targetState = uiState.isSelectionMode,
+                                targetState = titleKey,
                                 transitionSpec = { AppMotion.content() using null },
                                 label = "topBarTitle"
-                            ) { selectionMode ->
+                            ) { key ->
+                                val isSelection = key == -1
                                 Text(
-                                    text = if (selectionMode) {
-                                        stringResource(com.multiroute.R.string.ui_batch_title)
-                                    } else "MultiRoute",
+                                    text = stringResource(
+                                        mainTopBarTitleRes(
+                                            selectedTab = if (isSelection) 0 else key,
+                                            isSelectionMode = isSelection
+                                        )
+                                    ),
                                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                                    maxLines = if (selectionMode) 2 else 1,
+                                    maxLines = if (isSelection) 2 else 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            val subtitleKey = if (uiState.isSelectionMode) -1 else uiState.selectedTab
-                            val subtitleIn = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
-                            val subtitleOut = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
-                            AnimatedContent(
-                                targetState = subtitleKey,
-                                transitionSpec = {
-                                    (fadeIn(subtitleIn) togetherWith fadeOut(subtitleOut)) using null
-                                },
-                                label = "topBarSubtitle"
-                            ) { key ->
+                            AnimatedVisibility(visible = uiState.isSelectionMode) {
                                 Text(
-                                    text = if (key == -1) {
-                                        stringResource(com.multiroute.R.string.ui_selected_apps_count, uiState.selectedRuleKeys.size)
-                                    } else {
-                                        when (key) {
-                                            0 -> stringResource(com.multiroute.R.string.ui_apps_summary, uiState.totalAppsCount, uiState.configuredAppsCount)
-                                            1 -> stringResource(com.multiroute.R.string.ui_online_ifaces, uiState.channels.size)
-                                            2 -> stringResource(com.multiroute.R.string.stats_subtitle)
-                                            3 -> stringResource(com.multiroute.R.string.tools_subtitle)
-                                            else -> stringResource(com.multiroute.R.string.settings_subtitle)
-                                        }
-                                    },
+                                    text = stringResource(
+                                        com.multiroute.R.string.ui_selected_apps_count,
+                                        uiState.selectedRuleKeys.size
+                                    ),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.outline,
                                     maxLines = 1,
