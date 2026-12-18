@@ -1,5 +1,7 @@
 package com.multiroute.ui.main
 
+import com.multiroute.ui.traffic.TrafficStatsActionsMenu
+import com.multiroute.ui.traffic.TrafficStatsTab
 import android.content.ClipData
 import android.graphics.drawable.Drawable
 import android.net.Uri
