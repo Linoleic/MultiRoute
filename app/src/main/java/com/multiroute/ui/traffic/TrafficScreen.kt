@@ -710,8 +710,9 @@ internal fun TrafficStatsTab(
     }
     if (inspectedLiveCh != null) {
         val scopedHotspotClients = if (inspectedLiveCh.isHotspot) {
-            hotspotState.clients.filter { it.iface == inspectedLiveCh.interfaceName }
-                .ifEmpty { hotspotState.clients }
+            val onlineHotspotClients = hotspotState.clients.filter { it.isOnline }
+            onlineHotspotClients.filter { it.iface == inspectedLiveCh.interfaceName }
+                .ifEmpty { onlineHotspotClients }
         } else {
             emptyList()
         }

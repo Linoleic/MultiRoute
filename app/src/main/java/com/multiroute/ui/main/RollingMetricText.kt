@@ -28,7 +28,15 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 
-private const val MAX_ROLLING_SLOTS = 6
+private const val MAX_INT_SLOTS = 4
+private const val MAX_FRAC_SLOTS = 2
+
+internal data class MetricParts(
+    val intPart: String,
+    val hasDecimal: Boolean,
+    val fracPart: String,
+    val unitPart: String
+)
 
 /**
  * Splits a formatted metric string (e.g. `"12.4 KB/s"`, `"1.25 GB"`, `"--"`)
@@ -50,10 +58,33 @@ internal fun splitMetricNumberAndUnit(formattedText: String): Pair<String, Strin
 }
 
 /**
+ * Splits a formatted metric string into pure-digit integer part, decimal separator flag,
+ * pure-digit fractional part, and unit suffix so digit slots stay strictly equal-width (`tnum`).
+ */
+internal fun splitMetricParts(formattedText: String): MetricParts {
+    val (numberPart, unitPart) = splitMetricNumberAndUnit(formattedText)
+    if (numberPart.isEmpty()) {
+        return MetricParts(intPart = "", hasDecimal = false, fracPart = "", unitPart = unitPart)
+    }
+    val dotIdx = numberPart.indexOf('.')
+    return if (dotIdx < 0) {
+        MetricParts(intPart = numberPart, hasDecimal = false, fracPart = "", unitPart = unitPart)
+    } else {
+        MetricParts(
+            intPart = numberPart.substring(0, dotIdx),
+            hasDecimal = true,
+            fracPart = numberPart.substring(dotIdx + 1).filter { it.isDigit() },
+            unitPart = unitPart
+        )
+    }
+}
+
+/**
  * SwiftUI-style fixed-slot per-digit vertical rolling counter:
- * - Numeric characters are right-aligned into a static [MAX_ROLLING_SLOTS] pool; added/removed
- *   leading slots expand/shrink horizontally so prefixes (`↓ `/`↑ `) glide smoothly instead of snapping.
- * - Within each active slot, only changed digits roll vertically inside a clipped box with `tnum` width.
+ * - Integer and fractional digits live in separate pure-digit (`0`–`9`) slot pools with `tnum`,
+ *   so every digit slot has constant width and never jumps when a decimal point appears.
+ * - The decimal point occupies its own [AnimatedVisibility] slot that expands/shrinks horizontally
+ *   without vertical rolling.
  * - Unit suffixes crossfade only on unit boundary transitions (`B/s` <-> `KB/s` <-> `MB/s`).
  */
 @Composable
@@ -72,9 +103,15 @@ internal fun RollingMetricText(
     }
 
     val tabularStyle = remember(style) { style.copy(fontFeatureSettings = "tnum") }
-    val (numberPart, unitPart) = remember(formattedText) {
+    val (numberPart, _) = remember(formattedText) {
         splitMetricNumberAndUnit(formattedText)
     }
+    val parts = remember(formattedText) {
+        splitMetricParts(formattedText)
+    }
+    val tooWide = parts.intPart.length > MAX_INT_SLOTS ||
+        parts.fracPart.length > MAX_FRAC_SLOTS ||
+        numberPart.count { it == '.' } > 1
 
     Row(
         modifier = modifier,
@@ -89,7 +126,7 @@ internal fun RollingMetricText(
                 softWrap = false
             )
         }
-        if (numberPart.length > MAX_ROLLING_SLOTS) {
+        if (tooWide) {
             Text(
                 text = numberPart,
                 style = tabularStyle,
@@ -98,59 +135,59 @@ internal fun RollingMetricText(
                 softWrap = false
             )
         } else {
-            val offset = MAX_ROLLING_SLOTS - numberPart.length
-            for (slotIdx in 0 until MAX_ROLLING_SLOTS) {
-                key(slotIdx) {
-                    val charIdx = slotIdx - offset
-                    val ch: Char? = if (charIdx in numberPart.indices) numberPart[charIdx] else null
-                    var lastChar by remember { mutableStateOf(ch ?: '0') }
-                    if (ch != null) lastChar = ch
+            val intOffset = MAX_INT_SLOTS - parts.intPart.length
+            for (slotIdx in 0 until MAX_INT_SLOTS) {
+                key("int_$slotIdx") {
+                    val charIdx = slotIdx - intOffset
+                    val ch: Char? = if (charIdx in parts.intPart.indices) parts.intPart[charIdx] else null
+                    RollingDigitSlot(
+                        ch = ch,
+                        rising = rising,
+                        expandFrom = Alignment.End,
+                        tabularStyle = tabularStyle,
+                        color = color,
+                        label = "rolling_int_$slotIdx"
+                    )
+                }
+            }
 
-                    AnimatedVisibility(
-                        visible = ch != null,
-                        enter = expandHorizontally(
-                            animationSpec = tween(220, easing = FastOutSlowInEasing),
-                            expandFrom = Alignment.End
-                        ) + fadeIn(tween(170)),
-                        exit = shrinkHorizontally(
-                            animationSpec = tween(190, easing = FastOutSlowInEasing),
-                            shrinkTowards = Alignment.End
-                        ) + fadeOut(tween(130))
-                    ) {
-                        AnimatedContent(
-                            targetState = lastChar to rising,
-                            contentKey = { it.first },
-                            modifier = Modifier.clipToBounds(),
-                            contentAlignment = Alignment.Center,
-                            transitionSpec = {
-                                val up = targetState.second
-                                val enter = slideInVertically(
-                                    tween(200, easing = FastOutSlowInEasing)
-                                ) { h -> if (up) (h * 0.7f).toInt() else -(h * 0.7f).toInt() } +
-                                    fadeIn(tween(160))
-                                val exit = slideOutVertically(
-                                    tween(180, easing = FastOutSlowInEasing)
-                                ) { h -> if (up) -(h * 0.7f).toInt() else (h * 0.7f).toInt() } +
-                                    fadeOut(tween(130))
-                                enter.togetherWith(exit).using(null)
-                            },
-                            label = "rolling_digit_$slotIdx"
-                        ) { (digitChar, _) ->
-                            Text(
-                                text = digitChar.toString(),
-                                style = tabularStyle,
-                                color = color,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
+            AnimatedVisibility(
+                visible = parts.hasDecimal,
+                enter = expandHorizontally(
+                    animationSpec = tween(200, easing = FastOutSlowInEasing),
+                    expandFrom = Alignment.Start
+                ) + fadeIn(tween(160)),
+                exit = shrinkHorizontally(
+                    animationSpec = tween(180, easing = FastOutSlowInEasing),
+                    shrinkTowards = Alignment.Start
+                ) + fadeOut(tween(120))
+            ) {
+                Text(
+                    text = ".",
+                    style = tabularStyle,
+                    color = color,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+
+            for (slotIdx in 0 until MAX_FRAC_SLOTS) {
+                key("frac_$slotIdx") {
+                    val ch: Char? = if (slotIdx in parts.fracPart.indices) parts.fracPart[slotIdx] else null
+                    RollingDigitSlot(
+                        ch = ch,
+                        rising = rising,
+                        expandFrom = Alignment.Start,
+                        tabularStyle = tabularStyle,
+                        color = color,
+                        label = "rolling_frac_$slotIdx"
+                    )
                 }
             }
         }
-        if (unitPart.isNotEmpty()) {
+        if (parts.unitPart.isNotEmpty()) {
             AnimatedContent(
-                targetState = unitPart,
+                targetState = parts.unitPart,
                 modifier = Modifier.animateContentSize(tween(200, easing = FastOutSlowInEasing)),
                 transitionSpec = {
                     fadeIn(tween(170)).togetherWith(fadeOut(tween(120))).using(null)
@@ -166,6 +203,59 @@ internal fun RollingMetricText(
                     softWrap = false
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun RollingDigitSlot(
+    ch: Char?,
+    rising: Boolean,
+    expandFrom: Alignment.Horizontal,
+    tabularStyle: TextStyle,
+    color: Color,
+    label: String
+) {
+    var lastChar by remember { mutableStateOf(ch ?: '0') }
+    if (ch != null) lastChar = ch
+
+    AnimatedVisibility(
+        visible = ch != null,
+        enter = expandHorizontally(
+            animationSpec = tween(220, easing = FastOutSlowInEasing),
+            expandFrom = expandFrom
+        ) + fadeIn(tween(170)),
+        exit = shrinkHorizontally(
+            animationSpec = tween(190, easing = FastOutSlowInEasing),
+            shrinkTowards = expandFrom
+        ) + fadeOut(tween(130))
+    ) {
+        AnimatedContent(
+            targetState = lastChar to rising,
+            contentKey = { it.first },
+            modifier = Modifier.clipToBounds(),
+            contentAlignment = Alignment.Center,
+            transitionSpec = {
+                val up = targetState.second
+                val enter = slideInVertically(
+                    tween(200, easing = FastOutSlowInEasing)
+                ) { h -> if (up) (h * 0.7f).toInt() else -(h * 0.7f).toInt() } +
+                    fadeIn(tween(160))
+                val exit = slideOutVertically(
+                    tween(180, easing = FastOutSlowInEasing)
+                ) { h -> if (up) -(h * 0.7f).toInt() else (h * 0.7f).toInt() } +
+                    fadeOut(tween(130))
+                enter.togetherWith(exit).using(null)
+            },
+            label = label
+        ) { (digitChar, _) ->
+            Text(
+                text = digitChar.toString(),
+                style = tabularStyle,
+                color = color,
+                maxLines = 1,
+                softWrap = false
+            )
         }
     }
 }
