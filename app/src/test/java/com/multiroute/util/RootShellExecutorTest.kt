@@ -454,4 +454,80 @@ class RootShellExecutorTest {
             executor.closeAllIdle()
         }
     }
+
+    @Test
+    fun evictsExpiredIdleSessionsBeforeReuse() {
+        var now = 1_000L
+        val processes = mutableListOf<FakeShellProcess>()
+        val executor = RootShellExecutor(
+            processStarter = {
+                FakeShellProcess { cmd ->
+                    ScriptReply(lines = listOf("proc-${processes.size}:$cmd"), exitCode = 0)
+                }.also { processes += it }
+            },
+            logError = { _, _ -> },
+            maxIdleSessionAgeMs = 10_000L,
+            nowMs = { now }
+        )
+
+        try {
+            assertEquals(listOf("proc-1:first"), executor.executeShellWithOutput("first", timeoutSeconds = 5))
+            now += 5_000L
+            assertEquals(listOf("proc-1:within-ttl"), executor.executeShellWithOutput("within-ttl", timeoutSeconds = 5))
+            assertEquals(1, processes.size)
+
+            now += 15_000L
+            assertEquals(listOf("proc-2:after-ttl"), executor.executeShellWithOutput("after-ttl", timeoutSeconds = 5))
+            assertEquals(2, processes.size)
+            assertTrue(processes[0].wasDestroyed)
+        } finally {
+            executor.closeAllIdle()
+        }
+    }
+
+    @Test
+    fun routeSyncRetriesOnceAfterHungSessionTimeout() {
+        val starts = AtomicInteger(0)
+        val processes = mutableListOf<FakeShellProcess>()
+        val executor = RootShellExecutor(
+            processStarter = {
+                val id = starts.incrementAndGet()
+                FakeShellProcess {
+                    if (id == 1) ScriptReply(hangUntilDestroyed = true)
+                    else ScriptReply(exitCode = 0)
+                }.also { processes += it }
+            },
+            logError = { _, _ -> }
+        )
+        val coordinator = RouteSyncCoordinator(executor)
+
+        try {
+            assertTrue(coordinator.executeRuleScriptWithRetry("sync-script", timeoutSeconds = 1L))
+            assertEquals(2, starts.get())
+            assertTrue(processes[0].wasDestroyed)
+        } finally {
+            executor.closeAllIdle()
+        }
+
+        val failingStarts = AtomicInteger(0)
+        val failingExecs = AtomicInteger(0)
+        val alwaysFailingExecutor = RootShellExecutor(
+            processStarter = {
+                failingStarts.incrementAndGet()
+                FakeShellProcess {
+                    failingExecs.incrementAndGet()
+                    ScriptReply(exitCode = 1)
+                }
+            },
+            logError = { _, _ -> }
+        )
+        val failingCoordinator = RouteSyncCoordinator(alwaysFailingExecutor)
+        try {
+            assertFalse(failingCoordinator.executeRuleScriptWithRetry("sync-script", timeoutSeconds = 1L))
+            assertEquals(1, failingStarts.get())
+            assertEquals(2, failingExecs.get())
+        } finally {
+            alwaysFailingExecutor.closeAllIdle()
+        }
+    }
 }

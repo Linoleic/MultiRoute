@@ -44,6 +44,7 @@ internal class RouteSyncCoordinator(
          * be judged with the 5s default used for single commands.
          */
         private const val RULE_SCRIPT_TIMEOUT_SECONDS = 30L
+        private const val RULE_SCRIPT_ATTEMPT_TIMEOUT_SECONDS = 15L
     }
 
     /**
@@ -875,7 +876,7 @@ internal class RouteSyncCoordinator(
             offlineBlockedUids = failoverResolution.blockedUids,
             strictFailClosedUids = failoverResolution.strictFailClosedUids
         )
-        val success = shell.executeCommand(script, timeoutSeconds = RULE_SCRIPT_TIMEOUT_SECONDS)
+        val success = executeRuleScriptWithRetry(script)
         val elapsedMs = System.currentTimeMillis() - syncStartMs
         val scenarioSuffix = if (scenario.activeNames.isNotEmpty()) {
             " scenario=${scenario.activeNames.joinToString("+")}"
@@ -943,6 +944,17 @@ internal class RouteSyncCoordinator(
             Log.w(TAG, "Background hotspot policy reconcile failed: ${it.message}")
         }
         return success
+    }
+
+    internal fun executeRuleScriptWithRetry(
+        script: String,
+        timeoutSeconds: Long = RULE_SCRIPT_ATTEMPT_TIMEOUT_SECONDS
+    ): Boolean {
+        if (shell.executeCommand(script, timeoutSeconds = timeoutSeconds)) {
+            return true
+        }
+        runCatching { Log.w(TAG, "Rule sync script failed or timed out; retrying once on fresh su session") }
+        return shell.executeCommand(script, timeoutSeconds = timeoutSeconds)
     }
 
     private fun syncStatsAccounting(

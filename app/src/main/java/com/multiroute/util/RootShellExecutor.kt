@@ -39,7 +39,9 @@ internal class RootShellExecutor(
         if (t != null) Log.e(TAG, msg, t) else Log.e(TAG, msg)
     },
     private val maxIdleStandardSessions: Int = 2,
-    private val maxIdleGlobalNsSessions: Int = 1
+    private val maxIdleGlobalNsSessions: Int = 1,
+    private val maxIdleSessionAgeMs: Long = 60_000L,
+    private val nowMs: () -> Long = System::currentTimeMillis
 ) {
     companion object {
         private const val TAG = "MultiRoute-SU"
@@ -193,10 +195,12 @@ internal class RootShellExecutor(
         val pool = if (globalMountNamespace) globalNsPool else standardPool
         val stale = mutableListOf<PersistentSession>()
         val candidate: PersistentSession? = synchronized(poolLock) {
+            val now = nowMs()
             var found: PersistentSession? = null
             while (pool.isNotEmpty()) {
                 val next = pool.removeFirst()
-                if (next.isAlive()) {
+                val expired = maxIdleSessionAgeMs > 0L && now - next.lastUsedAtMs > maxIdleSessionAgeMs
+                if (next.isAlive() && !expired) {
                     found = next
                     break
                 } else {
@@ -214,6 +218,7 @@ internal class RootShellExecutor(
         val pool = if (globalMountNamespace) globalNsPool else standardPool
         val accepted = synchronized(poolLock) {
             if (session.isAlive() && pool.size < maxIdle) {
+                session.lastUsedAtMs = nowMs()
                 pool.addFirst(session)
                 true
             } else {
@@ -244,6 +249,9 @@ internal class RootShellExecutor(
         private val reader = BufferedReader(InputStreamReader(process.inputStream))
         private val writer = BufferedWriter(OutputStreamWriter(process.outputStream))
         private val closed = AtomicBoolean(false)
+
+        @Volatile
+        var lastUsedAtMs: Long = 0L
 
         @Volatile
         private var activeRequest: PendingRequest? = null
