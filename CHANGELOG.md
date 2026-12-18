@@ -5,6 +5,62 @@ Release notes are generated from the matching `## vX.Y.Z` section, verbatim. Kee
 bilingual, Chinese first: the release page is what most users read.
 -->
 
+## v1.17.0 - 2026-12-18
+
+**中文**
+
+### 新增
+
+- **独立「流量统计」主导航页**：
+  - 将流量统计升级为第 5 个主页面（总览 / 按通道 / 按应用 / 按进程），默认展示实时速率与排名，支持按活跃排序、暂停刷新与下拉刷新。
+  - 提供实时、今日、近 7 天、本月四种统计视图，支持热点转发流量、已卸载应用历史流量、系统 UID 候选进程查看、按通道与按应用双向筛选、SIM 月度配额设置、CSV 导出及配置备份恢复。
+- **双栈公网出口检测与连通探测**：
+  - 公网出口检测新增 IPv4 / IPv6 双栈探测与结构化结果展示，统一管理直连、VPN 与连通探测节点并支持一键复制地址。
+  - 新增多端点并发主动连通探测；设置页新增系统联网验证（Captive Portal）预设与自定义地址设置，支持检测当前系统默认地址。
+- **网络拓扑自适应与诊断时间线**：
+  - 网络拓扑支持随屏幕横竖屏自动调整流向（竖屏横向展开、横屏纵向展开），并优化节点排布以减少连线交叉。
+  - 运行日志新增事件时间线视图，按时间顺序展示规则同步、通道切换、VPN 变化与模块状态事件。
+
+### 变更
+
+- **精简顶栏与界面交互**：主顶栏改为单行显示当前页标题（仅多选模式显示已选计数），移除工具与设置页内重复标题；适配窄屏手机以完整展示当前情景策略名称，并防止弹窗标题异常换行。
+- **重构通道卡片与趋势图表**：精简网络通道卡片排版，将完整实时统计迁入流量统计页；重绘分时与 7 日趋势图并优化手势拖拽与切换动画。
+- **提升模块配置读取效率**：减少系统进程对分流配置与启动状态的重复读取。
+
+### 修复
+
+- **修复软重启后按应用固定物理通道失效的问题**：确保在系统启动完成及配置更新后及时校准启动状态。
+- **修复系统进程卡顿引发的异常软重启**：将网络状态监听与广播恢复处理迁至后台线程执行。
+- **修复应用从后台恢复后规则同步偶发 30 秒超时的问题**：自动淘汰空闲过久的 Root 会话并在超时后自动重试。
+- **修复系统 UID 流量归因偏差、VPN/SIM 通道分类错误以及热点 VPN 回退提示误标红的问题**。
+
+**English**
+
+### Added
+
+- **Dedicated Traffic Statistics Tab**:
+  - Promoted Traffic Statistics to a 5th main tab (Overview / Channels / Apps / Processes), defaulting to live speed and ranking views with active-first sorting, pause toggle, and pull-to-refresh.
+  - Added Realtime, Today, 7 Days, and This Month views with hotspot tethering stats, uninstalled app history, system UID candidate process details, channel/app cross-filtering, SIM monthly quota alerts, CSV export, and backup/restore support.
+- **Dual-Stack Egress Check & Connectivity Probing**:
+  - Added IPv4/IPv6 dual-stack public egress checks and structured result cards, unifying Direct, VPN, and Connectivity test endpoints with one-tap URL copy.
+  - Added concurrent multi-endpoint connectivity probing, plus system Captive Portal presets and custom URL configuration with current-default detection.
+- **Auto-Orienting Topology & Event Timeline**:
+  - Topology now adapts layout direction to screen orientation (horizontal in portrait, vertical in landscape) and reduces edge crossings.
+  - Added an Event Timeline view in Runtime Logs summarizing route syncs, failovers, VPN transitions, and hook events chronologically.
+
+### Changed
+
+- **Streamlined Top Bar & UI Polish**: Switched the main top bar to a single-line current-tab title (keeping selection count in batch mode only), removed duplicate page headings in Tools and Settings, adapted narrow-screen layout to keep the active strategy name visible, and prevented awkward dialog title wrapping.
+- **Refined Channel Cards & Trend Charts**: Simplified channel cards by moving full live telemetry into the Traffic tab; redesigned hourly and 7-day trend charts with smoother gestures and transitions.
+- **Reduced Redundant Hook Reads**: Cached rule snapshot metadata and boot state in system hooks to avoid repeated disk reads.
+
+### Fixed
+
+- **Fixed per-app physical channel pinning failing after soft reboots** by revalidating boot state once startup completes or snapshots change.
+- **Fixed soft reboots caused by system main-thread stalls** by moving broadcast and connectivity callbacks to a background thread.
+- **Fixed occasional 30-second root sync timeouts after background freezing** by expiring idle root sessions and retrying once with a fresh session.
+- **Fixed system UID traffic attribution mismatches, VPN/SIM channel misclassification, and red error tinting on normal hotspot VPN fallback notices**.
+
 ## v1.16.3 - 2026-12-15
 
 **中文**
