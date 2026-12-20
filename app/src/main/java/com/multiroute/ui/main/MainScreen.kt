@@ -328,61 +328,42 @@ fun MainScreen(
                                         viewModel.refreshEnvironment()
                                         viewModel.refreshTransparentProxyDiagnostics(force = true)
                                     }
-                                    AnimatedVisibility(
-                                        visible = uiState.selectedTab == 0,
-                                        enter = expandHorizontally(
-                                            animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
-                                            expandFrom = Alignment.End
-                                        ) + fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()),
-                                        exit = shrinkHorizontally(
-                                            animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
-                                            shrinkTowards = Alignment.End
-                                        ) + fadeOut(MaterialTheme.motionScheme.fastEffectsSpec())
-                                    ) {
-                                        RuleActionsMenu(uiState, viewModel)
-                                    }
-                                    AnimatedVisibility(
-                                        visible = uiState.selectedTab == 2,
-                                        enter = expandHorizontally(
-                                            animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
-                                            expandFrom = Alignment.End
-                                        ) + fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()),
-                                        exit = shrinkHorizontally(
-                                            animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
-                                            shrinkTowards = Alignment.End
-                                        ) + fadeOut(MaterialTheme.motionScheme.fastEffectsSpec())
-                                    ) {
-                                        TrafficStatsActionsMenu(uiState, viewModel)
-                                    }
-                                    AnimatedVisibility(
-                                        visible = uiState.selectedTab == 1,
-                                        enter = expandHorizontally(
-                                            animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
-                                            expandFrom = Alignment.End
-                                        ) + fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()),
-                                        exit = shrinkHorizontally(
-                                            animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
-                                            shrinkTowards = Alignment.End
-                                        ) + fadeOut(MaterialTheme.motionScheme.fastEffectsSpec())
-                                    ) {
-                                        val testLabel = stringResource(
-                                            if (uiState.isTesting) R.string.ui_testing_channels else R.string.channel_egress_tests
-                                        )
-                                        TooltipBox(
-                                            positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Below),
-                                            tooltip = { PlainTooltip { Text(testLabel) } },
-                                            state = rememberTooltipState()
-                                        ) {
-                                            IconButton(onClick = { showChannelTests = true }) {
-                                                if (uiState.isTesting) {
-                                                    CircularWavyProgressIndicator(Modifier.size(20.dp))
-                                                } else {
-                                                    Icon(
-                                                        painterResource(R.drawable.ic_symbol_travel_explore),
-                                                        contentDescription = testLabel
-                                                    )
+                                    val topActionEnterSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+                                    val topActionExitSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+                                    AnimatedContent(
+                                        targetState = uiState.selectedTab,
+                                        transitionSpec = {
+                                            fadeIn(topActionEnterSpec)
+                                                .togetherWith(fadeOut(topActionExitSpec))
+                                        },
+                                        contentAlignment = Alignment.CenterEnd,
+                                        label = "topbar_tab_action"
+                                    ) { tab ->
+                                        when (tab) {
+                                            0 -> RuleActionsMenu(uiState, viewModel)
+                                            2 -> TrafficStatsActionsMenu(uiState, viewModel)
+                                            1 -> {
+                                                val testLabel = stringResource(
+                                                    if (uiState.isTesting) R.string.ui_testing_channels else R.string.channel_egress_tests
+                                                )
+                                                TooltipBox(
+                                                    positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Below),
+                                                    tooltip = { PlainTooltip { Text(testLabel) } },
+                                                    state = rememberTooltipState()
+                                                ) {
+                                                    IconButton(onClick = { showChannelTests = true }) {
+                                                        if (uiState.isTesting) {
+                                                            CircularWavyProgressIndicator(Modifier.size(20.dp))
+                                                        } else {
+                                                            Icon(
+                                                                painterResource(R.drawable.ic_symbol_travel_explore),
+                                                                contentDescription = testLabel
+                                                            )
+                                                        }
+                                                    }
                                                 }
                                             }
+                                            else -> Spacer(Modifier.size(0.dp))
                                         }
                                     }
                                 }
@@ -412,6 +393,7 @@ fun MainScreen(
                         state = pagerState,
                         modifier = Modifier.fillMaxSize(),
                         key = { it },
+                        beyondViewportPageCount = 4,
                         userScrollEnabled = !uiState.isSelectionMode && !(pagerState.currentPage == 3 && inToolDetail),
                         flingBehavior = PagerDefaults.flingBehavior(
                             state = pagerState,
@@ -440,7 +422,8 @@ fun MainScreen(
                                 )
                                 2 -> TrafficStatsTab(
                                     uiState = uiState,
-                                    viewModel = viewModel
+                                    viewModel = viewModel,
+                                    isActiveTab = pagerState.settledPage == 2 && !pagerState.isScrollInProgress
                                 )
                                 3 -> ToolsTab(
                                     uiState = uiState,

@@ -225,7 +225,8 @@ internal fun TrafficStatsActionsMenu(
 @Composable
 internal fun TrafficStatsTab(
     uiState: MainUiState,
-    viewModel: MainScreenViewModel
+    viewModel: MainScreenViewModel,
+    isActiveTab: Boolean = true
 ) {
     val range by viewModel.trafficTimeRange.collectAsState()
     val customRange by viewModel.customTrafficDateRange.collectAsState()
@@ -247,13 +248,15 @@ internal fun TrafficStatsTab(
     var inspectedLiveChannelIface by rememberSaveable { mutableStateOf<String?>(null) }
     var inspectedLiveProcess by remember { mutableStateOf<LiveProcessTrafficEntry?>(null) }
 
-    LaunchedEffect(Unit) {
-        viewModel.refreshTrafficHistory(captureNow = true)
+    LaunchedEffect(isActiveTab) {
+        if (isActiveTab) {
+            viewModel.refreshTrafficHistory(captureNow = true)
+        }
     }
 
     val lifecycle = LocalLifecycleOwner.current
-    LaunchedEffect(isRealtimeMode, isRealtimePaused, lifecycle) {
-        if (!isRealtimeMode || isRealtimePaused) return@LaunchedEffect
+    LaunchedEffect(isActiveTab, isRealtimeMode, isRealtimePaused, lifecycle) {
+        if (!isActiveTab || !isRealtimeMode || isRealtimePaused) return@LaunchedEffect
         lifecycle.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             launch { viewModel.observeChannelTraffic() }
             launch { viewModel.observeLiveProcessTraffic() }
@@ -261,8 +264,8 @@ internal fun TrafficStatsTab(
     }
 
     val physicalSpeedHistory = remember { mutableStateListOf<TrafficPoint>() }
-    LaunchedEffect(channelTraffic, isRealtimeMode, isRealtimePaused) {
-        if (!isRealtimeMode || isRealtimePaused || channelTraffic.isEmpty()) return@LaunchedEffect
+    LaunchedEffect(channelTraffic, isActiveTab, isRealtimeMode, isRealtimePaused) {
+        if (!isActiveTab || !isRealtimeMode || isRealtimePaused || channelTraffic.isEmpty()) return@LaunchedEffect
         var rx = 0L
         var tx = 0L
         var hasAnySample = false
