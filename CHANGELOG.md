@@ -5,6 +5,30 @@ Release notes are generated from the matching `## vX.Y.Z` section, verbatim. Kee
 bilingual, Chinese first: the release page is what most users read.
 -->
 
+## v1.18.1 - 2026-12-20
+
+**中文**
+
+### 变更
+
+- **主页面切换体验与性能优化**：主标签页切换改用临界阻尼弹簧动效并优化页面保活与渲染隔离，离屏页面的实时轮询与动效按激活状态自动暂停，减少切页抖动与掉帧。
+- **开关与设置页界面统一**：全应用开关统一为 Material 3 Expressive 样式（开启/关闭态内嵌图标、整行可点击热区与分段圆角列表），更换更贴合语义的设置项图标；「动态取色」「预测式返回动画」在不支持的系统版本上改为自动关闭置灰并标注原因；工具页「VPN 管理」图标改为垂直居中并精简为单行副标题。
+
+### 修复
+
+- **修复移动数据首选 UID 残留导致分流异常持久化（#15）**：修复多应用写入 `mobile_data_preferred_uids` 时的 Shell 引号转义、清空规则时未删除系统键值以及模块卸载后残留的问题，避免应用在取消分流或保留数据重刷后仍被系统持久绑定至移动数据而无法访问局域网。
+
+**English**
+
+### Changed
+
+- **Main Tab Switching Performance & Motion**: Adopted a critically-damped spring transition with page keep-alive, render-layer isolation, and active-tab gating for off-screen polling and animations to keep tab switches smooth.
+- **Unified M3 Expressive Switches & Settings Layout**: Standardized switches across the app with Material 3 Expressive check/close thumb icons, full-row tap targets, segmented rounded rows, and clearer semantic icons; replaced Android version suffixes on Dynamic Colour and Predictive Back with disabled unsupported states; vertically centered the Tools VPN row icon with a single-line summary.
+
+### Fixed
+
+- **Fixed Persistent Cellular Pinning via Stale `mobile_data_preferred_uids` (#15)**: Fixed shell quoting for multi-UID writes, deleted the setting key when empty, expanded cleanup on rule clear, and added uninstall cleanup so apps no longer stay pinned to cellular data (blocking LAN access) after clearing rules or dirty-flashing.
+
 ## v1.18.0 - 2026-12-18
 
 **中文**
