@@ -436,6 +436,7 @@ internal fun LiveSpeedAreaChart(
     height: Dp = 128.dp,
     showXAxis: Boolean = true,
     isPaused: Boolean = false,
+    animatePulse: Boolean = !isPaused,
     topLeftLabel: String? = null
 ) {
     val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
@@ -447,9 +448,9 @@ internal fun LiveSpeedAreaChart(
         animationSpec = tween(360, easing = FastOutSlowInEasing),
         label = "live_chart_scale"
     )
-    val pulseFactor = if (!isPaused && history.isNotEmpty()) {
+    val pulseFactorState = if (animatePulse && history.isNotEmpty()) {
         val inf = rememberInfiniteTransition(label = "live_chart_dot_pulse")
-        val f by inf.animateFloat(
+        inf.animateFloat(
             initialValue = 1.6f,
             targetValue = 2.4f,
             animationSpec = infiniteRepeatable(
@@ -458,9 +459,8 @@ internal fun LiveSpeedAreaChart(
             ),
             label = "live_chart_dot_scale"
         )
-        f
     } else {
-        1.7f
+        null
     }
     val frameShape = remember { RoundedCornerShape(6.dp) }
     val frameBgColor = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.6f)
@@ -587,6 +587,7 @@ internal fun LiveSpeedAreaChart(
                     )
                 }
 
+                val pulseFactor = pulseFactorState?.value ?: 1.7f
                 val dotRadius = 3.2.dp.toPx()
                 drawCircle(color = txColor.copy(alpha = 0.25f), radius = dotRadius * 1.7f, center = txPts.last())
                 drawCircle(color = txColor, radius = dotRadius * 0.85f, center = txPts.last())

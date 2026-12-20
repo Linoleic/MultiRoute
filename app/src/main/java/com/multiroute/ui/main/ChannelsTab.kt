@@ -72,14 +72,17 @@ fun ChannelsTab(
     showChannelTests: Boolean = false,
     onShowChannelTestsChange: (Boolean) -> Unit = {},
     onOpenProxyGateway: () -> Unit,
-    onOpenVpnManagement: () -> Unit = {}
+    onOpenVpnManagement: () -> Unit = {},
+    isActiveTab: Boolean = true
 ) {
     val context = LocalContext.current
     val dualWifiStatus by DualWifiManager.status.collectAsState()
     val cellularState by viewModel.cellularControlState.collectAsState()
-    ObserveNetworkManagement(viewModel)
-    ObserveChannelTraffic(viewModel)
-    ObserveChannelHealth(viewModel, uiState.isChannelHealthAutoProbeEnabled)
+    if (isActiveTab) {
+        ObserveNetworkManagement(viewModel)
+        ObserveChannelTraffic(viewModel)
+        ObserveChannelHealth(viewModel, uiState.isChannelHealthAutoProbeEnabled)
+    }
     LaunchedEffect(dualWifiStatus.isHotspotEnabled, dualWifiStatus.hotspotIface) {
         val hasHotspotChannel = uiState.channels.any { it.isHotspot }
         val activeIface = uiState.channels.firstOrNull { it.isHotspot }?.interfaceName
@@ -507,6 +510,7 @@ fun ChannelsTab(
                                 selectedNodeId = selectedNode?.id,
                                 onClearSelection = { selectedTopologyNodeId = null },
                                 modifier = Modifier.weight(1f),
+                                animateFlow = isActiveTab,
                                 onNodeClick = { node ->
                                     if (selectedTopologyNodeId == node.id) selectedTopologyNodeId = null
                                     else {

@@ -28,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
@@ -52,6 +53,8 @@ import com.multiroute.theme.AppMotion
 import com.multiroute.theme.RoutingDimensions
 import com.multiroute.util.ProxyGatewayFormat
 import com.multiroute.util.RouteRuleBuilder
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 
@@ -85,7 +88,7 @@ fun MainScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.refreshInstalledApps()
-        if (uiState.selectedTab == 1) viewModel.refreshTransparentProxyDiagnostics()
+        if (viewModel.selectedTab.value == 1) viewModel.refreshTransparentProxyDiagnostics()
     }
     var showDiagnostics by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var showChannelTests by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
@@ -119,61 +122,30 @@ fun MainScreen(
     }
 
     val tabStates = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
-    val pagerState = rememberPagerState(initialPage = uiState.selectedTab.coerceIn(0, 4)) { 5 }
+    val pagerState = rememberPagerState(initialPage = viewModel.selectedTab.value.coerceIn(0, 4)) { 5 }
     var inToolDetail by remember { mutableStateOf(false) }
     var isWideContent by remember { mutableStateOf(false) }
     var selectedToolName by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
-    var programmaticTarget by remember { mutableStateOf<Int?>(null) }
     var vpnForUpstreamPicker by remember { mutableStateOf<NetworkChannel?>(null) }
     var showHotspotUpstreamPicker by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var backupSourceChannel by remember { mutableStateOf<NetworkChannel?>(null) }
-    val latestSelectedTab by rememberUpdatedState(uiState.selectedTab)
     val tabScrollSpec = AppMotion.pagerNavigation
     var contentReady by remember { mutableStateOf(false) }
     var useDirectTabJump by remember { mutableStateOf(false) }
-    var lastActionTab by remember { mutableIntStateOf(uiState.selectedTab.takeIf { it in 0..2 } ?: 0) }
-    val settledPage by remember(pagerState) { derivedStateOf { pagerState.settledPage } }
 
     LaunchedEffect(Unit) {
         withFrameNanos { }
         contentReady = true
     }
 
-    LaunchedEffect(uiState.selectedTab) {
-        val target = uiState.selectedTab.coerceIn(0, 4)
-        if (target in 0..2) {
-            lastActionTab = target
-        }
-        if (pagerState.currentPage != target) {
-            programmaticTarget = target
-            try {
-                if (useDirectTabJump) {
-                    pagerState.scrollToPage(target)
-                } else {
-                    pagerState.springAnimateToPage(
-                        target = target,
-                        animationSpec = tabScrollSpec
-                    )
-                }
-            } finally {
-                if (programmaticTarget == target) {
-                    programmaticTarget = null
-                }
-            }
-        }
-    }
-
-    LaunchedEffect(pagerState) {
-        snapshotFlow {
-            if (programmaticTarget != null) null else pagerState.currentPage
-        }
-            .filterNotNull()
-            .collect { page ->
-                if (page != latestSelectedTab) {
-                    viewModel.setSelectedTab(page)
-                }
-            }
-    }
+    MainPagerTabSync(
+        selectedTabFlow = viewModel.selectedTab,
+        pagerState = pagerState,
+        tabScrollSpec = tabScrollSpec,
+        useDirectTabJump = { useDirectTabJump },
+        onSwipedToTab = viewModel::setSelectedTab,
+        onTabSettled = viewModel::onTabSettled
+    )
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val useCompactTopBar = maxWidth < 420.dp || maxHeight < 500.dp
@@ -199,39 +171,11 @@ fun MainScreen(
                 TopAppBar(
                     expandedHeight = if (useCompactTopBar) 52.dp else TopAppBarDefaults.TopAppBarExpandedHeight,
                     title = {
-                        Column {
-                            val titleKey = if (uiState.isSelectionMode) -1 else uiState.selectedTab
-                            AnimatedContent(
-                                targetState = titleKey,
-                                transitionSpec = { AppMotion.content() using null },
-                                label = "topBarTitle"
-                            ) { key ->
-                                val isSelection = key == -1
-                                Text(
-                                    text = stringResource(
-                                        mainTopBarTitleRes(
-                                            selectedTab = if (isSelection) 0 else key,
-                                            isSelectionMode = isSelection
-                                        )
-                                    ),
-                                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                                    maxLines = if (isSelection) 2 else 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            AnimatedVisibility(visible = uiState.isSelectionMode) {
-                                Text(
-                                    text = stringResource(
-                                        com.multiroute.R.string.ui_selected_apps_count,
-                                        uiState.selectedRuleKeys.size
-                                    ),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.outline,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
+                        MainTopBarTitle(
+                            selectedTabFlow = viewModel.selectedTab,
+                            isSelectionMode = uiState.isSelectionMode,
+                            selectedCount = uiState.selectedRuleKeys.size
+                        )
                     },
                     actions = {
                         AnimatedContent(
@@ -349,55 +293,12 @@ fun MainScreen(
                                         viewModel.refreshEnvironment()
                                         viewModel.refreshTransparentProxyDiagnostics(force = true)
                                     }
-                                    val topActionEnterSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
-                                    val topActionExitSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
-                                    AnimatedVisibility(
-                                        visible = uiState.selectedTab in 0..2,
-                                        enter = expandHorizontally(
-                                            animationSpec = AppMotion.size,
-                                            expandFrom = Alignment.End
-                                        ) + fadeIn(topActionEnterSpec),
-                                        exit = shrinkHorizontally(
-                                            animationSpec = AppMotion.size,
-                                            shrinkTowards = Alignment.End
-                                        ) + fadeOut(topActionExitSpec)
-                                    ) {
-                                        AnimatedContent(
-                                            targetState = lastActionTab,
-                                            transitionSpec = {
-                                                (fadeIn(topActionEnterSpec) togetherWith fadeOut(topActionExitSpec))
-                                                    .using(null)
-                                            },
-                                            contentAlignment = Alignment.Center,
-                                            label = "topbar_tab_action"
-                                        ) { tab ->
-                                            when (tab) {
-                                                0 -> RuleActionsMenu(uiState, viewModel)
-                                                2 -> TrafficStatsActionsMenu(uiState, viewModel)
-                                                else -> {
-                                                    val testLabel = stringResource(
-                                                        if (uiState.isTesting) R.string.ui_testing_channels else R.string.channel_egress_tests
-                                                    )
-                                                    TooltipBox(
-                                                        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Below),
-                                                        tooltip = { PlainTooltip { Text(testLabel) } },
-                                                        state = rememberTooltipState()
-                                                    ) {
-                                                        IconButton(onClick = { showChannelTests = true }) {
-                                                            if (uiState.isTesting) {
-                                                                CircularWavyProgressIndicator(Modifier.size(20.dp))
-                                                            } else {
-                                                                Icon(
-                                                                    painterResource(R.drawable.ic_symbol_travel_explore),
-                                                                    contentDescription = testLabel
-                                                                )
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
+                                    MainTabActionSlot(
+                                        selectedTabFlow = viewModel.selectedTab,
+                                        uiState = uiState,
+                                        viewModel = viewModel,
+                                        onOpenChannelTests = { showChannelTests = true }
+                                    )
                                 }
                             }
                         }
@@ -409,68 +310,90 @@ fun MainScreen(
             },
             bottomBar = {
                 if (navigation == DestinationLayout.BottomBar) {
-                    MainDestinations(uiState.selectedTab, viewModel::setSelectedTab, navigation)
+                    MainDestinationsHost(viewModel.selectedTab, viewModel::setSelectedTab, navigation)
                 }
             },
             snackbarHost = { SnackbarHost(snackbarHostState) }
         ) { innerPadding ->
             Row(Modifier.fillMaxSize().padding(innerPadding).consumeWindowInsets(innerPadding)) {
                 if (navigation != DestinationLayout.BottomBar) {
-                    MainDestinations(uiState.selectedTab, viewModel::setSelectedTab, navigation)
+                    MainDestinationsHost(viewModel.selectedTab, viewModel::setSelectedTab, navigation)
                 }
                 BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxHeight()) {
                     val wideContent = maxWidth >= RoutingDimensions.dualPaneMinWidth
                     SideEffect { isWideContent = wideContent }
+                    val isToolsScrollLocked by remember(pagerState) {
+                        derivedStateOf { pagerState.settledPage == 3 && inToolDetail }
+                    }
                     HorizontalPager(
                         state = pagerState,
                         modifier = Modifier.fillMaxSize(),
                         key = { it },
                         beyondViewportPageCount = if (contentReady) 4 else 0,
                         overscrollEffect = null,
-                        userScrollEnabled = !uiState.isSelectionMode && !(pagerState.currentPage == 3 && inToolDetail),
+                        userScrollEnabled = !uiState.isSelectionMode && !isToolsScrollLocked,
                         flingBehavior = PagerDefaults.flingBehavior(
                             state = pagerState,
                             snapAnimationSpec = tabScrollSpec
                         )
                     ) { tab ->
-                        tabStates.SaveableStateProvider(tab) {
-                            when (tab) {
-                                0 -> AppRulesTab(
-                                    uiState = uiState,
-                                    viewModel = viewModel
-                                )
-                                1 -> ChannelsTab(
-                                    uiState = uiState,
-                                    viewModel = viewModel,
-                                    showChannelTests = showChannelTests,
-                                    onShowChannelTestsChange = { showChannelTests = it },
-                                    onOpenProxyGateway = {
-                                        selectedToolName = PreferencePage.PROXY_UPSTREAM.name
-                                        viewModel.setSelectedTab(3)
-                                    },
-                                    onOpenVpnManagement = {
-                                        selectedToolName = PreferencePage.VPN_MANAGEMENT.name
-                                        viewModel.openToolsTabWithReturn(returnTab = 1)
+                        Box(Modifier.fillMaxSize().graphicsLayer()) {
+                            tabStates.SaveableStateProvider(tab) {
+                                when (tab) {
+                                    0 -> AppRulesTab(
+                                        uiState = uiState,
+                                        viewModel = viewModel
+                                    )
+                                    1 -> {
+                                        val isChannelsActive by remember(pagerState) {
+                                            derivedStateOf { pagerState.settledPage == 1 }
+                                        }
+                                        ChannelsTab(
+                                            uiState = uiState,
+                                            viewModel = viewModel,
+                                            showChannelTests = showChannelTests,
+                                            onShowChannelTestsChange = { showChannelTests = it },
+                                            onOpenProxyGateway = {
+                                                selectedToolName = PreferencePage.PROXY_UPSTREAM.name
+                                                viewModel.setSelectedTab(3)
+                                            },
+                                            onOpenVpnManagement = {
+                                                selectedToolName = PreferencePage.VPN_MANAGEMENT.name
+                                                viewModel.openToolsTabWithReturn(returnTab = 1)
+                                            },
+                                            isActiveTab = isChannelsActive
+                                        )
                                     }
-                                )
-                                2 -> TrafficStatsTab(
-                                    uiState = uiState,
-                                    viewModel = viewModel,
-                                    isActiveTab = uiState.selectedTab == 2 && settledPage == 2
-                                )
-                                3 -> ToolsTab(
-                                    uiState = uiState,
-                                    viewModel = viewModel,
-                                    onNavigate = onItemClick,
-                                    onDetailOpenChanged = { inToolDetail = it },
-                                    controlledSelection = selectedToolName,
-                                    onControlledSelectionChange = { selectedToolName = it }
-                                )
-                                4 -> SettingsTab(
-                                    uiState = uiState,
-                                    viewModel = viewModel,
-                                    onNavigate = onItemClick
-                                )
+                                    2 -> {
+                                        val isTrafficActive by remember(pagerState) {
+                                            derivedStateOf { pagerState.settledPage == 2 }
+                                        }
+                                        TrafficStatsTab(
+                                            uiState = uiState,
+                                            viewModel = viewModel,
+                                            isActiveTab = isTrafficActive
+                                        )
+                                    }
+                                    3 -> {
+                                        val isToolsActive by remember(pagerState) {
+                                            derivedStateOf { pagerState.settledPage == 3 }
+                                        }
+                                        ToolsTab(
+                                            uiState = uiState,
+                                            viewModel = viewModel,
+                                            onNavigate = onItemClick,
+                                            onDetailOpenChanged = { inToolDetail = it },
+                                            controlledSelection = selectedToolName,
+                                            onControlledSelectionChange = { selectedToolName = it },
+                                            isActiveTab = isToolsActive
+                                        )
+                                    }
+                                    4 -> SettingsTab(
+                                        uiState = uiState,
+                                        viewModel = viewModel,
+                                        onNavigate = onItemClick
+                                    )
+                                }
                             }
                         }
                     }
@@ -882,7 +805,8 @@ fun ToolsTab(
     onNavigate: (androidx.navigation3.runtime.NavKey) -> Unit = {},
     onDetailOpenChanged: (Boolean) -> Unit = {},
     controlledSelection: String? = null,
-    onControlledSelectionChange: ((String?) -> Unit)? = null
+    onControlledSelectionChange: ((String?) -> Unit)? = null,
+    isActiveTab: Boolean = true
 ) {
     SettingsToolsHub(
         uiState = uiState,
@@ -891,7 +815,8 @@ fun ToolsTab(
         onNavigate = onNavigate,
         onDetailOpenChanged = onDetailOpenChanged,
         controlledSelection = controlledSelection,
-        onControlledSelectionChange = onControlledSelectionChange
+        onControlledSelectionChange = onControlledSelectionChange,
+        isActiveTab = isActiveTab
     )
 }
 
@@ -985,4 +910,177 @@ private suspend fun PagerState.springAnimateToPage(
     if (pageCount > 0 && (currentPage != destination || currentPageOffsetFraction != 0f)) {
         scrollToPage(destination)
     }
+}
+
+@Composable
+private fun MainPagerTabSync(
+    selectedTabFlow: StateFlow<Int>,
+    pagerState: PagerState,
+    tabScrollSpec: SpringSpec<Float>,
+    useDirectTabJump: () -> Boolean,
+    onSwipedToTab: (Int) -> Unit,
+    onTabSettled: (Int) -> Unit
+) {
+    val selectedTab by selectedTabFlow.collectAsStateWithLifecycle()
+    val latestSelectedTab by rememberUpdatedState(selectedTab)
+    val latestDirectJump by rememberUpdatedState(useDirectTabJump)
+    var programmaticTarget by remember { mutableStateOf<Int?>(null) }
+
+    LaunchedEffect(selectedTab) {
+        val target = selectedTab.coerceIn(0, 4)
+        if (pagerState.currentPage != target) {
+            programmaticTarget = target
+            try {
+                if (latestDirectJump()) {
+                    pagerState.scrollToPage(target)
+                } else {
+                    pagerState.springAnimateToPage(
+                        target = target,
+                        animationSpec = tabScrollSpec
+                    )
+                }
+            } finally {
+                if (programmaticTarget == target) {
+                    programmaticTarget = null
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(pagerState) {
+        snapshotFlow {
+            if (programmaticTarget != null) null else pagerState.currentPage
+        }
+            .filterNotNull()
+            .distinctUntilChanged()
+            .collect { page ->
+                if (page != latestSelectedTab) {
+                    onSwipedToTab(page)
+                }
+            }
+    }
+
+    LaunchedEffect(pagerState) {
+        var firstEmission = true
+        snapshotFlow { pagerState.settledPage }
+            .distinctUntilChanged()
+            .collect { page ->
+                if (firstEmission) {
+                    firstEmission = false
+                } else {
+                    onTabSettled(page)
+                }
+            }
+    }
+}
+
+@Composable
+private fun MainTopBarTitle(
+    selectedTabFlow: StateFlow<Int>,
+    isSelectionMode: Boolean,
+    selectedCount: Int
+) {
+    val selectedTab by selectedTabFlow.collectAsStateWithLifecycle()
+    Column {
+        val titleKey = if (isSelectionMode) -1 else selectedTab
+        AnimatedContent(
+            targetState = titleKey,
+            transitionSpec = { AppMotion.content() using null },
+            label = "topBarTitle"
+        ) { key ->
+            val isSelection = key == -1
+            Text(
+                text = stringResource(
+                    mainTopBarTitleRes(
+                        selectedTab = if (isSelection) 0 else key,
+                        isSelectionMode = isSelection
+                    )
+                ),
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                maxLines = if (isSelection) 2 else 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        AnimatedVisibility(visible = isSelectionMode) {
+            Text(
+                text = stringResource(com.multiroute.R.string.ui_selected_apps_count, selectedCount),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.outline,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
+@Composable
+private fun MainTabActionSlot(
+    selectedTabFlow: StateFlow<Int>,
+    uiState: MainUiState,
+    viewModel: MainScreenViewModel,
+    onOpenChannelTests: () -> Unit
+) {
+    val selectedTab by selectedTabFlow.collectAsStateWithLifecycle()
+    var lastActionTab by remember { mutableIntStateOf(selectedTab.takeIf { it in 0..2 } ?: 0) }
+    if (selectedTab in 0..2) lastActionTab = selectedTab
+    val topActionEnterSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+    val topActionExitSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+    AnimatedVisibility(
+        visible = selectedTab in 0..2,
+        enter = expandHorizontally(
+            animationSpec = AppMotion.size,
+            expandFrom = Alignment.End
+        ) + fadeIn(topActionEnterSpec),
+        exit = shrinkHorizontally(
+            animationSpec = AppMotion.size,
+            shrinkTowards = Alignment.End
+        ) + fadeOut(topActionExitSpec)
+    ) {
+        AnimatedContent(
+            targetState = lastActionTab,
+            transitionSpec = {
+                (fadeIn(topActionEnterSpec) togetherWith fadeOut(topActionExitSpec))
+                    .using(null)
+            },
+            contentAlignment = Alignment.Center,
+            label = "topbar_tab_action"
+        ) { tab ->
+            when (tab) {
+                0 -> RuleActionsMenu(uiState, viewModel)
+                2 -> TrafficStatsActionsMenu(uiState, viewModel)
+                else -> {
+                    val testLabel = stringResource(
+                        if (uiState.isTesting) R.string.ui_testing_channels else R.string.channel_egress_tests
+                    )
+                    TooltipBox(
+                        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Below),
+                        tooltip = { PlainTooltip { Text(testLabel) } },
+                        state = rememberTooltipState()
+                    ) {
+                        IconButton(onClick = onOpenChannelTests) {
+                            if (uiState.isTesting) {
+                                CircularWavyProgressIndicator(Modifier.size(20.dp))
+                            } else {
+                                Icon(
+                                    painterResource(R.drawable.ic_symbol_travel_explore),
+                                    contentDescription = testLabel
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MainDestinationsHost(
+    selectedTabFlow: StateFlow<Int>,
+    onSelect: (Int) -> Unit,
+    layout: DestinationLayout
+) {
+    val selectedTab by selectedTabFlow.collectAsStateWithLifecycle()
+    MainDestinations(selectedTab, onSelect, layout)
 }

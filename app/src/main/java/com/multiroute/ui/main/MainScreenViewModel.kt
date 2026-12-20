@@ -81,6 +81,9 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     )
     val cellularControlState: StateFlow<CellularControlUiState> = _cellularControlState.asStateFlow()
 
+    private val _selectedTab = MutableStateFlow(0)
+    val selectedTab: StateFlow<Int> = _selectedTab.asStateFlow()
+
     private val _channelTraffic = MutableStateFlow<Map<String, ChannelTrafficStats>>(emptyMap())
     val channelTraffic: StateFlow<Map<String, ChannelTrafficStats>> = _channelTraffic.asStateFlow()
 
@@ -517,16 +520,19 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun openTrafficStatsFromChannels() {
-        _uiState.update {
-            it.copy(
-                navigation = it.navigation.copy(
-                    selectedTab = 2,
-                    requestedNetworkTool = null,
-                    networkToolReturnTab = null
+        _selectedTab.value = 2
+        val current = _uiState.value
+        if (current.navigation.requestedNetworkTool != null || current.navigation.networkToolReturnTab != null) {
+            _uiState.update {
+                it.copy(
+                    navigation = it.navigation.copy(
+                        selectedTab = 2,
+                        requestedNetworkTool = null,
+                        networkToolReturnTab = null
+                    )
                 )
-            )
+            }
         }
-        refreshTrafficHistory(captureNow = true)
     }
     fun probeChannelsHealthNow() = envDelegate.probeChannelsHealthNow()
     fun probeSingleChannelHealth(channel: NetworkChannel) = envDelegate.probeSingleChannelHealth(channel)
@@ -564,31 +570,44 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     ) = envDelegate.updateTestServerConfig(presetId, customUrl, vpnPresetId, vpnCustomUrl)
 
     fun setSelectedTab(index: Int) {
-        _uiState.update { state ->
-            state.copy(
-                navigation = state.navigation.copy(
-                    selectedTab = index,
-                    requestedNetworkTool = null,
-                    networkToolReturnTab = null
-                ),
-                routing = if (index != 0) {
-                    state.routing.copy(
-                        isSelectionMode = false,
-                        selectedRuleKeys = emptySet(),
-                        showBatchAssignSheet = false
-                    )
-                } else state.routing
-            )
+        val target = index.coerceIn(0, 4)
+        _selectedTab.value = target
+        val current = _uiState.value
+        val needsNavClear = current.navigation.requestedNetworkTool != null ||
+            current.navigation.networkToolReturnTab != null
+        val needsSelectionExit = target != 0 && current.routing.isSelectionMode
+        if (needsNavClear || needsSelectionExit) {
+            _uiState.update { state ->
+                state.copy(
+                    navigation = if (needsNavClear) {
+                        state.navigation.copy(
+                            selectedTab = target,
+                            requestedNetworkTool = null,
+                            networkToolReturnTab = null
+                        )
+                    } else state.navigation,
+                    routing = if (needsSelectionExit) {
+                        state.routing.copy(
+                            isSelectionMode = false,
+                            selectedRuleKeys = emptySet(),
+                            showBatchAssignSheet = false
+                        )
+                    } else state.routing
+                )
+            }
         }
+    }
+
+    fun onTabSettled(index: Int) {
         when (index) {
             1 -> refreshTransparentProxyDiagnostics()
-            2 -> refreshTrafficHistory(captureNow = true)
             3 -> if (_uiState.value.diagnosticInfo == null) envDelegate.refreshEnvironment()
-            4 -> envDelegate.refreshEnvironment()
+            4 -> if (_uiState.value.diagnosticInfo == null) envDelegate.refreshEnvironment()
         }
     }
 
     fun openToolsTabWithReturn(returnTab: Int = 1) {
+        _selectedTab.value = 3
         _uiState.update {
             it.copy(
                 navigation = it.navigation.copy(
@@ -598,12 +617,10 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
                 )
             )
         }
-        if (_uiState.value.diagnosticInfo == null) {
-            envDelegate.refreshEnvironment()
-        }
     }
 
     fun openNetworkTool(tool: NetworkTool) {
+        _selectedTab.value = 3
         _uiState.update {
             it.copy(
                 navigation = it.navigation.copy(

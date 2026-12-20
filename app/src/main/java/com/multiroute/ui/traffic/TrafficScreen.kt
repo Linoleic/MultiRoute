@@ -577,6 +577,7 @@ internal fun TrafficStatsTab(
                                 bidirectionalSnapshot = liveBidirectionalSnapshot,
                                 channelLabelsByIface = channelLabelsByIface,
                                 isPaused = isRealtimePaused,
+                                animatePulse = isActiveTab && !isRealtimePaused,
                                 onTogglePause = { isRealtimePaused = !isRealtimePaused },
                                 installedByUid = installedByUid,
                                 onSwitchToChannels = { subView = TrafficSubView.CHANNELS },
@@ -590,6 +591,7 @@ internal fun TrafficStatsTab(
                                 channelTraffic = channelTraffic,
                                 bidirectionalSnapshot = liveBidirectionalSnapshot,
                                 isPaused = isRealtimePaused,
+                                animatePulse = isActiveTab && !isRealtimePaused,
                                 onOpenChannelDetail = { ch -> inspectedLiveChannelIface = ch.interfaceName }
                             )
                             TrafficSubView.APPS -> LiveTrafficProcessesView(

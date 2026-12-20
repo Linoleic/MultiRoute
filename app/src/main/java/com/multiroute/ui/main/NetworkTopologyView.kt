@@ -197,7 +197,8 @@ internal fun NetworkTopologyView(
     onNodeClick: (TopologyNode) -> Unit,
     selectedNodeId: String?,
     onClearSelection: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    animateFlow: Boolean = true
 ) {
     val displayTopology = remember(topology) {
         orderTopologyLayersToMinimizeCrossings(topology)
@@ -295,7 +296,8 @@ internal fun NetworkTopologyView(
                         healthFlow = healthFlow,
                         testResults = testResults,
                         selectedNodeId = selectedNodeId,
-                        onNodeClick = onNodeClick
+                        onNodeClick = onNodeClick,
+                        animateFlow = animateFlow
                     )
                 }
             }
@@ -655,7 +657,8 @@ private fun TopologyGraph(
     healthFlow: StateFlow<Map<String, ChannelHealthStatus>>,
     testResults: Map<String, String>,
     selectedNodeId: String?,
-    onNodeClick: (TopologyNode) -> Unit
+    onNodeClick: (TopologyNode) -> Unit,
+    animateFlow: Boolean = true
 ) {
     val trace = remember(topology, selectedNodeId) { selectedNodeId?.let { traceConnectedGraph(topology, it) } }
     val outgoing = remember(topology.edges) { topology.edges.groupBy { it.from } }
@@ -708,16 +711,16 @@ private fun TopologyGraph(
     val anchors = remember { TopologyAnchors() }
     val rates by trafficFlow.collectAsStateWithLifecycle()
     val hasAnyTraffic = rates.any { (iface, stats) -> iface in trackedIfaces && stats.hasTraffic() }
-    val pulsePhase = if (hasAnyTraffic) {
+    val pulsePhaseState = if (animateFlow && hasAnyTraffic) {
         val transition = rememberInfiniteTransition(label = "topologyFlow")
         transition.animateFloat(
             initialValue = 0f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(tween(durationMillis = 1800, easing = LinearEasing)),
             label = "topologyFlowPhase"
-        ).value
+        )
     } else {
-        0f
+        null
     }
 
     val edgeLabelStrings = buildMap {
@@ -910,7 +913,8 @@ private fun TopologyGraph(
                     halfWidthPx = 3.2.dp.toPx()
                 )
 
-                if (edgeActive) {
+                val pulsePhase = pulsePhaseState?.value
+                if (edgeActive && pulsePhase != null) {
                     pathMeasure.setPath(geom.path.asAndroidPath(), false)
                     val len = pathMeasure.length
                     if (len > 4f) {

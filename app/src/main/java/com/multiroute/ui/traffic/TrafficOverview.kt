@@ -34,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -304,6 +305,7 @@ internal fun LiveTrafficOverviewView(
     bidirectionalSnapshot: LiveBidirectionalSnapshot = LiveBidirectionalSnapshot(),
     channelLabelsByIface: Map<String, String> = emptyMap(),
     isPaused: Boolean,
+    animatePulse: Boolean = !isPaused,
     onTogglePause: () -> Unit,
     installedByUid: Map<Int, AppItem>,
     onSwitchToChannels: () -> Unit,
@@ -363,21 +365,6 @@ internal fun LiveTrafficOverviewView(
         animationSpec = tween(220),
         label = "live_status_dot"
     )
-    val pulseAlpha = if (!isPaused) {
-        val inf = rememberInfiniteTransition(label = "live_status_pulse")
-        val a by inf.animateFloat(
-            initialValue = 0.45f,
-            targetValue = 0.10f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(1100, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "live_status_alpha"
-        )
-        a
-    } else {
-        0f
-    }
 
     Column(
         modifier = Modifier
@@ -466,26 +453,11 @@ internal fun LiveTrafficOverviewView(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Box(
-                            modifier = Modifier.size(12.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (!isPaused) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(12.dp)
-                                        .background(
-                                            color = statusDotColor.copy(alpha = pulseAlpha),
-                                            shape = CircleShape
-                                        )
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .background(color = statusDotColor, shape = CircleShape)
-                            )
-                        }
+                        LivePulseStatusDot(
+                            isPaused = isPaused,
+                            animatePulse = animatePulse,
+                            color = statusDotColor
+                        )
                         Text(
                             text = stringResource(
                                 if (isPaused) R.string.traffic_live_paused
@@ -554,6 +526,7 @@ internal fun LiveTrafficOverviewView(
                     txColor = txColor,
                     height = 128.dp,
                     isPaused = isPaused,
+                    animatePulse = animatePulse,
                     topLeftLabel = if (peakCombined > 0L) {
                         stringResource(
                             R.string.traffic_live_peak_inline,
@@ -719,6 +692,46 @@ internal fun LiveTrafficOverviewView(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun LivePulseStatusDot(
+    isPaused: Boolean,
+    animatePulse: Boolean,
+    color: Color
+) {
+    val alphaState = if (animatePulse && !isPaused) {
+        val inf = rememberInfiniteTransition(label = "live_status_pulse")
+        inf.animateFloat(
+            initialValue = 0.45f,
+            targetValue = 0.10f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(1100, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "live_status_alpha"
+        )
+    } else {
+        null
+    }
+    Box(
+        modifier = Modifier.size(12.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        if (!isPaused) {
+            Box(
+                modifier = Modifier
+                    .size(12.dp)
+                    .graphicsLayer { alpha = alphaState?.value ?: 0.25f }
+                    .background(color = color, shape = CircleShape)
+            )
+        }
+        Box(
+            modifier = Modifier
+                .size(7.dp)
+                .background(color = color, shape = CircleShape)
+        )
     }
 }
 

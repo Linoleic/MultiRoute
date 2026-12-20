@@ -167,7 +167,8 @@ internal fun SettingsToolsHub(
     onNavigate: (androidx.navigation3.runtime.NavKey) -> Unit = {},
     onDetailOpenChanged: (Boolean) -> Unit = {},
     controlledSelection: String? = null,
-    onControlledSelectionChange: ((String?) -> Unit)? = null
+    onControlledSelectionChange: ((String?) -> Unit)? = null,
+    isActiveTab: Boolean = true
 ) {
     var localSelected by rememberSaveable { mutableStateOf<String?>(null) }
     val selected = if (onControlledSelectionChange != null) controlledSelection else localSelected
@@ -181,7 +182,7 @@ internal fun SettingsToolsHub(
         PreferencePage.WIRELESS,
         PreferencePage.LOGS
     ) else listOf(PreferencePage.NETWORK, PreferencePage.APPEARANCE, PreferencePage.BACKUP, PreferencePage.ABOUT)
-    if (tools) ObserveNetworkManagement(viewModel)
+    if (tools && isActiveTab) ObserveNetworkManagement(viewModel)
     val wifiViewModel = if (tools)
         androidx.lifecycle.viewmodel.compose.viewModel<com.multiroute.ui.wifi.DualWifiViewModel>(key = "tools-dual-wifi") else null
     val request = if (tools) uiState.requestedNetworkTool else null

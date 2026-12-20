@@ -307,6 +307,7 @@ internal fun LiveTrafficChannelsView(
     channelTraffic: Map<String, ChannelTrafficStats>,
     bidirectionalSnapshot: LiveBidirectionalSnapshot = LiveBidirectionalSnapshot(),
     isPaused: Boolean = false,
+    animatePulse: Boolean = !isPaused,
     onOpenChannelDetail: (NetworkChannel) -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -329,6 +330,7 @@ internal fun LiveTrafficChannelsView(
             rxColor = rxColor,
             txColor = txColor,
             isPaused = isPaused,
+            animatePulse = animatePulse,
             context = context,
             onOpenChannelDetail = onOpenChannelDetail
         )
@@ -341,6 +343,7 @@ internal fun LiveTrafficChannelsView(
                 rxColor = rxColor,
                 txColor = txColor,
                 isPaused = isPaused,
+                animatePulse = animatePulse,
                 context = context,
                 onOpenChannelDetail = onOpenChannelDetail
             )
@@ -358,6 +361,7 @@ private fun LiveChannelsSectionCard(
     rxColor: Color,
     txColor: Color,
     isPaused: Boolean,
+    animatePulse: Boolean,
     context: android.content.Context,
     onOpenChannelDetail: (NetworkChannel) -> Unit
 ) {
@@ -452,7 +456,8 @@ private fun LiveChannelsSectionCard(
                             txColor = txColor,
                             height = 76.dp,
                             showXAxis = false,
-                            isPaused = isPaused
+                            isPaused = isPaused,
+                            animatePulse = animatePulse
                         )
                     }
                 }
