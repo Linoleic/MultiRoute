@@ -19,7 +19,8 @@ data class LiveChannelInterfaceRate(
     val totalPackets: Long,
     val sharePercent: Int,
     val isExpected: Boolean,
-    val fromKernelStats: Boolean
+    val fromKernelStats: Boolean,
+    val hasOutboundProof: Boolean = true
 ) {
     val combinedBytesPerSec: Long get() = rxBytesPerSec + txBytesPerSec
 }
@@ -235,9 +236,11 @@ class LiveBidirectionalTrafficTracker(
                 nextKernelCounters[key] = item.rxBytes to item.txBytes
 
                 val isExpected = expectedIface == null || item.interfaceName == expectedIface
+                val hasOutboundProof = item.txPackets > 0L || item.txBytes > 0L
+                val isConfirmedEscapeInterface = !isExpected && hasOutboundProof
                 sumRxSec += rxSec
                 sumTxSec += txSec
-                if (!isExpected) {
+                if (isConfirmedEscapeInterface) {
                     escapeRxSec += rxSec
                     escapeTxSec += txSec
                 }
@@ -250,7 +253,8 @@ class LiveBidirectionalTrafficTracker(
                         totalPackets = item.packets,
                         sharePercent = item.sharePercent,
                         isExpected = isExpected,
-                        fromKernelStats = true
+                        fromKernelStats = true,
+                        hasOutboundProof = hasOutboundProof
                     )
                 )
             }
@@ -430,7 +434,8 @@ class LiveBidirectionalTrafficTracker(
             val label = appLabelByUid[uid] ?: proc?.processName ?: "UID $uid"
             for (chRate in appState.channels) {
                 if (chRate.combinedBytesPerSec == 0L && chRate.totalBytes == 0L) continue
-                val isEscapingHere = appState.expectedInterface != null && !chRate.isExpected
+                if (appState.expectedInterface != null && !chRate.isExpected && !chRate.hasOutboundProof) continue
+                val isEscapingHere = appState.expectedInterface != null && !chRate.isExpected && chRate.hasOutboundProof
                 byInterfaceRaw.getOrPut(chRate.interfaceName) { ArrayList() }.add(
                     LiveChannelAppRate(
                         uid = uid,

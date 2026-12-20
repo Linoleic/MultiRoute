@@ -62,10 +62,12 @@ internal class RouteSyncCoordinator(
         val lanBypassUids: List<Int>,
         val expectedIfaceByUid: Map<Int, String>,
         val lanBypassExtraPrefixes: List<String>,
-        val vpnPassthroughCidrs: List<Pair<Int, List<String>>>
+        val vpnPassthroughCidrs: List<Pair<Int, List<String>>>,
+        val uidSlots: Map<Int, Int>
     )
 
     private var lastStatsSignature: StatsSyncSignature? = null
+    private val statsSlotAllocator = StatsSlotAllocator()
     @Volatile
     private var cachedIpv6Capabilities: Ipv6KernelCapabilities? = null
     @Volatile
@@ -1039,11 +1041,13 @@ internal class RouteSyncCoordinator(
             com.multiroute.data.TrafficSnapshotCollector.captureAppStatsBeforeFlushSync(context)
             val cmd = RouteRuleBuilder.buildStatsAccountingCommands(emptyList(), emptyList()).joinToString(" ")
             shell.executeCommand(cmd, timeoutSeconds = 5)
+            statsSlotAllocator.clear()
             lastStatsSignature = null
             return
         }
 
         val bidirectional = probeConnmarkSupport()
+        val uidSlots = if (bidirectional) statsSlotAllocator.assign(safeUids) else emptyMap()
         val signature = StatsSyncSignature(
             uids = safeUids,
             ifaces = safeIfaces,
@@ -1051,7 +1055,8 @@ internal class RouteSyncCoordinator(
             lanBypassUids = safeLanBypassUids,
             expectedIfaceByUid = safeExpectedMap,
             lanBypassExtraPrefixes = safeLanExtra,
-            vpnPassthroughCidrs = safeVpnCidrs
+            vpnPassthroughCidrs = safeVpnCidrs,
+            uidSlots = uidSlots
         )
         if (signature == lastStatsSignature) {
             val v4Present = shell.executeCommand(
@@ -1072,7 +1077,8 @@ internal class RouteSyncCoordinator(
             enableBidirectional = bidirectional,
             lanBypassUids = safeLanBypassUids.toSet(),
             lanBypassExtraPrefixes = safeLanExtra,
-            vpnPassthroughCidrs = safeVpnCidrs
+            vpnPassthroughCidrs = safeVpnCidrs,
+            uidSlots = uidSlots
         ).joinToString(" ")
         if (shell.executeCommand(cmd, timeoutSeconds = RULE_SCRIPT_TIMEOUT_SECONDS)) {
             lastStatsSignature = signature

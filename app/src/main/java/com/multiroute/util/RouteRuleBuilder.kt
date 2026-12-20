@@ -67,10 +67,24 @@ object RouteRuleBuilder {
     /** Dedicated mangle INPUT chain for per-CONNMARK × incoming-interface RX accounting. */
     const val STATS_IN_MANGLE_CHAIN = "MULTIROUTE_STATS_IN"
 
-    /** High-byte CONNMARK bitfield (bits 20..27) avoiding AOSP fwmark (0..19) & OEM tc_limiter (28..31). */
-    const val STATS_CONNMARK_SHIFT = 20
-    const val STATS_CONNMARK_MASK = 0x0ff00000
-    const val STATS_CONNMARK_MAX_UIDS = 254
+    /**
+     * Dedicated CONNMARK bitfield (bits 22..29, mask 0x3fc00000) avoiding AOSP fwmark (0..19),
+     * AOSP bw_mangle (bit 20), HyperOS/QCOM conntrack flags (bit 21), and wakeupctrl (bit 31).
+     * High 2 bits (28..29) carry fixed signature `0b10` (0x20000000); low 6 bits (22..27) carry
+     * 1-based UID slot IDs (1..63), ensuring at least 2 set bits so single-bit OEM marks never collide.
+     */
+    const val STATS_CONNMARK_SHIFT = 22
+    const val STATS_CONNMARK_SIGNATURE = 0x20000000
+    const val STATS_CONNMARK_MASK = 0x3fc00000
+    const val STATS_CONNMARK_MAX_UIDS = 63
+
+    fun statsConnmarkValueForSlot(slot: Int): Int {
+        require(slot in 1..STATS_CONNMARK_MAX_UIDS) { "Invalid CONNMARK slot: $slot" }
+        return STATS_CONNMARK_SIGNATURE or (slot shl STATS_CONNMARK_SHIFT)
+    }
+
+    fun statsConnmarkHexForSlot(slot: Int): String =
+        "0x${statsConnmarkValueForSlot(slot).toUInt().toString(16)}"
 
     /** Dedicated NAT chain for the DNS redirect, so it can be flushed without touching anything else. */
     const val DNS_NAT_CHAIN = "MULTIROUTE_DNS"
@@ -418,7 +432,7 @@ object RouteRuleBuilder {
     /**
      * Builds IPv4 + IPv6 `mangle POSTROUTING` accounting commands in [STATS_MANGLE_CHAIN]
      * for [routedUids] across [accountingInterfaces], plus a non-loopback catch-all rule per UID.
-     * When [enableBidirectional] is true, also stamps CONNMARK bits 20..27 on outbound packets
+     * When [enableBidirectional] is true, also stamps signed CONNMARK bits 22..29 on outbound packets
      * and creates [STATS_IN_MANGLE_CHAIN] in `mangle INPUT` for incoming RX accounting.
      * Excludes non-routable link-local/multicast/broadcast traffic chain-wide and private LAN
      * subnets for [lanBypassUids] so legitimate LAN bypass traffic is not misreported as escape.
@@ -430,7 +444,8 @@ object RouteRuleBuilder {
         enableBidirectional: Boolean = false,
         lanBypassUids: Set<Int> = emptySet(),
         lanBypassExtraPrefixes: Collection<String> = emptyList(),
-        vpnPassthroughCidrs: List<Pair<Int, List<String>>> = emptyList()
+        vpnPassthroughCidrs: List<Pair<Int, List<String>>> = emptyList(),
+        uidSlots: Map<Int, Int> = emptyMap()
     ): List<String> {
         val safeUids = routedUids.filter(::isValidUid).distinct().sorted()
         val safeIfaces = accountingInterfaces
@@ -508,13 +523,15 @@ object RouteRuleBuilder {
                             "$bin -t mangle -A $STATS_MANGLE_CHAIN -m owner --uid-owner $uid -d $cidr -j RETURN;"
                         )
                     }
-                    val markHex = if (enableBidirectional && idx < STATS_CONNMARK_MAX_UIDS) {
-                        "0x${((idx + 1) shl STATS_CONNMARK_SHIFT).toString(16)}"
+                    val slot = uidSlots[uid]?.takeIf { it in 1..STATS_CONNMARK_MAX_UIDS }
+                        ?: if (uidSlots.isEmpty() && idx < STATS_CONNMARK_MAX_UIDS) idx + 1 else null
+                    val markHex = if (enableBidirectional && slot != null) {
+                        statsConnmarkHexForSlot(slot)
                     } else null
                     if (markHex != null) {
                         commands.add(
                             "$bin -t mangle -A $STATS_MANGLE_CHAIN -m owner --uid-owner $uid " +
-                                "-m connmark --mark 0x0/$maskHex -j CONNMARK --set-xmark $markHex/$maskHex;"
+                                "-j CONNMARK --set-xmark $markHex/$maskHex;"
                         )
                     }
                     for (iface in safeIfaces) {
@@ -1322,5 +1339,54 @@ exit 0
             if (isValidUid(uid) && isValidInterfaceName(iface)) result[uid] = iface
         }
         return result
+    }
+}
+
+/**
+ * Stable CONNMARK slot allocator so adding or removing a routed UID never shifts existing UIDs'
+ * slot numbers, and freed slots are only reused after fresh slots are exhausted to minimize
+ * conntrack cross-talk on lingering connections.
+ */
+internal class StatsSlotAllocator(
+    private val maxSlots: Int = RouteRuleBuilder.STATS_CONNMARK_MAX_UIDS
+) {
+    private val activeSlots = LinkedHashMap<Int, Int>()
+    private val retiredSlots = ArrayDeque<Int>()
+    private var nextFreshSlot = 1
+
+    @Synchronized
+    fun assign(routedUids: Collection<Int>): Map<Int, Int> {
+        val desired = routedUids.filter(RouteRuleBuilder::isValidUid).distinct().sorted()
+        val desiredSet = desired.toHashSet()
+
+        val iterator = activeSlots.entries.iterator()
+        while (iterator.hasNext()) {
+            val (uid, slot) = iterator.next()
+            if (uid !in desiredSet) {
+                iterator.remove()
+                if (slot !in retiredSlots) {
+                    retiredSlots.addLast(slot)
+                }
+            }
+        }
+
+        for (uid in desired) {
+            if (uid in activeSlots) continue
+            val slot = when {
+                nextFreshSlot <= maxSlots -> nextFreshSlot++
+                retiredSlots.isNotEmpty() -> retiredSlots.removeFirst()
+                else -> break
+            }
+            activeSlots[uid] = slot
+        }
+
+        return activeSlots.toSortedMap()
+    }
+
+    @Synchronized
+    fun clear() {
+        activeSlots.clear()
+        retiredSlots.clear()
+        nextFreshSlot = 1
     }
 }

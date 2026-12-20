@@ -311,4 +311,67 @@ class LiveBidirectionalTrafficTest {
         assertEquals("WLAN · F5G", compactLiveChannelBadgeLabel("WLAN (wlan0) · F5G"))
         assertEquals("VPN · FlClash", compactLiveChannelBadgeLabel("VPN · FlClash"))
     }
+
+    @Test
+    fun tracker_ignoresOrphanZeroTxRxOnUnexpectedInterface() {
+        val tracker = LiveBidirectionalTrafficTracker(staleGapMs = 15_000L)
+        val channels = listOf(
+            testChannel("wlan0", "192.168.1.10"),
+            testChannel("rmnet_data3", "10.3.79.13")
+        )
+        val expected = mapOf(10405 to "rmnet_data3")
+
+        val snap1 = mapOf(
+            10405 to AppTrafficSnapshot(
+                uid = 10405,
+                expectedInterface = "rmnet_data3",
+                totalBytes = 1_000L,
+                totalPackets = 2L,
+                rxBytes = 1_000L,
+                txBytes = 0L,
+                verification = AppEgressVerificationState.NO_TRAFFIC,
+                breakdown = listOf(
+                    AppInterfaceTraffic("wlan0", 1_000L, 2L, 100, rxBytes = 1_000L, txBytes = 0L, rxPackets = 2L, txPackets = 0L)
+                )
+            )
+        )
+        tracker.update(
+            processSnapshot = LiveProcessSnapshot(sampledAtMs = 1_000L),
+            kernelSnapshots = snap1,
+            channels = channels,
+            expectedInterfacesByUid = expected,
+            appLabelByUid = mapOf(10405 to "WeCom"),
+            nowMs = 1_000L
+        )
+
+        val snap2 = mapOf(
+            10405 to AppTrafficSnapshot(
+                uid = 10405,
+                expectedInterface = "rmnet_data3",
+                totalBytes = 6_680L,
+                totalPackets = 16L,
+                rxBytes = 6_680L,
+                txBytes = 0L,
+                verification = AppEgressVerificationState.NO_TRAFFIC,
+                breakdown = listOf(
+                    AppInterfaceTraffic("wlan0", 6_680L, 16L, 100, rxBytes = 6_680L, txBytes = 0L, rxPackets = 16L, txPackets = 0L)
+                )
+            )
+        )
+        val result = tracker.update(
+            processSnapshot = LiveProcessSnapshot(sampledAtMs = 3_000L),
+            kernelSnapshots = snap2,
+            channels = channels,
+            expectedInterfacesByUid = expected,
+            appLabelByUid = mapOf(10405 to "WeCom"),
+            nowMs = 3_000L
+        )
+
+        val wecom = result.byUid.getValue(10405)
+        assertEquals(LiveEscapeSeverity.NONE, wecom.escapeSeverity)
+        assertEquals(0L, wecom.escapeRxBytesPerSec)
+        assertEquals(0L, wecom.escapeTxBytesPerSec)
+        assertTrue(result.escapingApps.isEmpty())
+        assertTrue(result.byInterface["wlan0"].orEmpty().none { it.uid == 10405 })
+    }
 }

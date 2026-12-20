@@ -7,6 +7,8 @@ import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.net.wifi.WifiInfo
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -63,6 +65,7 @@ internal class EnvironmentAndChannelDelegate(
     private val connectivityManager = application.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
     private val trafficTracker = ChannelTrafficTracker()
     private val healthTracker = ChannelHealthTracker()
+    private val linkStateTracker = com.multiroute.hook.HookPolicyHelpers.LinkStateFingerprintTracker<Network>()
     private var lastNetworkChangeTime = 0L
     private var recoveryJob: Job? = null
     private var vpnChannelRefreshJob: Job? = null
@@ -76,15 +79,41 @@ internal class EnvironmentAndChannelDelegate(
         }
 
         override fun onLost(network: Network) {
+            linkStateTracker.onLost(network)
             handleNetworkLost()
         }
 
         override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
-            handleNetworkChanged()
+            val hasDefaultRoute = linkProperties.routes.any { it.isDefaultRoute }
+            val key = buildForegroundLinkKey(
+                iface = linkProperties.interfaceName,
+                addresses = linkProperties.linkAddresses.map { it.toString() },
+                hasDefaultRoute = hasDefaultRoute,
+                dnsServers = linkProperties.dnsServers.mapNotNull { it.hostAddress }
+            )
+            if (linkStateTracker.onLinkProperties(network, key)) {
+                handleNetworkChanged()
+            }
         }
 
         override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
-            handleNetworkChanged()
+            val rawSsid = if (Build.VERSION.SDK_INT >= 29) {
+                (networkCapabilities.transportInfo as? WifiInfo)?.ssid
+            } else {
+                null
+            }
+            val key = buildForegroundCapabilityKey(
+                hasWifi = networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI),
+                hasCellular = networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR),
+                hasVpn = networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN),
+                hasInternet = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
+                isValidated = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
+                isNotRestricted = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED),
+                rawSsid = rawSsid
+            )
+            if (linkStateTracker.onCapabilities(network, key)) {
+                handleNetworkChanged()
+            }
         }
     }
 
@@ -1156,4 +1185,36 @@ internal class EnvironmentAndChannelDelegate(
             }
         }
     }
+}
+
+internal fun buildForegroundCapabilityKey(
+    hasWifi: Boolean,
+    hasCellular: Boolean,
+    hasVpn: Boolean,
+    hasInternet: Boolean,
+    isValidated: Boolean,
+    isNotRestricted: Boolean,
+    rawSsid: String?
+): String {
+    val ssid = if (hasWifi) {
+        rawSsid?.trim()?.removeSurrounding("\"")?.takeIf { it.isNotEmpty() && it != "<unknown ssid>" }.orEmpty()
+    } else {
+        ""
+    }
+    return "$hasWifi|$hasCellular|$hasVpn|$hasInternet|$isValidated|$isNotRestricted|$ssid"
+}
+
+internal fun buildForegroundLinkKey(
+    iface: String?,
+    addresses: List<String>,
+    hasDefaultRoute: Boolean,
+    dnsServers: List<String>
+): String = buildString {
+    append(iface.orEmpty())
+    append('|')
+    append(addresses.sorted().joinToString(","))
+    append('|')
+    append(hasDefaultRoute)
+    append('|')
+    append(dnsServers.sorted().joinToString(","))
 }

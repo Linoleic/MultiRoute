@@ -204,20 +204,14 @@ object AppTrafficStatsParser {
                 }
 
             val verification = when {
-                totalPackets == 0L -> AppEgressVerificationState.NO_TRAFFIC
+                totalTxPackets == 0L -> AppEgressVerificationState.NO_TRAFFIC
                 expected == null -> AppEgressVerificationState.VERIFIED
                 else -> {
-                    val useTxOnly = totalTxPackets > 0L
-                    val expectedPackets = if (useTxOnly) {
-                        ifaceMap[expected]?.txPackets ?: 0L
-                    } else {
-                        ifaceMap[expected]?.totalPackets ?: 0L
-                    }
-                    val totalForVerify = if (useTxOnly) totalTxPackets else totalPackets
-                    val otherPackets = totalForVerify - expectedPackets
+                    val expectedTxPackets = ifaceMap[expected]?.txPackets ?: 0L
+                    val otherTxPackets = totalTxPackets - expectedTxPackets
                     when {
-                        expectedPackets > 0L && otherPackets == 0L -> AppEgressVerificationState.VERIFIED
-                        expectedPackets > 0L && otherPackets > 0L -> AppEgressVerificationState.MIXED
+                        expectedTxPackets > 0L && otherTxPackets == 0L -> AppEgressVerificationState.VERIFIED
+                        expectedTxPackets > 0L && otherTxPackets > 0L -> AppEgressVerificationState.MIXED
                         else -> AppEgressVerificationState.MISMATCH
                     }
                 }
