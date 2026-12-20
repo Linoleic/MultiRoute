@@ -1,6 +1,7 @@
 package com.multiroute.ui.main
 
 import androidx.annotation.DrawableRes
+import com.multiroute.ui.common.SegmentedSwitchItem
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -213,44 +214,20 @@ internal fun ChannelSelectBottomSheet(
         }
         if (onToggleIpv6Disabled != null) {
             item(key = "ipv6-control-section") {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 12.dp),
-                    shape = MaterialTheme.shapes.large,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Text(
-                                text = stringResource(R.string.ipv6_disable_title),
-                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
-                            )
-                            Text(
-                                text = stringResource(
-                                    if (ipv6ControlEnabled) R.string.ipv6_disable_desc
-                                    else R.string.ipv6_disable_unsupported
-                                ),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Switch(
-                            checked = ipv6Disabled,
-                            enabled = ipv6ControlEnabled,
-                            onCheckedChange = { onToggleIpv6Disabled() }
-                        )
-                    }
-                }
+                SegmentedSwitchItem(
+                    title = stringResource(R.string.ipv6_disable_title),
+                    summary = stringResource(
+                        if (ipv6ControlEnabled) R.string.ipv6_disable_desc
+                        else R.string.ipv6_disable_unsupported
+                    ),
+                    checked = ipv6Disabled,
+                    enabled = ipv6ControlEnabled,
+                    onCheckedChange = { onToggleIpv6Disabled() },
+                    icon = R.drawable.ic_symbol_cloud_off,
+                    index = 0,
+                    count = 1,
+                    modifier = Modifier.padding(top = 12.dp)
+                )
             }
         }
         if (gatewayEnabled || gatewayTarget != null) {

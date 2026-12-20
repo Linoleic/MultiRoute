@@ -32,6 +32,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -467,17 +468,20 @@ private fun PreferenceOverview(
                 else -> stringResource(page.summary)
             }
             if (!dualPane && !tools && page != PreferencePage.LOGS) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SettingsSectionLabel(page.title)
-                    when (page) {
-                        PreferencePage.NETWORK -> {
-                            NetworkSettingsPanel(uiState, viewModel)
-                            TestNodeSettingsPanel(uiState, viewModel)
+                if (page == PreferencePage.NETWORK) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        NetworkSettingsPanel(uiState, viewModel)
+                        TestNodeSettingsPanel(uiState, viewModel)
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SettingsSectionLabel(page.title)
+                        when (page) {
+                            PreferencePage.APPEARANCE -> AppearanceSettingsPanel(uiState, viewModel)
+                            PreferencePage.BACKUP -> BackupSettingsPanel(uiState, viewModel, showTitle = false)
+                            PreferencePage.ABOUT -> AboutSettingsPanel(uiState, viewModel, showTitle = false)
+                            else -> Unit
                         }
-                        PreferencePage.APPEARANCE -> AppearanceSettingsPanel(uiState, viewModel)
-                        PreferencePage.BACKUP -> BackupSettingsPanel(uiState, viewModel, showTitle = false)
-                        PreferencePage.ABOUT -> AboutSettingsPanel(uiState, viewModel, showTitle = false)
-                        else -> Unit
                     }
                 }
             } else {
@@ -595,16 +599,61 @@ internal fun SettingsEntry(
     )
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun PreferenceChoiceRow(title: String, choices: List<Pair<String, String>>, selected: String, onSelect: (String) -> Unit) {
+internal fun PreferenceChoiceRow(
+    title: String,
+    choices: List<Pair<String, String>>,
+    selected: String,
+    onSelect: (String) -> Unit,
+    @DrawableRes icon: Int? = null,
+    index: Int = 0,
+    count: Int = 1,
+    segmented: Boolean = false
+) {
     var show by rememberSaveable { mutableStateOf(false) }
-    ListItem(
-        onClick = { show = true },
-        supportingContent = { Text(choices.firstOrNull { it.first == selected }?.second.orEmpty()) },
-        trailingContent = { Icon(painterResource(R.drawable.ic_symbol_chevron_right), contentDescription = null) },
-        colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
-        content = { Text(title) }
-    )
+    val selectedLabel = choices.firstOrNull { it.first == selected }?.second.orEmpty()
+    if (segmented) {
+        SegmentedListItem(
+            onClick = { show = true },
+            shapes = ListItemDefaults.segmentedShapes(index = index, count = count),
+            colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            leadingContent = if (icon != null) {
+                {
+                    Icon(
+                        painterResource(icon),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            } else {
+                null
+            },
+            supportingContent = {
+                Text(
+                    selectedLabel,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            trailingContent = { Icon(painterResource(R.drawable.ic_symbol_chevron_right), contentDescription = null) },
+            content = {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium)
+                )
+            }
+        )
+    } else {
+        ListItem(
+            onClick = { show = true },
+            supportingContent = { Text(selectedLabel) },
+            trailingContent = { Icon(painterResource(R.drawable.ic_symbol_chevron_right), contentDescription = null) },
+            colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
+            content = { Text(title) }
+        )
+    }
     if (show) AlertDialog(onDismissRequest = { show = false }, title = { AutoSizeDialogTitle(title) }, text = {
         Column {
             choices.forEach { (value, label) ->

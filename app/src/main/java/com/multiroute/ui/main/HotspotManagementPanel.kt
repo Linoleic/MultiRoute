@@ -1,6 +1,8 @@
 package com.multiroute.ui.main
 
 import com.multiroute.ui.common.AutoSizeDialogTitle
+import com.multiroute.ui.common.InlineSwitchRow
+import com.multiroute.ui.common.SegmentedSwitchItem
 
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -416,64 +418,34 @@ private fun TetheringControlCard(
             Spacer(Modifier.height(12.dp))
 
             // Wi-Fi Hotspot Switch
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Icon(
-                    painterResource(R.drawable.ic_symbol_wifi_tethering),
-                    contentDescription = null,
-                    tint = if (wifiActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(stringResource(R.string.hotspot_toggle_wifi_title), style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                        text = stringResource(
-                            if (wifiActive) R.string.hotspot_toggle_wifi_on else R.string.hotspot_toggle_wifi_off
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                if (state.isTogglingWifi) {
-                    LoadingIndicator(modifier = Modifier.size(24.dp))
-                } else {
-                    Switch(checked = wifiActive, onCheckedChange = onToggleWifi)
-                }
-            }
+            InlineSwitchRow(
+                title = stringResource(R.string.hotspot_toggle_wifi_title),
+                summary = stringResource(
+                    if (wifiActive) R.string.hotspot_toggle_wifi_on else R.string.hotspot_toggle_wifi_off
+                ),
+                checked = wifiActive,
+                onCheckedChange = onToggleWifi,
+                icon = R.drawable.ic_symbol_wifi_tethering,
+                busy = state.isTogglingWifi,
+                titleStyle = MaterialTheme.typography.bodyLarge
+            )
 
             Spacer(Modifier.height(12.dp))
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
             Spacer(Modifier.height(12.dp))
 
             // USB Tethering Switch
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Icon(
-                    painterResource(R.drawable.ic_symbol_lan),
-                    contentDescription = null,
-                    tint = if (state.usbTetheringActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(stringResource(R.string.hotspot_toggle_usb_title), style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                        text = stringResource(
-                            if (state.usbTetheringActive) R.string.hotspot_toggle_usb_on else R.string.hotspot_toggle_usb_off
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                if (state.isTogglingUsb) {
-                    LoadingIndicator(modifier = Modifier.size(24.dp))
-                } else {
-                    Switch(checked = state.usbTetheringActive, onCheckedChange = onToggleUsb)
-                }
-            }
+            InlineSwitchRow(
+                title = stringResource(R.string.hotspot_toggle_usb_title),
+                summary = stringResource(
+                    if (state.usbTetheringActive) R.string.hotspot_toggle_usb_on else R.string.hotspot_toggle_usb_off
+                ),
+                checked = state.usbTetheringActive,
+                onCheckedChange = onToggleUsb,
+                icon = R.drawable.ic_symbol_lan,
+                busy = state.isTogglingUsb,
+                titleStyle = MaterialTheme.typography.bodyLarge
+            )
 
             AnimatedVisibility(
                 visible = state.tetheredInterfaces.isNotEmpty(),
@@ -803,28 +775,13 @@ private fun HotspotUpstreamCard(
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     Spacer(Modifier.height(10.dp))
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = stringResource(R.string.hotspot_vpn_killswitch_title),
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Medium
-                            )
-                            Text(
-                                text = stringResource(R.string.hotspot_vpn_killswitch_desc),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Switch(
-                            checked = state.settings.vpnKillSwitchEnabled,
-                            onCheckedChange = onToggleVpnKillSwitch
-                        )
-                    }
+                    InlineSwitchRow(
+                        title = stringResource(R.string.hotspot_vpn_killswitch_title),
+                        summary = stringResource(R.string.hotspot_vpn_killswitch_desc),
+                        checked = state.settings.vpnKillSwitchEnabled,
+                        onCheckedChange = onToggleVpnKillSwitch,
+                        icon = R.drawable.ic_symbol_security
+                    )
 
                     AnimatedVisibility(
                         visible = !state.settings.vpnKillSwitchEnabled,
@@ -1397,23 +1354,19 @@ private fun SoftApConfigDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(stringResource(R.string.hotspot_config_hidden_ssid), style = MaterialTheme.typography.bodyMedium)
-                    Switch(checked = hiddenSsid, onCheckedChange = { hiddenSsid = it })
-                }
+                InlineSwitchRow(
+                    title = stringResource(R.string.hotspot_config_hidden_ssid),
+                    checked = hiddenSsid,
+                    onCheckedChange = { hiddenSsid = it },
+                    icon = R.drawable.ic_symbol_visibility_off
+                )
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(stringResource(R.string.hotspot_config_auto_shutdown), style = MaterialTheme.typography.bodyMedium)
-                    Switch(checked = autoShutdown, onCheckedChange = { autoShutdown = it })
-                }
+                InlineSwitchRow(
+                    title = stringResource(R.string.hotspot_config_auto_shutdown),
+                    checked = autoShutdown,
+                    onCheckedChange = { autoShutdown = it },
+                    icon = R.drawable.ic_symbol_hourglass_empty
+                )
 
                 if (autoShutdown) {
                     Text(
@@ -1459,18 +1412,12 @@ private fun SoftApConfigDialog(
                 }
 
                 if (isWifiHotspotActive) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = stringResource(R.string.hotspot_config_restart_after_save),
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.weight(1f).padding(end = 8.dp)
-                        )
-                        Switch(checked = restartAfterSave, onCheckedChange = { restartAfterSave = it })
-                    }
+                    InlineSwitchRow(
+                        title = stringResource(R.string.hotspot_config_restart_after_save),
+                        checked = restartAfterSave,
+                        onCheckedChange = { restartAfterSave = it },
+                        icon = R.drawable.ic_symbol_refresh
+                    )
                 }
             }
         },
@@ -1630,21 +1577,15 @@ private fun HotspotClientActionSheet(
                 modifier = Modifier.fillMaxWidth()
             )
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(stringResource(R.string.hotspot_client_block_title), style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                        stringResource(R.string.hotspot_client_block_desc),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Switch(checked = policy.blocked, onCheckedChange = onToggleBlock)
-            }
+            InlineSwitchRow(
+                title = stringResource(R.string.hotspot_client_block_title),
+                summary = stringResource(R.string.hotspot_client_block_desc),
+                checked = policy.blocked,
+                onCheckedChange = onToggleBlock,
+                icon = R.drawable.ic_symbol_link_off,
+                destructive = true,
+                titleStyle = MaterialTheme.typography.bodyLarge
+            )
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
@@ -1788,6 +1729,7 @@ private fun SoftApQrDialog(
     )
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun HotspotAdvancedCard(
     state: HotspotManagementState,
@@ -1795,76 +1737,43 @@ private fun HotspotAdvancedCard(
     onToggleIsolation: (Boolean) -> Unit,
     onToggleFixedTtl: (Boolean) -> Unit
 ) {
-    ElevatedCard(
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(
-                text = stringResource(R.string.hotspot_advanced_title),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold
+        SettingsSectionLabel(R.string.hotspot_advanced_title)
+        Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+            SegmentedSwitchItem(
+                title = stringResource(R.string.hotspot_stats_toggle_title),
+                summary = stringResource(R.string.hotspot_stats_toggle_desc),
+                checked = state.settings.clientStatsEnabled,
+                onCheckedChange = onToggleStats,
+                icon = R.drawable.ic_symbol_bar_chart,
+                index = 0,
+                count = 3
             )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(stringResource(R.string.hotspot_stats_toggle_title), style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                        stringResource(R.string.hotspot_stats_toggle_desc),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Switch(checked = state.settings.clientStatsEnabled, onCheckedChange = onToggleStats)
-            }
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(stringResource(R.string.hotspot_isolation_toggle_title), style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                        stringResource(R.string.hotspot_isolation_toggle_desc),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Switch(checked = state.settings.clientIsolationEnabled, onCheckedChange = onToggleIsolation)
-            }
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(stringResource(R.string.hotspot_ttl_toggle_title), style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                        text = stringResource(
-                            if (state.ttlTargetSupported) R.string.hotspot_ttl_toggle_desc
-                            else R.string.hotspot_ttl_unsupported_desc
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Switch(
-                    checked = state.settings.fixedTtlEnabled && state.ttlTargetSupported,
-                    enabled = state.ttlTargetSupported,
-                    onCheckedChange = onToggleFixedTtl
-                )
-            }
+            SegmentedSwitchItem(
+                title = stringResource(R.string.hotspot_isolation_toggle_title),
+                summary = stringResource(R.string.hotspot_isolation_toggle_desc),
+                checked = state.settings.clientIsolationEnabled,
+                onCheckedChange = onToggleIsolation,
+                icon = R.drawable.ic_symbol_security,
+                index = 1,
+                count = 3
+            )
+            SegmentedSwitchItem(
+                title = stringResource(R.string.hotspot_ttl_toggle_title),
+                summary = stringResource(
+                    if (state.ttlTargetSupported) R.string.hotspot_ttl_toggle_desc
+                    else R.string.hotspot_ttl_unsupported_desc
+                ),
+                checked = state.settings.fixedTtlEnabled && state.ttlTargetSupported,
+                enabled = state.ttlTargetSupported,
+                onCheckedChange = onToggleFixedTtl,
+                icon = R.drawable.ic_symbol_tune,
+                index = 2,
+                count = 3
+            )
         }
     }
 }

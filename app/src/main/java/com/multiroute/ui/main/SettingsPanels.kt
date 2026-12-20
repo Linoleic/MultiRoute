@@ -1,6 +1,7 @@
 package com.multiroute.ui.main
 
 import com.multiroute.ui.common.AutoSizeDialogTitle
+import com.multiroute.ui.common.SegmentedSwitchItem
 
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -275,173 +276,150 @@ internal fun BackupSettingsPanel(uiState: MainUiState, viewModel: MainScreenView
     ConfigBackupCard(uiState = uiState, viewModel = viewModel, showTitle = showTitle)
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun AppearanceSettingsPanel(uiState: MainUiState, viewModel: MainScreenViewModel) {
-    // 外观与语言：主题（跟随系统/浅色/深色）+ 动态取色 + 语言
+    // 外观与语言：主题（跟随系统/浅色/深色）+ 动态取色 + 预测性返回 + 语言
     val ctx = LocalContext.current
     val host = ctx as? android.app.Activity
     val themeMode = com.multiroute.theme.ThemeSettings.mode
     val language = RouteConfigProvider.getLanguage(ctx)
-    Surface(
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerLow
+        verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(0.dp)
-        ) {
-
-
-            PreferenceChoiceRow(
-                title = stringResource(com.multiroute.R.string.settings_theme),
-                choices = listOf("system" to stringResource(com.multiroute.R.string.settings_follow_system),
-                    "light" to stringResource(com.multiroute.R.string.settings_theme_light),
-                    "dark" to stringResource(com.multiroute.R.string.settings_theme_dark)), selected = themeMode,
-                onSelect = { mode ->
-                    RouteConfigProvider.setThemeMode(ctx, mode)
-                    com.multiroute.theme.ThemeSettings.mode = mode
-                }
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = stringResource(com.multiroute.R.string.settings_dynamic_color),
-                    style = MaterialTheme.typography.bodySmall
-                )
-                Switch(
-                    checked = com.multiroute.theme.ThemeSettings.dynamicColor,
-                    onCheckedChange = {
-                        RouteConfigProvider.setDynamicColor(ctx, it)
-                        com.multiroute.theme.ThemeSettings.dynamicColor = it
-                    }
-                )
+        PreferenceChoiceRow(
+            title = stringResource(com.multiroute.R.string.settings_theme),
+            choices = listOf(
+                "system" to stringResource(com.multiroute.R.string.settings_follow_system),
+                "light" to stringResource(com.multiroute.R.string.settings_theme_light),
+                "dark" to stringResource(com.multiroute.R.string.settings_theme_dark)
+            ),
+            selected = themeMode,
+            icon = R.drawable.ic_symbol_tune,
+            index = 0,
+            count = 4,
+            segmented = true,
+            onSelect = { mode ->
+                RouteConfigProvider.setThemeMode(ctx, mode)
+                com.multiroute.theme.ThemeSettings.mode = mode
             }
+        )
 
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = stringResource(com.multiroute.R.string.settings_predictive_back),
-                    style = MaterialTheme.typography.bodySmall
-                )
-                Switch(
-                    checked = com.multiroute.theme.ThemeSettings.predictiveBack,
-                    onCheckedChange = {
-                        RouteConfigProvider.setPredictiveBackEnabled(ctx, it)
-                        com.multiroute.theme.ThemeSettings.predictiveBack = it
-                    }
-                )
+        SegmentedSwitchItem(
+            title = stringResource(com.multiroute.R.string.settings_dynamic_color),
+            checked = com.multiroute.theme.ThemeSettings.dynamicColor,
+            icon = R.drawable.ic_symbol_palette,
+            index = 1,
+            count = 4,
+            onCheckedChange = {
+                RouteConfigProvider.setDynamicColor(ctx, it)
+                com.multiroute.theme.ThemeSettings.dynamicColor = it
             }
+        )
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+        SegmentedSwitchItem(
+            title = stringResource(com.multiroute.R.string.settings_predictive_back),
+            checked = com.multiroute.theme.ThemeSettings.predictiveBack,
+            icon = R.drawable.ic_symbol_arrow_back,
+            index = 2,
+            count = 4,
+            onCheckedChange = {
+                RouteConfigProvider.setPredictiveBackEnabled(ctx, it)
+                com.multiroute.theme.ThemeSettings.predictiveBack = it
+            }
+        )
 
-            PreferenceChoiceRow(
-                title = stringResource(com.multiroute.R.string.settings_language),
-                choices = listOf("" to stringResource(com.multiroute.R.string.settings_follow_system),
-                    "zh-CN" to stringResource(com.multiroute.R.string.settings_language_zh),
-                    "en" to stringResource(com.multiroute.R.string.settings_language_en)), selected = language,
-                onSelect = { tag ->
-                    if (language != tag) {
-                        RouteConfigProvider.setLanguage(ctx, tag)
-                        com.multiroute.util.AppLocaleHelper.applyLanguage(ctx, tag)
-                        host?.recreate()
-                    }
+        PreferenceChoiceRow(
+            title = stringResource(com.multiroute.R.string.settings_language),
+            choices = listOf(
+                "" to stringResource(com.multiroute.R.string.settings_follow_system),
+                "zh-CN" to stringResource(com.multiroute.R.string.settings_language_zh),
+                "en" to stringResource(com.multiroute.R.string.settings_language_en)
+            ),
+            selected = language,
+            icon = R.drawable.ic_symbol_language,
+            index = 3,
+            count = 4,
+            segmented = true,
+            onSelect = { tag ->
+                if (language != tag) {
+                    RouteConfigProvider.setLanguage(ctx, tag)
+                    com.multiroute.util.AppLocaleHelper.applyLanguage(ctx, tag)
+                    host?.recreate()
                 }
-            )
-
-        }
+            }
+        )
     }
+}
+
+internal data class DetectionSectionLayout(
+    val holdOffIndex: Int?,
+    val probeInternetIndex: Int?,
+    val autoProbeIndex: Int,
+    val captivePortalIndex: Int,
+    val count: Int
+)
+
+internal fun computeDetectionSectionLayout(
+    showHoldOff: Boolean,
+    showProbeInternet: Boolean
+): DetectionSectionLayout {
+    var next = 0
+    val holdOff = if (showHoldOff) next++ else null
+    val probeInternet = if (showProbeInternet) next++ else null
+    val autoProbe = next++
+    val captivePortal = next++
+    return DetectionSectionLayout(holdOff, probeInternet, autoProbe, captivePortal, next)
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun NetworkSettingsPanel(uiState: MainUiState, viewModel: MainScreenViewModel) {
-    Card(
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            SettingsSectionLabel(com.multiroute.R.string.settings_connection_keepalive)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(com.multiroute.R.string.settings_keep_cellular),
-                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (uiState.supportsCellularData) 1f else 0.38f)
-                    )
-                    Text(
-                        text = stringResource(if (uiState.supportsCellularData) com.multiroute.R.string.settings_keep_cellular_desc
-                            else com.multiroute.R.string.settings_cellular_unsupported),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (uiState.supportsCellularData) MaterialTheme.colorScheme.outline
-                            else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
-                    )
-                }
-                Switch(
-                    checked = uiState.isMobileDataAlwaysOn,
-                    enabled = uiState.supportsCellularData,
-                    onCheckedChange = { viewModel.toggleMobileDataAlwaysOn() }
-                )
-            }
+        SettingsSectionLabel(com.multiroute.R.string.settings_connection_keepalive)
+        SegmentedSwitchItem(
+            title = stringResource(com.multiroute.R.string.settings_keep_cellular),
+            summary = stringResource(
+                if (uiState.supportsCellularData) com.multiroute.R.string.settings_keep_cellular_desc
+                else com.multiroute.R.string.settings_cellular_unsupported
+            ),
+            checked = uiState.isMobileDataAlwaysOn,
+            enabled = uiState.supportsCellularData,
+            icon = R.drawable.ic_symbol_signal_cellular_alt,
+            index = 0,
+            count = 1,
+            onCheckedChange = { viewModel.toggleMobileDataAlwaysOn() }
+        )
 
+        Spacer(Modifier.height(4.dp))
+        SettingsSectionLabel(com.multiroute.R.string.settings_routing_behavior)
+        Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+            SegmentedSwitchItem(
+                title = stringResource(com.multiroute.R.string.routing_pause_global_title),
+                summary = stringResource(com.multiroute.R.string.routing_pause_global_hint),
+                checked = uiState.routingPaused,
+                icon = R.drawable.ic_symbol_pause,
+                destructive = true,
+                index = 0,
+                count = 3,
+                onCheckedChange = { viewModel.setRoutingPaused(it) }
+            )
 
-
-            HorizontalDivider()
-            SettingsSectionLabel(com.multiroute.R.string.settings_routing_behavior)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(com.multiroute.R.string.routing_pause_global_title),
-                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
-                    )
-                    Text(
-                        text = stringResource(com.multiroute.R.string.routing_pause_global_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.outline
-                    )
-                }
-                Switch(
-                    checked = uiState.routingPaused,
-                    onCheckedChange = { viewModel.setRoutingPaused(it) }
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(com.multiroute.R.string.settings_dns_redirect),
-                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
-                    )
-                    Text(
-                        text = stringResource(com.multiroute.R.string.settings_dns_redirect_desc),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.outline
-                    )
-                    val ipv6Caps = uiState.diagnosticInfo?.ipv6Capabilities
-                    if (uiState.isDnsFollowsChannel && ipv6Caps != null && ipv6Caps.probed) {
+            val ipv6Caps = uiState.diagnosticInfo?.ipv6Capabilities
+            SegmentedSwitchItem(
+                title = stringResource(com.multiroute.R.string.settings_dns_redirect),
+                summary = stringResource(com.multiroute.R.string.settings_dns_redirect_desc),
+                checked = uiState.isDnsFollowsChannel,
+                icon = R.drawable.ic_symbol_dns,
+                index = 1,
+                count = 3,
+                onCheckedChange = { viewModel.toggleDnsFollowsChannel() },
+                supportingExtra = if (uiState.isDnsFollowsChannel && ipv6Caps != null && ipv6Caps.probed) {
+                    {
                         val statusRes = when (ipv6Caps.primaryDnsMode) {
                             Ipv6DnsMode.DNAT_L1 -> R.string.settings_dns_ipv6_l1
                             Ipv6DnsMode.FILTER_REJECT_L2 -> R.string.settings_dns_ipv6_l2
@@ -454,160 +432,156 @@ internal fun NetworkSettingsPanel(uiState: MainUiState, viewModel: MainScreenVie
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
+                } else {
+                    null
                 }
-                Switch(
-                    checked = uiState.isDnsFollowsChannel,
-                    onCheckedChange = { viewModel.toggleDnsFollowsChannel() }
-                )
-            }
+            )
 
+            SegmentedSwitchItem(
+                title = stringResource(com.multiroute.R.string.settings_auto_failover),
+                summary = stringResource(com.multiroute.R.string.settings_auto_failover_desc),
+                checked = uiState.isAutoFailoverEnabled,
+                icon = R.drawable.ic_symbol_sync,
+                index = 2,
+                count = 3,
+                onCheckedChange = { viewModel.toggleAutoFailover() }
+            )
+        }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+        Spacer(Modifier.height(4.dp))
+        SettingsSectionLabel(com.multiroute.R.string.settings_detection_parameters)
+        val showHoldOff = uiState.isAutoFailoverEnabled || uiState.scenarioProfiles.isNotEmpty()
+        val showProbeInternet = uiState.isAutoFailoverEnabled
+        val layout = computeDetectionSectionLayout(
+            showHoldOff = showHoldOff,
+            showProbeInternet = showProbeInternet
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+            AnimatedVisibility(
+                visible = showHoldOff,
+                enter = AppMotion.expand(),
+                exit = AppMotion.collapse()
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(com.multiroute.R.string.settings_auto_failover),
-                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
-                    )
-                    Text(
-                        text = stringResource(com.multiroute.R.string.settings_auto_failover_desc),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.outline
-                    )
-                }
-                Switch(
-                    checked = uiState.isAutoFailoverEnabled,
-                    onCheckedChange = { viewModel.toggleAutoFailover() }
-                )
-            }
-
-            AnimatedVisibility(visible = uiState.isAutoFailoverEnabled || uiState.scenarioProfiles.isNotEmpty(),
-                enter = AppMotion.expand(), exit = AppMotion.collapse()) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                HorizontalDivider()
-                SettingsSectionLabel(com.multiroute.R.string.settings_detection_parameters)
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                Surface(
+                    shape = ListItemDefaults.segmentedShapes(
+                        index = layout.holdOffIndex ?: 0,
+                        count = layout.count
+                    ).shape,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        text = stringResource(com.multiroute.R.string.settings_failover_holdoff, uiState.failoverHoldOffSeconds),
-                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
-                    )
-                    Text(
-                        text = stringResource(com.multiroute.R.string.settings_failover_holdoff_desc),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.outline
-                    )
-                    val holdOffOptions = listOf(1, 2, 3, 5, 8)
-                    val toggleColors = ToggleButtonDefaults.colors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        checkedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        checkedContentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                    val leadingShapes = ButtonGroupDefaults.connectedLeadingButtonShapes()
-                    val middleShapes = ButtonGroupDefaults.connectedMiddleButtonShapes()
-                    val trailingShapes = ButtonGroupDefaults.connectedTrailingButtonShapes()
-                    ButtonGroup(
-                        overflowIndicator = { ButtonGroupDefaults.OverflowIndicator(it) },
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        holdOffOptions.forEachIndexed { index, secs ->
-                            val shapes = when (index) {
-                                0 -> leadingShapes
-                                holdOffOptions.lastIndex -> trailingShapes
-                                else -> middleShapes
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_symbol_hourglass_empty),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(
+                                        com.multiroute.R.string.settings_failover_holdoff,
+                                        uiState.failoverHoldOffSeconds
+                                    ),
+                                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium)
+                                )
+                                Text(
+                                    text = stringResource(com.multiroute.R.string.settings_failover_holdoff_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
-                            customItem(
-                                buttonGroupContent = {
-                                    ToggleButton(
-                                        checked = uiState.failoverHoldOffSeconds == secs,
-                                        onCheckedChange = { viewModel.updateFailoverHoldOffSeconds(secs) },
-                                        modifier = Modifier.weight(1f),
-                                        shapes = shapes,
-                                        colors = toggleColors
-                                    ) {
-                                        Text("${secs}s")
-                                    }
-                                },
-                                menuContent = {
-                                    DropdownMenuItem(
-                                        text = { Text("${secs}s") },
-                                        onClick = { viewModel.updateFailoverHoldOffSeconds(secs) }
-                                    )
-                                }
-                            )
                         }
-                    }
-                }
-
-                if (uiState.isAutoFailoverEnabled) {
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-                }
-            }
-
-            }
-            AnimatedVisibility(visible = uiState.isAutoFailoverEnabled,
-                enter = AppMotion.expand(), exit = AppMotion.collapse()) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(com.multiroute.R.string.settings_failover_probe_internet),
-                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
-                            )
-                            Text(
-                                text = stringResource(com.multiroute.R.string.settings_failover_probe_internet_desc),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.outline
-                            )
-                        }
-                        Switch(
-                            checked = uiState.isFailoverProbeInternet,
-                            onCheckedChange = { viewModel.toggleFailoverProbeInternet() }
+                        val holdOffOptions = listOf(1, 2, 3, 5, 8)
+                        val toggleColors = ToggleButtonDefaults.colors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            checkedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            checkedContentColor = MaterialTheme.colorScheme.onPrimaryContainer
                         )
+                        val leadingShapes = ButtonGroupDefaults.connectedLeadingButtonShapes()
+                        val middleShapes = ButtonGroupDefaults.connectedMiddleButtonShapes()
+                        val trailingShapes = ButtonGroupDefaults.connectedTrailingButtonShapes()
+                        ButtonGroup(
+                            overflowIndicator = { ButtonGroupDefaults.OverflowIndicator(it) },
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)
+                        ) {
+                            holdOffOptions.forEachIndexed { index, secs ->
+                                val shapes = when (index) {
+                                    0 -> leadingShapes
+                                    holdOffOptions.lastIndex -> trailingShapes
+                                    else -> middleShapes
+                                }
+                                customItem(
+                                    buttonGroupContent = {
+                                        ToggleButton(
+                                            checked = uiState.failoverHoldOffSeconds == secs,
+                                            onCheckedChange = { viewModel.updateFailoverHoldOffSeconds(secs) },
+                                            modifier = Modifier.weight(1f),
+                                            shapes = shapes,
+                                            colors = toggleColors
+                                        ) {
+                                            Text("${secs}s")
+                                        }
+                                    },
+                                    menuContent = {
+                                        DropdownMenuItem(
+                                            text = { Text("${secs}s") },
+                                            onClick = { viewModel.updateFailoverHoldOffSeconds(secs) }
+                                        )
+                                    }
+                                )
+                            }
+                        }
                     }
                 }
             }
 
-            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+            AnimatedVisibility(
+                visible = showProbeInternet,
+                enter = AppMotion.expand(),
+                exit = AppMotion.collapse()
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(com.multiroute.R.string.settings_health_auto_probe),
-                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
-                    )
-                    Text(
-                        text = stringResource(com.multiroute.R.string.settings_health_auto_probe_desc),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.outline
-                    )
-                }
-                Switch(
-                    checked = uiState.isChannelHealthAutoProbeEnabled,
-                    onCheckedChange = { viewModel.toggleChannelHealthAutoProbe() }
+                SegmentedSwitchItem(
+                    title = stringResource(com.multiroute.R.string.settings_failover_probe_internet),
+                    summary = stringResource(com.multiroute.R.string.settings_failover_probe_internet_desc),
+                    checked = uiState.isFailoverProbeInternet,
+                    icon = R.drawable.ic_symbol_public,
+                    index = layout.probeInternetIndex ?: 0,
+                    count = layout.count,
+                    onCheckedChange = { viewModel.toggleFailoverProbeInternet() }
                 )
             }
 
-            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+            SegmentedSwitchItem(
+                title = stringResource(com.multiroute.R.string.settings_health_auto_probe),
+                summary = stringResource(com.multiroute.R.string.settings_health_auto_probe_desc),
+                checked = uiState.isChannelHealthAutoProbeEnabled,
+                icon = R.drawable.ic_symbol_speed,
+                index = layout.autoProbeIndex,
+                count = layout.count,
+                onCheckedChange = { viewModel.toggleChannelHealthAutoProbe() }
+            )
 
-            CaptivePortalSettingRow(uiState = uiState, viewModel = viewModel)
+            CaptivePortalSettingRow(
+                uiState = uiState,
+                viewModel = viewModel,
+                index = layout.captivePortalIndex,
+                count = layout.count
+            )
         }
     }
 }
@@ -1447,9 +1421,14 @@ private fun captivePortalPresetLabel(preset: CaptivePortalPolicy.Preset): String
         stringResource(com.multiroute.R.string.settings_captive_portal_preset_google)
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun CaptivePortalSettingRow(uiState: MainUiState, viewModel: MainScreenViewModel) {
+private fun CaptivePortalSettingRow(
+    uiState: MainUiState,
+    viewModel: MainScreenViewModel,
+    index: Int,
+    count: Int
+) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     var showCaptivePortalDialog by remember { mutableStateOf(false) }
@@ -1457,44 +1436,53 @@ private fun CaptivePortalSettingRow(uiState: MainUiState, viewModel: MainScreenV
     val detectedPreset = cpState.detectPreset()
     val cpSummaryText = detectedPreset?.let { captivePortalPresetLabel(it) }
         ?: stringResource(com.multiroute.R.string.settings_captive_portal_preset_custom)
+    val effectiveCpUrl = cpState.effectiveUrl()
 
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(enabled = uiState.isRootGranted) { showCaptivePortalDialog = true }
-            .padding(vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+    SegmentedListItem(
+        onClick = { showCaptivePortalDialog = true },
+        enabled = uiState.isRootGranted,
+        shapes = ListItemDefaults.segmentedShapes(index = index, count = count),
+        colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        leadingContent = {
+            Icon(
+                painter = painterResource(R.drawable.ic_symbol_network_check),
+                contentDescription = null,
+                tint = if (uiState.isRootGranted) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+                modifier = Modifier.size(22.dp)
+            )
+        },
+        content = {
             Text(
                 text = stringResource(com.multiroute.R.string.settings_captive_portal_title),
-                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
+                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium)
             )
-            Text(
-                text = cpSummaryText,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary
-            )
-            val effectiveCpUrl = cpState.effectiveUrl()
-            if (effectiveCpUrl.isNotBlank()) {
+        },
+        supportingContent = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = effectiveCpUrl,
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontSize = 11.5.sp,
-                        lineHeight = 15.sp
-                    ),
-                    color = MaterialTheme.colorScheme.outline
+                    text = cpSummaryText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
                 )
+                if (effectiveCpUrl.isNotBlank()) {
+                    Text(
+                        text = effectiveCpUrl,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
+        },
+        trailingContent = {
+            Icon(
+                painter = painterResource(R.drawable.ic_symbol_chevron_right),
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
-        Icon(
-            painter = painterResource(R.drawable.ic_symbol_chevron_right),
-            contentDescription = null,
-            modifier = Modifier.size(18.dp),
-            tint = MaterialTheme.colorScheme.outline
-        )
-    }
+    )
 
     if (showCaptivePortalDialog) {
         var customExpanded by remember(showCaptivePortalDialog) {

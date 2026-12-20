@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
+import com.multiroute.ui.common.InlineSwitchRow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -507,34 +508,21 @@ internal fun ChannelDetailContent(
                         modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                                Text(
-                                    text = stringResource(R.string.vpn_cidr_card_title),
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                                Text(
-                                    text = statusText,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (assessment.isGlobalVpn) {
-                                        MaterialTheme.colorScheme.error
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    }
-                                )
+                        InlineSwitchRow(
+                            title = stringResource(R.string.vpn_cidr_card_title),
+                            summary = statusText,
+                            checked = passthroughEnabled,
+                            onCheckedChange = { checked ->
+                                onToggleVpnCidrPassthrough?.invoke(secondaryOwnerPkg, checked)
+                            },
+                            icon = R.drawable.ic_symbol_route,
+                            titleStyle = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            summaryColor = if (assessment.isGlobalVpn) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
                             }
-                            Switch(
-                                checked = passthroughEnabled,
-                                onCheckedChange = { checked ->
-                                    onToggleVpnCidrPassthrough?.invoke(secondaryOwnerPkg, checked)
-                                }
-                            )
-                        }
+                        )
                         if (assessment.conflictedPrefixes.isNotEmpty()) {
                             Text(
                                 text = stringResource(
@@ -593,33 +581,20 @@ internal fun ChannelDetailContent(
                         }
                         if (passthroughEnabled && !assessment.isGlobalVpn) {
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                                    Text(
-                                        text = stringResource(R.string.vpn_cidr_hotspot_title),
-                                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
-                                    )
-                                    Text(
-                                        text = if (hotspotEnabled) {
-                                            stringResource(R.string.vpn_cidr_hotspot_desc, ipv4PrefixCount)
-                                        } else {
-                                            stringResource(R.string.vpn_cidr_hotspot_desc_off)
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.outline
-                                    )
-                                }
-                                Switch(
-                                    checked = hotspotEnabled,
-                                    onCheckedChange = { checked ->
-                                        onToggleVpnCidrHotspot?.invoke(secondaryOwnerPkg, checked)
-                                    }
-                                )
-                            }
+                            InlineSwitchRow(
+                                title = stringResource(R.string.vpn_cidr_hotspot_title),
+                                summary = if (hotspotEnabled) {
+                                    stringResource(R.string.vpn_cidr_hotspot_desc, ipv4PrefixCount)
+                                } else {
+                                    stringResource(R.string.vpn_cidr_hotspot_desc_off)
+                                },
+                                checked = hotspotEnabled,
+                                onCheckedChange = { checked ->
+                                    onToggleVpnCidrHotspot?.invoke(secondaryOwnerPkg, checked)
+                                },
+                                icon = R.drawable.ic_symbol_wifi_tethering,
+                                titleStyle = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
+                            )
                         }
                         if (snippets != null) {
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))

@@ -1,6 +1,7 @@
 package com.multiroute.ui.wifi
 
 import com.multiroute.ui.common.AutoSizeDialogTitle
+import com.multiroute.ui.common.InlineSwitchRow
 
 import androidx.annotation.DrawableRes
 import com.multiroute.theme.AppMotion
@@ -792,29 +793,13 @@ private fun DualWifiOverviewCard(
             )
 
             // 3. Auto-Reconnect Switch Row
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                    Text(
-                        text = stringResource(R.string.dual_wifi_auto_reconnect),
-                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
-                    )
-                    Text(
-                        text = stringResource(R.string.dual_wifi_auto_reconnect_desc),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Switch(
-                    checked = isAutoReconnect,
-                    onCheckedChange = onToggleAutoReconnect
-                )
-            }
+            InlineSwitchRow(
+                title = stringResource(R.string.dual_wifi_auto_reconnect),
+                summary = stringResource(R.string.dual_wifi_auto_reconnect_desc),
+                checked = isAutoReconnect,
+                onCheckedChange = onToggleAutoReconnect,
+                icon = R.drawable.ic_symbol_sync
+            )
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
 

@@ -611,7 +611,7 @@
     <string name="scenario_status_routing_paused">Routing paused</string>
     <string name="scenario_disabled_toast">Scenario plans disabled (base rules only)</string>
     <string name="routing_pause_global_title">Pause all routing</string>
-    <string name="routing_pause_global_hint">Temporarily suspend all base and scenario rules so apps use the system default without losing your rules.</string>
+    <string name="routing_pause_global_hint">Temporarily suspend all base and scenario rules so apps use the system default without losing your rules</string>
     <string name="routing_paused_chip">Routing paused</string>
     <string name="routing_paused_toast">All routing paused</string>
     <string name="routing_resumed_toast">Routing resumed</string>

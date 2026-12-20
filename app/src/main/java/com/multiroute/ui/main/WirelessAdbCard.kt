@@ -1,6 +1,7 @@
 package com.multiroute.ui.main
 
 import com.multiroute.ui.common.AutoSizeDialogTitle
+import com.multiroute.ui.common.SegmentedSwitchItem
 
 import android.content.ClipData
 import android.content.Intent
@@ -581,19 +582,18 @@ fun WirelessAdbCard(showTitle: Boolean = true) {
 
             AnimatedVisibility(visible = expanded, enter = AppMotion.expand(), exit = AppMotion.collapse()) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            stringResource(R.string.adb_boot_title),
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Switch(
+                    val switchesEnabled = !loading && !busy
+                    val switchContainer = MaterialTheme.colorScheme.surfaceContainer
+                    Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+                        SegmentedSwitchItem(
+                            title = stringResource(R.string.adb_boot_title),
+                            summary = stringResource(R.string.adb_boot_recovery_summary),
                             checked = bootPolicy.restoreOnBoot,
-                            enabled = !loading && !busy,
+                            enabled = switchesEnabled,
+                            icon = R.drawable.ic_symbol_power_settings_new,
+                            index = 0,
+                            count = 3,
+                            containerColor = switchContainer,
                             onCheckedChange = { enabled ->
                                 perform {
                                     WirelessAdbController.updateAutomation(
@@ -605,26 +605,15 @@ fun WirelessAdbCard(showTitle: Boolean = true) {
                                 }
                             }
                         )
-                    }
-                    Text(
-                        stringResource(R.string.adb_boot_recovery_summary),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            stringResource(R.string.adb_wifi_trigger_title),
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Switch(
+                        SegmentedSwitchItem(
+                            title = stringResource(R.string.adb_wifi_trigger_title),
+                            summary = stringResource(R.string.adb_wifi_trigger_summary),
                             checked = bootPolicy.autoEnableOnWifi,
-                            enabled = !loading && !busy,
+                            enabled = switchesEnabled,
+                            icon = R.drawable.ic_symbol_wifi,
+                            index = 1,
+                            count = 3,
+                            containerColor = switchContainer,
                             onCheckedChange = { enabled ->
                                 perform {
                                     WirelessAdbController.updateAutomation(
@@ -636,26 +625,15 @@ fun WirelessAdbCard(showTitle: Boolean = true) {
                                 }
                             }
                         )
-                    }
-                    Text(
-                        stringResource(R.string.adb_wifi_trigger_summary),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            stringResource(R.string.adb_takeover_title),
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Switch(
+                        SegmentedSwitchItem(
+                            title = stringResource(R.string.adb_takeover_title),
+                            summary = stringResource(R.string.adb_takeover_summary),
                             checked = bootPolicy.takeOverSystemAutoStart,
-                            enabled = !loading && !busy,
+                            enabled = switchesEnabled,
+                            icon = R.drawable.ic_symbol_terminal,
+                            index = 2,
+                            count = 3,
+                            containerColor = switchContainer,
                             onCheckedChange = { enabled ->
                                 perform {
                                     WirelessAdbController.updateAutomation(
@@ -668,11 +646,6 @@ fun WirelessAdbCard(showTitle: Boolean = true) {
                             }
                         )
                     }
-                    Text(
-                        stringResource(R.string.adb_takeover_summary),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
 
                     Text(
                         stringResource(R.string.adb_trusted_ssids_title),

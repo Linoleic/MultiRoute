@@ -1,6 +1,9 @@
 package com.multiroute.ui.main
 
 import com.multiroute.ui.common.AutoSizeDialogTitle
+import com.multiroute.ui.common.ExpressiveSwitch
+import com.multiroute.ui.common.InlineSwitchRow
+import com.multiroute.R
 
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -366,7 +369,7 @@ fun ScenarioBottomSheet(
                                     )
                                 }
                             }
-                            Switch(
+                            ExpressiveSwitch(
                                 checked = profile.enabled,
                                 onCheckedChange = { onSetEnabled(profile.id, it) }
                             )
@@ -802,27 +805,13 @@ fun ScenarioSaveDialog(
                         }
                     }
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(com.multiroute.R.string.scenario_bypass_base_title),
-                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
-                        )
-                        Text(
-                            text = stringResource(com.multiroute.R.string.scenario_bypass_base_hint),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.outline
-                        )
-                    }
-                    Switch(
-                        checked = bypassBaseRules.value,
-                        onCheckedChange = { bypassBaseRules.value = it }
-                    )
-                }
+                InlineSwitchRow(
+                    title = stringResource(com.multiroute.R.string.scenario_bypass_base_title),
+                    summary = stringResource(com.multiroute.R.string.scenario_bypass_base_hint),
+                    checked = bypassBaseRules.value,
+                    onCheckedChange = { bypassBaseRules.value = it },
+                    icon = R.drawable.ic_symbol_layers
+                )
             }
         },
         confirmButton = {

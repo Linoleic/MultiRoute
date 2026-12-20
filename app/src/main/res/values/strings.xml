@@ -608,7 +608,7 @@
     <string name="scenario_status_routing_paused">全部分流已暂停</string>
     <string name="scenario_disabled_toast">已停用场景方案（仅使用基础分流）</string>
     <string name="routing_pause_global_title">暂停全部分流</string>
-    <string name="routing_pause_global_hint">临时停用所有基础分流与场景方案，全部应用跟随系统默认（保留原有配置）。</string>
+    <string name="routing_pause_global_hint">临时停用所有基础分流与场景方案，全部应用跟随系统默认（保留原有配置）</string>
     <string name="routing_paused_chip">已暂停分流</string>
     <string name="routing_paused_toast">已暂停全部分流</string>
     <string name="routing_resumed_toast">已恢复分流</string>

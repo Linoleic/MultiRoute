@@ -1,6 +1,14 @@
 package com.multiroute.ui.main
 
 import com.multiroute.ui.common.AutoSizeDialogTitle
+import com.multiroute.ui.common.ExpressiveSwitch
+import com.multiroute.ui.common.InlineSwitchRow
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -129,30 +137,17 @@ internal fun VpnManagementPanel(
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                        Text(
-                            text = stringResource(R.string.settings_multi_vpn_title),
-                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
-                        )
-                        Text(
-                            text = stringResource(
-                                if (multiVpnHookReady) R.string.settings_multi_vpn_desc_ready
-                                else R.string.settings_multi_vpn_desc_needs_reboot
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.outline
-                        )
-                    }
-                    Switch(
-                        checked = uiState.isMultiVpnEnabled,
-                        onCheckedChange = { viewModel.setMultiVpnEnabled(it) }
-                    )
-                }
+                InlineSwitchRow(
+                    title = stringResource(R.string.settings_multi_vpn_title),
+                    summary = stringResource(
+                        if (multiVpnHookReady) R.string.settings_multi_vpn_desc_ready
+                        else R.string.settings_multi_vpn_desc_needs_reboot
+                    ),
+                    checked = uiState.isMultiVpnEnabled,
+                    onCheckedChange = { viewModel.setMultiVpnEnabled(it) },
+                    icon = R.drawable.ic_symbol_vpn_key,
+                    titleStyle = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
+                )
 
                 AnimatedVisibility(
                     visible = uiState.isMultiVpnEnabled,
@@ -296,33 +291,16 @@ internal fun VpnManagementPanel(
                                                     modifier = Modifier.fillMaxWidth(),
                                                     verticalArrangement = Arrangement.spacedBy(4.dp)
                                                 ) {
-                                                    Row(
-                                                        modifier = Modifier.fillMaxWidth(),
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.SpaceBetween
-                                                    ) {
-                                                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                                                            Text(
-                                                                text = label,
-                                                                style = MaterialTheme.typography.bodySmall,
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis
-                                                            )
-                                                            Text(
-                                                                text = pkg,
-                                                                style = MaterialTheme.typography.labelSmall,
-                                                                color = MaterialTheme.colorScheme.outline,
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis
-                                                            )
-                                                        }
-                                                        Switch(
-                                                            checked = cidrOn,
-                                                            onCheckedChange = { checked ->
-                                                                viewModel.setMultiVpnCidrPassthrough(pkg, checked)
-                                                            }
-                                                        )
-                                                    }
+                                                    InlineSwitchRow(
+                                                        title = label,
+                                                        summary = pkg,
+                                                        checked = cidrOn,
+                                                        onCheckedChange = { checked ->
+                                                            viewModel.setMultiVpnCidrPassthrough(pkg, checked)
+                                                        },
+                                                        icon = R.drawable.ic_symbol_route,
+                                                        titleStyle = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium)
+                                                    )
                                                     if (cidrOn) {
                                                         Row(
                                                             modifier = Modifier.fillMaxWidth(),
@@ -330,14 +308,24 @@ internal fun VpnManagementPanel(
                                                             horizontalArrangement = Arrangement.SpaceBetween
                                                         ) {
                                                             Row(
+                                                                modifier = Modifier
+                                                                    .clip(RoundedCornerShape(10.dp))
+                                                                    .clickable(role = Role.Switch) {
+                                                                        viewModel.setMultiVpnCidrHotspot(pkg, !hotspotOn)
+                                                                    }
+                                                                    .semantics {
+                                                                        toggleableState = ToggleableState(hotspotOn)
+                                                                    }
+                                                                    .padding(horizontal = 4.dp, vertical = 2.dp),
                                                                 verticalAlignment = Alignment.CenterVertically,
                                                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                                                             ) {
-                                                                Switch(
+                                                                ExpressiveSwitch(
                                                                     checked = hotspotOn,
                                                                     onCheckedChange = { checked ->
                                                                         viewModel.setMultiVpnCidrHotspot(pkg, checked)
-                                                                    }
+                                                                    },
+                                                                    modifier = Modifier.clearAndSetSemantics {}
                                                                 )
                                                                 Text(
                                                                     text = stringResource(R.string.vpn_cidr_hotspot_short),
@@ -423,30 +411,17 @@ internal fun VpnManagementPanel(
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                        Text(
-                            text = stringResource(R.string.settings_vpn_hide_title),
-                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
-                        )
-                        Text(
-                            text = stringResource(
-                                if (vpnHideHookReady) R.string.settings_vpn_hide_desc_ready
-                                else R.string.settings_vpn_hide_desc_needs_reboot
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.outline
-                        )
-                    }
-                    Switch(
-                        checked = uiState.isVpnHideEnabled,
-                        onCheckedChange = { viewModel.setVpnHideEnabled(it) }
-                    )
-                }
+                InlineSwitchRow(
+                    title = stringResource(R.string.settings_vpn_hide_title),
+                    summary = stringResource(
+                        if (vpnHideHookReady) R.string.settings_vpn_hide_desc_ready
+                        else R.string.settings_vpn_hide_desc_needs_reboot
+                    ),
+                    checked = uiState.isVpnHideEnabled,
+                    onCheckedChange = { viewModel.setVpnHideEnabled(it) },
+                    icon = R.drawable.ic_symbol_visibility_off,
+                    titleStyle = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
+                )
 
                 AnimatedVisibility(
                     visible = uiState.isVpnHideEnabled,

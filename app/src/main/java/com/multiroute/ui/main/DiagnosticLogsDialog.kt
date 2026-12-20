@@ -1,6 +1,7 @@
 package com.multiroute.ui.main
 
 import android.content.Intent
+import com.multiroute.ui.common.InlineSwitchRow
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -197,33 +198,13 @@ fun DiagnosticLogsDialog(
                 }
 
                 if (selectedTab == 0) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            modifier = Modifier.weight(1f),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_symbol_security),
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = stringResource(R.string.ui_redact_sensitive_logs),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Switch(
-                            checked = redactEnabled,
-                            onCheckedChange = { redactEnabled = it }
-                        )
-                    }
+                    InlineSwitchRow(
+                        title = stringResource(R.string.ui_redact_sensitive_logs),
+                        checked = redactEnabled,
+                        onCheckedChange = { redactEnabled = it },
+                        icon = R.drawable.ic_symbol_security,
+                        titleStyle = MaterialTheme.typography.bodySmall
+                    )
 
                     Surface(
                         modifier = Modifier
