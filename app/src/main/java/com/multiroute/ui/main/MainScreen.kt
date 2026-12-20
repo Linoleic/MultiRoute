@@ -11,11 +11,15 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.animation.*
+import androidx.compose.animation.core.SpringSpec
+import androidx.compose.animation.core.animate
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -124,17 +128,33 @@ fun MainScreen(
     var showHotspotUpstreamPicker by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var backupSourceChannel by remember { mutableStateOf<NetworkChannel?>(null) }
     val latestSelectedTab by rememberUpdatedState(uiState.selectedTab)
-    val tabScrollSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
+    val tabScrollSpec = AppMotion.pagerNavigation
+    var contentReady by remember { mutableStateOf(false) }
+    var useDirectTabJump by remember { mutableStateOf(false) }
+    var lastActionTab by remember { mutableIntStateOf(uiState.selectedTab.takeIf { it in 0..2 } ?: 0) }
+    val settledPage by remember(pagerState) { derivedStateOf { pagerState.settledPage } }
+
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        contentReady = true
+    }
 
     LaunchedEffect(uiState.selectedTab) {
         val target = uiState.selectedTab.coerceIn(0, 4)
+        if (target in 0..2) {
+            lastActionTab = target
+        }
         if (pagerState.currentPage != target) {
             programmaticTarget = target
             try {
-                pagerState.animateScrollToPage(
-                    page = target,
-                    animationSpec = tabScrollSpec
-                )
+                if (useDirectTabJump) {
+                    pagerState.scrollToPage(target)
+                } else {
+                    pagerState.springAnimateToPage(
+                        target = target,
+                        animationSpec = tabScrollSpec
+                    )
+                }
             } finally {
                 if (programmaticTarget == target) {
                     programmaticTarget = null
@@ -166,6 +186,7 @@ fun MainScreen(
             maxWidth >= 600.dp && maxWidth > maxHeight -> DestinationLayout.CompactRail
             else -> DestinationLayout.BottomBar
         }
+        SideEffect { useDirectTabJump = navigation == DestinationLayout.StandardRail }
         Scaffold(
             modifier = modifier.fillMaxSize(),
             topBar = {
@@ -330,40 +351,51 @@ fun MainScreen(
                                     }
                                     val topActionEnterSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
                                     val topActionExitSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
-                                    AnimatedContent(
-                                        targetState = uiState.selectedTab,
-                                        transitionSpec = {
-                                            fadeIn(topActionEnterSpec)
-                                                .togetherWith(fadeOut(topActionExitSpec))
-                                        },
-                                        contentAlignment = Alignment.CenterEnd,
-                                        label = "topbar_tab_action"
-                                    ) { tab ->
-                                        when (tab) {
-                                            0 -> RuleActionsMenu(uiState, viewModel)
-                                            2 -> TrafficStatsActionsMenu(uiState, viewModel)
-                                            1 -> {
-                                                val testLabel = stringResource(
-                                                    if (uiState.isTesting) R.string.ui_testing_channels else R.string.channel_egress_tests
-                                                )
-                                                TooltipBox(
-                                                    positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Below),
-                                                    tooltip = { PlainTooltip { Text(testLabel) } },
-                                                    state = rememberTooltipState()
-                                                ) {
-                                                    IconButton(onClick = { showChannelTests = true }) {
-                                                        if (uiState.isTesting) {
-                                                            CircularWavyProgressIndicator(Modifier.size(20.dp))
-                                                        } else {
-                                                            Icon(
-                                                                painterResource(R.drawable.ic_symbol_travel_explore),
-                                                                contentDescription = testLabel
-                                                            )
+                                    AnimatedVisibility(
+                                        visible = uiState.selectedTab in 0..2,
+                                        enter = expandHorizontally(
+                                            animationSpec = AppMotion.size,
+                                            expandFrom = Alignment.End
+                                        ) + fadeIn(topActionEnterSpec),
+                                        exit = shrinkHorizontally(
+                                            animationSpec = AppMotion.size,
+                                            shrinkTowards = Alignment.End
+                                        ) + fadeOut(topActionExitSpec)
+                                    ) {
+                                        AnimatedContent(
+                                            targetState = lastActionTab,
+                                            transitionSpec = {
+                                                (fadeIn(topActionEnterSpec) togetherWith fadeOut(topActionExitSpec))
+                                                    .using(null)
+                                            },
+                                            contentAlignment = Alignment.Center,
+                                            label = "topbar_tab_action"
+                                        ) { tab ->
+                                            when (tab) {
+                                                0 -> RuleActionsMenu(uiState, viewModel)
+                                                2 -> TrafficStatsActionsMenu(uiState, viewModel)
+                                                else -> {
+                                                    val testLabel = stringResource(
+                                                        if (uiState.isTesting) R.string.ui_testing_channels else R.string.channel_egress_tests
+                                                    )
+                                                    TooltipBox(
+                                                        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Below),
+                                                        tooltip = { PlainTooltip { Text(testLabel) } },
+                                                        state = rememberTooltipState()
+                                                    ) {
+                                                        IconButton(onClick = { showChannelTests = true }) {
+                                                            if (uiState.isTesting) {
+                                                                CircularWavyProgressIndicator(Modifier.size(20.dp))
+                                                            } else {
+                                                                Icon(
+                                                                    painterResource(R.drawable.ic_symbol_travel_explore),
+                                                                    contentDescription = testLabel
+                                                                )
+                                                            }
                                                         }
                                                     }
                                                 }
                                             }
-                                            else -> Spacer(Modifier.size(0.dp))
                                         }
                                     }
                                 }
@@ -393,7 +425,8 @@ fun MainScreen(
                         state = pagerState,
                         modifier = Modifier.fillMaxSize(),
                         key = { it },
-                        beyondViewportPageCount = 4,
+                        beyondViewportPageCount = if (contentReady) 4 else 0,
+                        overscrollEffect = null,
                         userScrollEnabled = !uiState.isSelectionMode && !(pagerState.currentPage == 3 && inToolDetail),
                         flingBehavior = PagerDefaults.flingBehavior(
                             state = pagerState,
@@ -423,7 +456,7 @@ fun MainScreen(
                                 2 -> TrafficStatsTab(
                                     uiState = uiState,
                                     viewModel = viewModel,
-                                    isActiveTab = pagerState.settledPage == 2 && !pagerState.isScrollInProgress
+                                    isActiveTab = uiState.selectedTab == 2 && settledPage == 2
                                 )
                                 3 -> ToolsTab(
                                     uiState = uiState,
@@ -922,5 +955,34 @@ fun AppIcon(drawable: Drawable?, size: androidx.compose.ui.unit.Dp = 40.dp) {
                 tint = MaterialTheme.colorScheme.outline
             )
         }
+    }
+}
+
+/**
+ * Animates directly to [target] over exact pixel distance with a critically-damped spring,
+ * avoiding Compose's built-in mid-flight teleport when jumping across multiple pager pages.
+ */
+private suspend fun PagerState.springAnimateToPage(
+    target: Int,
+    animationSpec: SpringSpec<Float> = AppMotion.pagerNavigation
+) {
+    if (pageCount == 0) return
+    val destination = target.coerceIn(0, pageCount - 1)
+    scroll(MutatePriority.UserInput) {
+        val pageSize = layoutInfo.pageSize + layoutInfo.pageSpacing
+        if (pageSize > 0) {
+            val distance = (destination - currentPage - currentPageOffsetFraction) * pageSize
+            var previousValue = 0f
+            animate(
+                initialValue = 0f,
+                targetValue = distance,
+                animationSpec = animationSpec
+            ) { currentValue, _ ->
+                previousValue += scrollBy(currentValue - previousValue)
+            }
+        }
+    }
+    if (pageCount > 0 && (currentPage != destination || currentPageOffsetFraction != 0f)) {
+        scrollToPage(destination)
     }
 }

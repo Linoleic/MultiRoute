@@ -3,6 +3,7 @@ package com.multiroute.theme
 import androidx.compose.animation.*
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.spring
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MotionScheme
@@ -51,6 +52,13 @@ internal object AppMotion {
 
     fun itemFade(): FiniteAnimationSpec<Float> = scheme.fastEffectsSpec()
     fun itemPlacement(): FiniteAnimationSpec<IntOffset> = scheme.defaultSpatialSpec()
+
+    /** Critically-damped physical spring used for main pager tab navigation and snap fling. */
+    val pagerNavigation: SpringSpec<Float> = spring(
+        dampingRatio = 32.31f / (2f * kotlin.math.sqrt(322.2f)),
+        stiffness = 322.2f,
+        visibilityThreshold = 0.5f
+    )
 
     val size: FiniteAnimationSpec<IntSize> = spring(
         dampingRatio = Spring.DampingRatioNoBouncy,
