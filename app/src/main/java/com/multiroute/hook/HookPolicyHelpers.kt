@@ -247,4 +247,56 @@ internal object HookPolicyHelpers {
             return hadCap || hadIface
         }
     }
+
+    /**
+     * Trailing-edge debounce scheduler with a maximum-wait ceiling so bursty link transitions
+     * (`onAvailable` -> `onLinkPropertiesChanged` -> `onCapabilitiesChanged(VALIDATED=true)`)
+     * coalesce into a single wakeup after the link settles without starving under continuous churn.
+     */
+    class TrailingDebounceScheduler(
+        private val debounceMs: Long = 1_800L,
+        private val maxWaitMs: Long = 4_500L,
+        private val nowMs: () -> Long,
+        private val schedule: (delayMs: Long, action: () -> Unit) -> Unit,
+        private val cancelPending: () -> Unit,
+        private val onFire: () -> Unit
+    ) {
+        private var firstPendingAtMs: Long? = null
+
+        @Synchronized
+        fun request() {
+            val now = nowMs()
+            val firstAt = firstPendingAtMs ?: now.also { firstPendingAtMs = it }
+            val elapsed = (now - firstAt).coerceAtLeast(0L)
+            val remainingMax = (maxWaitMs - elapsed).coerceAtLeast(0L)
+            val delay = minOf(debounceMs, remainingMax)
+            cancelPending()
+            if (delay == 0L) {
+                firstPendingAtMs = null
+                onFire()
+            } else {
+                schedule(delay) { fireIfPending() }
+            }
+        }
+
+        private fun fireIfPending() {
+            val shouldFire = synchronized(this) {
+                if (firstPendingAtMs == null) {
+                    false
+                } else {
+                    firstPendingAtMs = null
+                    true
+                }
+            }
+            if (shouldFire) {
+                onFire()
+            }
+        }
+
+        @Synchronized
+        fun cancel() {
+            firstPendingAtMs = null
+            cancelPending()
+        }
+    }
 }

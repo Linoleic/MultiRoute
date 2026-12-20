@@ -117,6 +117,22 @@ public final class CellularInventory {
         return result;
     }
 
+    static boolean hasUsableCellularLink(String iface, int linkAddressCount, boolean hasDefaultRoute) {
+        return iface != null && !iface.isEmpty() && linkAddressCount > 0 && hasDefaultRoute;
+    }
+
+    private static boolean hasDefaultRoute(android.net.LinkProperties lp) {
+        if (lp == null) return false;
+        java.util.List<android.net.RouteInfo> routes = lp.getRoutes();
+        if (routes == null) return false;
+        for (android.net.RouteInfo route : routes) {
+            if (route != null && route.isDefaultRoute()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     static boolean isCellularInternetNetworkForSub(
             android.net.ConnectivityManager cm,
             android.net.Network network,
@@ -125,7 +141,8 @@ public final class CellularInventory {
         try {
             android.net.NetworkCapabilities caps = cm.getNetworkCapabilities(network);
             android.net.LinkProperties lp = cm.getLinkProperties(network);
-            if (caps == null || lp == null || lp.getInterfaceName() == null ||
+            if (caps == null || lp == null ||
+                    !hasUsableCellularLink(lp.getInterfaceName(), lp.getLinkAddresses().size(), hasDefaultRoute(lp)) ||
                     !caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) ||
                     !caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
                 return false;
@@ -176,8 +193,14 @@ public final class CellularInventory {
             for (android.net.Network network : cm.getAllNetworks()) {
                 if (isCellularInternetNetworkForSub(cm, network, sub.getSubscriptionId())) {
                     android.net.LinkProperties lp = cm.getLinkProperties(network);
+                    android.net.NetworkCapabilities caps = cm.getNetworkCapabilities(network);
                     if (lp != null && lp.getInterfaceName() != null) {
-                        networks.put(new JSONObject().put("netId", network.toString()).put("iface", lp.getInterfaceName()));
+                        boolean validated = caps != null &&
+                                caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+                        networks.put(new JSONObject()
+                                .put("netId", network.toString())
+                                .put("iface", lp.getInterfaceName())
+                                .put("validated", validated));
                     }
                 }
             }

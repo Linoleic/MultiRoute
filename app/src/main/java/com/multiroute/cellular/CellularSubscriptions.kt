@@ -10,7 +10,15 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 
-data class CellularSubscription(val subId: Int, val slot: Int, val carrier: String, val key: String?, val isDefault: Boolean, val networks: Map<String, String>)
+data class CellularSubscription(
+    val subId: Int,
+    val slot: Int,
+    val carrier: String,
+    val key: String?,
+    val isDefault: Boolean,
+    val networks: Map<String, String>,
+    val validatedNetworks: Set<String> = emptySet()
+)
 
 internal fun List<CellularSubscription>.subscriptionForNetwork(netId: String, iface: String): CellularSubscription? =
     singleOrNull { it.networks[netId] == iface }
@@ -84,6 +92,14 @@ object CellularSubscriptions {
             val list = (0 until array.length()).map { index ->
                 val item = array.getJSONObject(index)
                 val networks = item.getJSONArray("networks")
+                val validatedNetworks = buildSet {
+                    for (networkIndex in 0 until networks.length()) {
+                        val network = networks.getJSONObject(networkIndex)
+                        if (network.optBoolean("validated", false)) {
+                            add(network.getString("iface"))
+                        }
+                    }
+                }
                 CellularSubscription(
                     subId = item.getInt("subId"),
                     slot = item.getInt("slot"),
@@ -93,7 +109,8 @@ object CellularSubscriptions {
                     networks = (0 until networks.length()).associate { networkIndex ->
                         val network = networks.getJSONObject(networkIndex)
                         network.getString("netId") to network.getString("iface")
-                    }
+                    },
+                    validatedNetworks = validatedNetworks
                 )
             }
             lastError = null

@@ -81,4 +81,12 @@ class CellularSubscriptionCacheTest {
         assertFalse(CellularInventory.isActiveTerrestrialSubscription(2, -1, false))
         assertFalse(CellularInventory.isActiveTerrestrialSubscription(2, 1, true))
     }
+
+    @Test fun usableCellularLinkRequiresInterfaceAddressAndDefaultRoute() {
+        assertTrue(CellularInventory.hasUsableCellularLink("rmnet_data1", 1, true))
+        assertFalse(CellularInventory.hasUsableCellularLink(null, 1, true))
+        assertFalse(CellularInventory.hasUsableCellularLink("", 1, true))
+        assertFalse(CellularInventory.hasUsableCellularLink("rmnet_data1", 0, true))
+        assertFalse(CellularInventory.hasUsableCellularLink("rmnet_data1", 1, false))
+    }
 }

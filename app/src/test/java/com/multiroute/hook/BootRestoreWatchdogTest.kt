@@ -80,6 +80,15 @@ class BootRestoreWatchdogTest {
         }
     }
 
+    @Test
+    fun postUnlockRetryDelaysAreNonEmptyAndAscending() {
+        val delays = BootRestoreWatchdog.POST_UNLOCK_RETRY_DELAYS_MS
+        assertTrue(delays.isNotEmpty())
+        for (i in 1 until delays.size) {
+            assertTrue("Expected ascending retry delays", delays[i] > delays[i - 1])
+        }
+    }
+
     private fun extractCallArguments(source: String, prefix: String): List<String> {
         val calls = mutableListOf<String>()
         var searchFrom = 0

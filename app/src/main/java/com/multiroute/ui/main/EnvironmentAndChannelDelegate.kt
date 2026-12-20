@@ -144,9 +144,16 @@ internal class EnvironmentAndChannelDelegate(
 
     fun registerNetworkCallbacks() {
         try {
-            val request = NetworkRequest.Builder().build()
+            val request = NetworkRequest.Builder()
+                .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)
+                .build()
             connectivityManager?.registerNetworkCallback(request, networkCallback)
-        } catch (_: Exception) {}
+        } catch (_: Exception) {
+            try {
+                val request = NetworkRequest.Builder().build()
+                connectivityManager?.registerNetworkCallback(request, networkCallback)
+            } catch (_: Exception) {}
+        }
 
         try {
             val vpnRequest = NetworkRequest.Builder()

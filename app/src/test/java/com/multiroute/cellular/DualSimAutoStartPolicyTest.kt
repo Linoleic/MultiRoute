@@ -55,19 +55,28 @@ class DualSimAutoStartPolicyTest {
 
     @Test
     fun retrySchedulesFollowExactBackoffAndBounds() {
-        val expectedRefresh = listOf(3_000L, 5_000L, 10_000L, 20_000L, 30_000L)
+        val expectedRefresh = listOf(3_000L, 5_000L, 10_000L, 20_000L, 30_000L, 60_000L)
         expectedRefresh.forEachIndexed { index, delay ->
             assertEquals(delay, DualSimRetryPolicy.refreshRetryDelayMs(index))
         }
         assertNull(DualSimRetryPolicy.refreshRetryDelayMs(-1))
         assertNull(DualSimRetryPolicy.refreshRetryDelayMs(expectedRefresh.size))
 
-        val expectedRearm = listOf(10_000L, 15_000L, 25_000L, 40_000L, 60_000L)
+        val expectedRearm = listOf(10_000L, 15_000L, 25_000L, 40_000L, 60_000L, 90_000L, 120_000L)
         expectedRearm.forEachIndexed { index, delay ->
             assertEquals(delay, DualSimRetryPolicy.rearmDelayMs(index))
         }
         assertNull(DualSimRetryPolicy.rearmDelayMs(-1))
         assertNull(DualSimRetryPolicy.rearmDelayMs(expectedRearm.size))
+    }
+
+    @Test
+    fun rearmTeardownDelayOnlyAppliesWhenReplacingExistingCallbacks() {
+        assertEquals(1_200L, DualSimRetryPolicy.REARM_TEARDOWN_SETTLE_MS)
+        assertTrue(DualSimRetryPolicy.shouldDelayRearmSubmission(forceRearm = true, hadPreviousCallbacks = true))
+        assertFalse(DualSimRetryPolicy.shouldDelayRearmSubmission(forceRearm = true, hadPreviousCallbacks = false))
+        assertFalse(DualSimRetryPolicy.shouldDelayRearmSubmission(forceRearm = false, hadPreviousCallbacks = true))
+        assertFalse(DualSimRetryPolicy.shouldDelayRearmSubmission(forceRearm = false, hadPreviousCallbacks = false))
     }
 
     @Test

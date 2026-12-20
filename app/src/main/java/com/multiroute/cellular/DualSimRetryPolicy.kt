@@ -4,6 +4,7 @@ package com.multiroute.cellular
 internal object DualSimRetryPolicy {
     const val CARRIER_CONFIG_DEBOUNCE_MS = 1_500L
     const val DDS_HANDOVER_CHECK_DELAY_MS = 4_000L
+    const val REARM_TEARDOWN_SETTLE_MS = 1_200L
     const val UI_RECOVERY_COOLDOWN_MS = 30_000L
     const val MAX_UI_RECOVERY_ATTEMPTS = 2
 
@@ -13,14 +14,17 @@ internal object DualSimRetryPolicy {
         SCHEDULE_REARM
     }
 
-    private val REFRESH_RETRY_DELAYS_MS = longArrayOf(3_000L, 5_000L, 10_000L, 20_000L, 30_000L)
-    private val REARM_DELAYS_MS = longArrayOf(10_000L, 15_000L, 25_000L, 40_000L, 60_000L)
+    private val REFRESH_RETRY_DELAYS_MS = longArrayOf(3_000L, 5_000L, 10_000L, 20_000L, 30_000L, 60_000L)
+    private val REARM_DELAYS_MS = longArrayOf(10_000L, 15_000L, 25_000L, 40_000L, 60_000L, 90_000L, 120_000L)
 
     fun refreshRetryDelayMs(attempt: Int): Long? =
         if (attempt in REFRESH_RETRY_DELAYS_MS.indices) REFRESH_RETRY_DELAYS_MS[attempt] else null
 
     fun rearmDelayMs(attempt: Int): Long? =
         if (attempt in REARM_DELAYS_MS.indices) REARM_DELAYS_MS[attempt] else null
+
+    fun shouldDelayRearmSubmission(forceRearm: Boolean, hadPreviousCallbacks: Boolean): Boolean =
+        forceRearm && hadPreviousCallbacks
 
     fun shouldReactToCarrierConfig(
         secondarySubId: Int,

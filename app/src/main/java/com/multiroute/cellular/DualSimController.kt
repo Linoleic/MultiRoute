@@ -15,6 +15,7 @@ import kotlinx.coroutines.withContext
 object DualSimController {
     private const val ENTRY = "com.multiroute.cellular.DualSimDaemon"
     private val mutex = Mutex()
+    private val autoStartMutex = Mutex()
     private val uiRecoveryGate = RunningDaemonRecoveryGate(SystemClock::elapsedRealtime)
     private val linePattern = Regex("^\\s*(\\d+)\\s+\\S*app_process(?:32|64)?\\s+/system/bin\\s+$ENTRY\\s+([12])\\s*$")
 
@@ -74,54 +75,58 @@ object DualSimController {
     suspend fun autoStartIfEnabled(
         context: Context,
         maxAttempts: Int = 4,
-        retryDelayMs: Long = 1500L
+        retryDelayMs: Long = 1500L,
+        waitForNetworkPolls: Int = 3,
+        waitPollDelayMs: Long = 1500L
     ): Boolean = withContext(Dispatchers.IO) {
-        if (!RouteConfigProvider.isSecondaryCellularAutoStartEnabled(context)) return@withContext false
-        if (!SuHelper.isRootAvailable()) return@withContext false
+        autoStartMutex.withLock {
+            if (!RouteConfigProvider.isSecondaryCellularAutoStartEnabled(context)) return@withLock false
+            if (!SuHelper.isRootAvailable()) return@withLock false
 
-        val currentMode = status()
-        if (currentMode in 1..2) {
-            CellularSubscriptions.invalidate()
-            val subs = CellularSubscriptions.read(context)
-            if (!shouldRearmRunningDaemon(autoStartEnabled = true, currentMode = currentMode, subscriptions = subs)) {
-                return@withContext false
-            }
-            val rearmed = rearm(context)
-            if (rearmed) {
-                waitForSecondaryNetwork(context)
-            }
-            return@withContext rearmed
-        }
-
-        val preferredMode = sanitizePreferredMode(RouteConfigProvider.getSecondaryCellularPreferredMode(context))
-        for (attempt in 0 until maxAttempts) {
-            val runningMode = status()
-            if (runningMode != 0) {
+            val currentMode = status()
+            if (currentMode in 1..2) {
                 CellularSubscriptions.invalidate()
                 val subs = CellularSubscriptions.read(context)
-                if (!shouldRearmRunningDaemon(autoStartEnabled = true, currentMode = runningMode, subscriptions = subs)) {
-                    return@withContext false
+                if (!shouldRearmRunningDaemon(autoStartEnabled = true, currentMode = currentMode, subscriptions = subs)) {
+                    return@withLock false
                 }
                 val rearmed = rearm(context)
                 if (rearmed) {
-                    waitForSecondaryNetwork(context)
+                    waitForSecondaryNetwork(context, maxPolls = waitForNetworkPolls, pollDelayMs = waitPollDelayMs)
                 }
-                return@withContext rearmed
+                return@withLock rearmed
             }
-            CellularSubscriptions.invalidate()
-            val subs = CellularSubscriptions.read(context)
-            if (shouldAutoStart(autoStartEnabled = true, currentMode = 0, subscriptions = subs)) {
-                val started = select(context, preferredMode)
-                if (started) {
-                    waitForSecondaryNetwork(context)
+
+            val preferredMode = sanitizePreferredMode(RouteConfigProvider.getSecondaryCellularPreferredMode(context))
+            for (attempt in 0 until maxAttempts) {
+                val runningMode = status()
+                if (runningMode != 0) {
+                    CellularSubscriptions.invalidate()
+                    val subs = CellularSubscriptions.read(context)
+                    if (!shouldRearmRunningDaemon(autoStartEnabled = true, currentMode = runningMode, subscriptions = subs)) {
+                        return@withLock false
+                    }
+                    val rearmed = rearm(context)
+                    if (rearmed) {
+                        waitForSecondaryNetwork(context, maxPolls = waitForNetworkPolls, pollDelayMs = waitPollDelayMs)
+                    }
+                    return@withLock rearmed
                 }
-                return@withContext started
+                CellularSubscriptions.invalidate()
+                val subs = CellularSubscriptions.read(context)
+                if (shouldAutoStart(autoStartEnabled = true, currentMode = 0, subscriptions = subs)) {
+                    val started = select(context, preferredMode)
+                    if (started) {
+                        waitForSecondaryNetwork(context, maxPolls = waitForNetworkPolls, pollDelayMs = waitPollDelayMs)
+                    }
+                    return@withLock started
+                }
+                if (attempt + 1 < maxAttempts) {
+                    delay(retryDelayMs)
+                }
             }
-            if (attempt + 1 < maxAttempts) {
-                delay(retryDelayMs)
-            }
+            false
         }
-        false
     }
 
     suspend fun recoverRunningDaemonIfOffline(

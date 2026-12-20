@@ -275,6 +275,79 @@ class HookPolicyHelpersTest {
         assertTrue(tracker.onLinkProperties(100, "wlan1"))
     }
 
+    @Test
+    fun trailingDebounceSchedulerCoalescesBurstAndRespectsMaxWaitAndCancel() {
+        var now = 0L
+        var scheduledDelay: Long? = null
+        var scheduledAction: (() -> Unit)? = null
+        var firedCount = 0
+        var cancelCount = 0
+
+        val scheduler = HookPolicyHelpers.TrailingDebounceScheduler(
+            debounceMs = 1_800L,
+            maxWaitMs = 4_500L,
+            nowMs = { now },
+            schedule = { delay, action ->
+                scheduledDelay = delay
+                scheduledAction = action
+            },
+            cancelPending = {
+                cancelCount++
+                scheduledAction = null
+                scheduledDelay = null
+            },
+            onFire = { firedCount++ }
+        )
+
+        // Burst: onAvailable (T=0) -> onLinkProperties (T=100) -> onCapabilities(VALIDATED) (T=1200)
+        scheduler.request()
+        assertEquals(1_800L, scheduledDelay)
+        assertEquals(0, firedCount)
+
+        now = 100L
+        scheduler.request()
+        assertEquals(1_800L, scheduledDelay)
+        assertEquals(0, firedCount)
+
+        now = 1_200L
+        scheduler.request()
+        assertEquals(1_800L, scheduledDelay)
+        assertEquals(0, firedCount)
+
+        // Scheduled task fires once at T=3000 (1200 + 1800)
+        now = 3_000L
+        val pending = scheduledAction
+        pending?.invoke()
+        assertEquals(1, firedCount)
+        // Stale double-invoke must be ignored
+        pending?.invoke()
+        assertEquals(1, firedCount)
+
+        // Continuous churn beyond maxWaitMs (4500ms) forces immediate fire without starvation
+        now = 10_000L
+        scheduler.request()
+        assertEquals(1_800L, scheduledDelay)
+        now = 11_700L
+        scheduler.request()
+        assertEquals(1_800L, scheduledDelay)
+        now = 13_400L
+        scheduler.request()
+        assertEquals(1_100L, scheduledDelay)
+        now = 14_500L
+        scheduler.request()
+        assertEquals(2, firedCount)
+
+        // Cancel clears pending task
+        now = 20_000L
+        scheduler.request()
+        val cancelledTask = scheduledAction
+        scheduler.cancel()
+        assertNull(scheduledAction)
+        cancelledTask?.invoke()
+        assertEquals(2, firedCount)
+        assertTrue(cancelCount > 0)
+    }
+
     private class Vpn
 
     private class StubVpnManagerService {

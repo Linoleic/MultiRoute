@@ -3,6 +3,7 @@ package com.multiroute.receiver
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
 import android.util.Log
 import com.multiroute.adb.AdbTriggerSource
 import com.multiroute.adb.WirelessAdbController
@@ -15,11 +16,63 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 
 /**
- * BroadcastReceiver triggered upon device boot, app upgrade, unlock, Wi-Fi transition, or module
- * recovery signal. Restores Linux kernel policy routing rules and coordinates wireless ADB triggers
- * without relying on OEM-throttled JobScheduler jobs.
+ * Coalesces overlapping boot/unlock/link-change restore broadcasts so `goAsync()` never queues
+ * behind an in-flight restore and duplicate full-boot broadcasts downgrade to a fast link resync.
+ */
+internal class BootRestoreCoordinator(
+    private val nowMs: () -> Long,
+    private val minFullRestoreIntervalMs: Long = 3_000L
+) {
+    enum class RestoreKind { FULL_BOOT, LINK_RESYNC }
+
+    private val mutex = Mutex()
+
+    @Volatile
+    private var pendingLinkResync = false
+
+    private var lastFullRestoreCompletedAtMs: Long? = null
+
+    suspend fun runCoalesced(
+        kind: RestoreKind,
+        runFull: suspend () -> Unit,
+        runLinkResync: suspend () -> Unit
+    ): Boolean {
+        if (!mutex.tryLock()) {
+            pendingLinkResync = true
+            return false
+        }
+        try {
+            when (kind) {
+                RestoreKind.FULL_BOOT -> {
+                    val lastCompleted = lastFullRestoreCompletedAtMs
+                    if (lastCompleted != null && nowMs() - lastCompleted < minFullRestoreIntervalMs) {
+                        runLinkResync()
+                    } else {
+                        runFull()
+                        lastFullRestoreCompletedAtMs = nowMs()
+                    }
+                }
+                RestoreKind.LINK_RESYNC -> runLinkResync()
+            }
+
+            if (pendingLinkResync) {
+                pendingLinkResync = false
+                runLinkResync()
+            }
+            return true
+        } finally {
+            mutex.unlock()
+        }
+    }
+}
+
+/**
+ * BroadcastReceiver triggered upon device boot, app upgrade, unlock, Wi-Fi transition, link
+ * settlement, or module recovery signal. Restores Linux kernel policy routing rules and coordinates
+ * wireless ADB triggers without relying on OEM-throttled JobScheduler jobs.
  */
 class BootCompletedReceiver : BroadcastReceiver() {
 
@@ -68,63 +121,89 @@ class BootCompletedReceiver : BroadcastReceiver() {
                     return@launch
                 }
 
-                // Only non-Wi-Fi wakeups (boot/upgrade/unlock) need to push current trigger config
-                // back to system_server; Wi-Fi wakeups originate from system_server itself and
-                // echoing ACTION_ADB_TRIGGER_CHANGED there would risk churning trigger state.
-                WirelessAdbController.publishTriggerSync(appContext)
-                runCatching { SuHelper.syncMultiVpnConfig(appContext) }
-                runCatching { SuHelper.syncVpnHideConfig(appContext) }
+                val runLinkResync: suspend () -> Unit = {
+                    val success = SuHelper.syncAllRouteRules(appContext)
+                    Log.i(TAG, "Link-changed route resync completed. Result: $success")
+                    TileRefreshHelper.requestRoutingTileUpdate(appContext)
+                }
 
-                coroutineScope {
-                    val routesDeferred = async {
-                        val success = SuHelper.syncAllRouteRules(appContext)
-                        Log.i(TAG, "Boot route rules sync completed. Result: $success")
-                        success
+                if (reason == REASON_LINK_CHANGED) {
+                    val ran = coordinator.runCoalesced(
+                        kind = BootRestoreCoordinator.RestoreKind.LINK_RESYNC,
+                        runFull = {},
+                        runLinkResync = runLinkResync
+                    )
+                    if (!ran) {
+                        Log.i(TAG, "Link-changed resync coalesced into in-flight restore")
                     }
-                    val adbDeferred = if (!routesOnly) {
-                        async {
-                            val trigger = if (reason == REASON_USER_UNLOCKED) {
-                                AdbTriggerSource.UNLOCK
-                            } else {
-                                AdbTriggerSource.BOOT
+                    return@launch
+                }
+
+                val runFull: suspend () -> Unit = {
+                    // Only non-Wi-Fi wakeups (boot/upgrade/unlock) need to push current trigger config
+                    // back to system_server; Wi-Fi wakeups originate from system_server itself and
+                    // echoing ACTION_ADB_TRIGGER_CHANGED there would risk churning trigger state.
+                    WirelessAdbController.publishTriggerSync(appContext)
+                    runCatching { SuHelper.syncMultiVpnConfig(appContext) }
+                    runCatching { SuHelper.syncVpnHideConfig(appContext) }
+
+                    if (!routesOnly) {
+                        coroutineScope {
+                            val simDeferred = async {
+                                runCatching {
+                                    DualSimController.autoStartIfEnabled(
+                                        appContext,
+                                        maxAttempts = 2,
+                                        retryDelayMs = 1000L,
+                                        waitForNetworkPolls = 2,
+                                        waitPollDelayMs = 1200L
+                                    )
+                                }.onFailure {
+                                    Log.w(TAG, "Secondary cellular boot auto-start failed: ${it.message}", it)
+                                }.getOrDefault(false)
                             }
-                            val adbResult = WirelessAdbController.handleTrigger(appContext, trigger)
-                            Log.i(TAG, "Wireless ADB trigger ($trigger) completed. Result: $adbResult")
-                            adbResult
+                            val adbDeferred = async {
+                                val trigger = if (reason == REASON_USER_UNLOCKED) {
+                                    AdbTriggerSource.UNLOCK
+                                } else {
+                                    AdbTriggerSource.BOOT
+                                }
+                                val adbResult = WirelessAdbController.handleTrigger(appContext, trigger)
+                                Log.i(TAG, "Wireless ADB trigger ($trigger) completed. Result: $adbResult")
+                                adbResult
+                            }
+                            simDeferred.await()
+                            adbDeferred.await()
                         }
-                    } else null
-
-                    routesDeferred.await()
-                    adbDeferred?.await()
-                }
-
-                runCatching {
-                    com.multiroute.hotspot.HotspotPolicyReconciler.reconcileFromBackground(appContext, force = true)
-                }.onFailure {
-                    Log.w(TAG, "Hotspot boot reconciliation failed: ${it.message}")
-                }
-
-                if (!routesOnly) {
-                    val simAutoStarted = runCatching {
-                        DualSimController.autoStartIfEnabled(appContext)
-                    }.onFailure {
-                        Log.w(TAG, "Secondary cellular boot auto-start failed: ${it.message}", it)
-                    }.getOrDefault(false)
-                    if (simAutoStarted) {
-                        delay(300L)
-                        val resynced = SuHelper.syncAllRouteRules(appContext)
-                        Log.i(TAG, "Post secondary-SIM boot route resync completed. Result: $resynced")
                     }
+
+                    val success = SuHelper.syncAllRouteRules(appContext)
+                    Log.i(TAG, "Boot route rules sync completed. Result: $success")
+
+                    runCatching {
+                        com.multiroute.hotspot.HotspotPolicyReconciler.reconcileFromBackground(appContext, force = true)
+                    }.onFailure {
+                        Log.w(TAG, "Hotspot boot reconciliation failed: ${it.message}")
+                    }
+
+                    if (!routesOnly &&
+                        !com.multiroute.data.RouteConfigProvider.isDualWifiDisabled(appContext) &&
+                        com.multiroute.data.RouteConfigProvider.isDualWifiAutoReconnectEnabled(appContext)
+                    ) {
+                        com.multiroute.wifi.DualWifiManager.autoReconnectSecondary(appContext)
+                    }
+                    TileRefreshHelper.requestAllTilesUpdate(appContext)
+                    com.multiroute.service.TrafficSnapshotScheduler.syncSchedule(appContext)
                 }
 
-                if (!routesOnly &&
-                    !com.multiroute.data.RouteConfigProvider.isDualWifiDisabled(appContext) &&
-                    com.multiroute.data.RouteConfigProvider.isDualWifiAutoReconnectEnabled(appContext)
-                ) {
-                    com.multiroute.wifi.DualWifiManager.autoReconnectSecondary(appContext)
+                val ran = coordinator.runCoalesced(
+                    kind = BootRestoreCoordinator.RestoreKind.FULL_BOOT,
+                    runFull = runFull,
+                    runLinkResync = runLinkResync
+                )
+                if (!ran) {
+                    Log.i(TAG, "Restore broadcast coalesced into in-flight restore")
                 }
-                TileRefreshHelper.requestAllTilesUpdate(appContext)
-                com.multiroute.service.TrafficSnapshotScheduler.syncSchedule(appContext)
             } catch (t: Throwable) {
                 Log.e(TAG, "Failed during boot/trigger restoration: ${t.message}", t)
             } finally {
@@ -135,11 +214,13 @@ class BootCompletedReceiver : BroadcastReceiver() {
 
     companion object {
         private const val TAG = "MultiRoute-BootReceiver"
+        private val coordinator = BootRestoreCoordinator(nowMs = SystemClock::elapsedRealtime)
         const val ACTION_RESTORE_RULES = "com.multiroute.ACTION_RESTORE_RULES"
         const val EXTRA_RESTORE_REASON = "restore_reason"
         const val REASON_BOOT = "boot"
         const val REASON_USER_UNLOCKED = "user_unlocked"
         const val REASON_WIFI_CONNECTED = "wifi_connected"
         const val REASON_TETHERING_CHANGED = "tethering_changed"
+        const val REASON_LINK_CHANGED = "link_changed"
     }
 }

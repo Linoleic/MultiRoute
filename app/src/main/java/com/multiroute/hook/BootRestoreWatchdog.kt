@@ -69,6 +69,10 @@ internal class BootRestoreWatchdog(
         private const val REASON_USER_UNLOCKED = "user_unlocked"
         private const val REASON_WIFI_CONNECTED = "wifi_connected"
         private const val REASON_TETHERING_CHANGED = "tethering_changed"
+        private const val REASON_LINK_CHANGED = "link_changed"
+        private const val LINK_CHANGE_DEBOUNCE_MS = 1_800L
+        private const val LINK_CHANGE_MAX_WAIT_MS = 4_500L
+        internal val POST_UNLOCK_RETRY_DELAYS_MS = longArrayOf(15_000L, 45_000L, 120_000L)
         private const val ACTION_TETHER_STATE_CHANGED = "android.net.conn.TETHER_STATE_CHANGED"
         private const val ACTION_WIFI_AP_STATE_CHANGED = "android.net.wifi.WIFI_AP_STATE_CHANGED"
 
@@ -92,6 +96,7 @@ internal class BootRestoreWatchdog(
     private val keepAliveReceiverRegistered = AtomicBoolean(false)
     private val userUnlockedReceiverRegistered = AtomicBoolean(false)
     private val tetheringReceiverRegistered = AtomicBoolean(false)
+    private val postUnlockSequenceStarted = AtomicBoolean(false)
 
     @Volatile
     private var linkCallbackRegistered = false
@@ -101,7 +106,7 @@ internal class BootRestoreWatchdog(
     private var wifiAdbCallbackRegistered = false
 
     @Volatile
-    private var lastScenarioWakeAt = 0L
+    private var pendingLinkWakeTask: Runnable? = null
     @Volatile
     private var lastTetheringWakeAt = 0L
     @Volatile
@@ -118,6 +123,62 @@ internal class BootRestoreWatchdog(
             start()
         }
         Handler(thread.looper)
+    }
+
+    private val linkWakeDebouncer = HookPolicyHelpers.TrailingDebounceScheduler(
+        debounceMs = LINK_CHANGE_DEBOUNCE_MS,
+        maxWaitMs = LINK_CHANGE_MAX_WAIT_MS,
+        nowMs = SystemClock::elapsedRealtime,
+        schedule = { delayMs, action ->
+            val task = Runnable { action() }
+            pendingLinkWakeTask = task
+            callbackHandler.postDelayed(task, delayMs)
+        },
+        cancelPending = {
+            pendingLinkWakeTask?.let { callbackHandler.removeCallbacks(it) }
+            pendingLinkWakeTask = null
+        },
+        onFire = {
+            if (hasScenarioPlans() && isUserUnlocked()) {
+                xposed.log(Log.INFO, HOOK_TAG, "[Scenario] Link settled and reactive targets exist; waking app for route resync")
+                dispatchRestoreBroadcast(routesOnly = true, reason = REASON_LINK_CHANGED)
+            }
+        }
+    )
+
+    private fun isUserUnlocked(): Boolean = runCatching {
+        SystemServerEnv.systemContext()?.getSystemService(UserManager::class.java)?.isUserUnlocked == true
+    }.getOrDefault(false)
+
+    private fun ensureWatchdogRegistrations() {
+        registerKeepAliveReceiver()
+        registerUserUnlockedReceiver()
+        registerTetheringReceiver()
+        registerLinkChangeCallback()
+        registerWifiAdbCallback()
+        registerVpnChangeCallback()
+    }
+
+    private fun startPostUnlockRestoreSequence(initialReason: String) {
+        if (!postUnlockSequenceStarted.compareAndSet(false, true)) return
+        Thread {
+            try {
+                ensureWatchdogRegistrations()
+                dispatchRestoreBroadcast(routesOnly = false, reason = initialReason)
+                for (delayMs in POST_UNLOCK_RETRY_DELAYS_MS) {
+                    Thread.sleep(delayMs)
+                    xposed.log(Log.INFO, HOOK_TAG, "[BootRestore] Retrying post-unlock restore broadcast (+${delayMs / 1000}s).")
+                    ensureWatchdogRegistrations()
+                    dispatchRestoreBroadcast(routesOnly = false, reason = REASON_BOOT)
+                }
+            } catch (t: Throwable) {
+                xposed.log(Log.WARN, HOOK_TAG, "[BootRestore] Post-unlock restore sequence error: ${t.message}")
+            }
+        }.apply {
+            isDaemon = true
+            name = "MultiRoute-PostUnlockRestore"
+            start()
+        }
     }
 
     private fun registerBackgroundReceiver(
@@ -174,31 +235,31 @@ internal class BootRestoreWatchdog(
 
                 // ActivityManager only exists after boot completes, and registering the keep-alive
                 // receiver needs it - registering earlier fails with a null ActivityManager.
-                registerKeepAliveReceiver()
-                registerUserUnlockedReceiver()
-                registerTetheringReceiver()
+                ensureWatchdogRegistrations()
 
-                // The app's own NetworkCallback only runs while its process is alive; from here on the
-                // module watches link changes itself and wakes the app when a scenario plan is stored.
-                registerLinkChangeCallback()
-                registerWifiAdbCallback()
-                registerVpnChangeCallback()
-
-                dispatchRestoreBroadcast()
-
-                // Retries, spread out: the first wake-up can still race with app/AMS startup, and the
-                // interface set keeps settling. A late secondary Wi-Fi or cellular link is covered by the
-                // later attempts.
-                for (delayMs in longArrayOf(15_000L, 60_000L, 180_000L)) {
-                    Thread.sleep(delayMs)
-                    xposed.log(Log.INFO, HOOK_TAG, "[BootRestore] Retrying restore broadcast (+${delayMs / 1000}s).")
-                    registerKeepAliveReceiver()
-                    registerUserUnlockedReceiver()
-                    registerTetheringReceiver()
-                    registerLinkChangeCallback()
-                    registerWifiAdbCallback()
-                    registerVpnChangeCallback()
-                    dispatchRestoreBroadcast()
+                if (isUserUnlocked()) {
+                    startPostUnlockRestoreSequence(REASON_BOOT)
+                } else {
+                    xposed.log(
+                        Log.INFO,
+                        HOOK_TAG,
+                        "[BootRestore] Device locked (Direct Boot); deferring restore sequence until ACTION_USER_UNLOCKED"
+                    )
+                    // Retry registrations while waiting for unlock in case ActivityManager or
+                    // ConnectivityManager wasn't ready on the first attempt.
+                    var attempts = 0
+                    while (attempts < 6 &&
+                        (!userUnlockedReceiverRegistered.get() || !linkCallbackRegistered) &&
+                        !postUnlockSequenceStarted.get()
+                    ) {
+                        Thread.sleep(5_000L)
+                        attempts++
+                        ensureWatchdogRegistrations()
+                        if (isUserUnlocked()) {
+                            startPostUnlockRestoreSequence(REASON_BOOT)
+                            break
+                        }
+                    }
                 }
             } catch (t: Throwable) {
                 xposed.log(Log.WARN, HOOK_TAG, "[BootRestore] Watchdog encountered error: ${t.message}")
@@ -330,9 +391,11 @@ internal class BootRestoreWatchdog(
                     runReceiverSafely("[AdbTrigger]", ::logReceiverFailure) {
                         if (intent?.action != Intent.ACTION_USER_UNLOCKED) return@runReceiverSafely
                         refreshAdbConfigFromRemotePrefs()
-                        if (!adbTriggerConfig.isInitialized() || adbTriggerConfig.snapshot().shouldWakeOnUnlock()) {
-                            xposed.log(Log.INFO, HOOK_TAG, "[AdbTrigger] Device unlocked; waking app to check wireless ADB")
-                            dispatchRestoreBroadcast(reason = REASON_USER_UNLOCKED)
+                        xposed.log(Log.INFO, HOOK_TAG, "[BootRestore] Device unlocked; triggering post-unlock restore")
+                        if (!postUnlockSequenceStarted.get()) {
+                            startPostUnlockRestoreSequence(REASON_USER_UNLOCKED)
+                        } else {
+                            dispatchRestoreBroadcast(routesOnly = false, reason = REASON_USER_UNLOCKED)
                         }
                     }
                 }
@@ -664,12 +727,8 @@ internal class BootRestoreWatchdog(
         // Network identities can change without a UID or subscription change, including without plans.
         onRefreshCellularDefaults()
         onRefreshVpnUids()
-        val now = System.currentTimeMillis()
-        if (now - lastScenarioWakeAt < 3000L) return
-        lastScenarioWakeAt = now
-        if (!hasScenarioPlans()) return
-        xposed.log(Log.INFO, HOOK_TAG, "[Scenario] Link changed and plans exist; waking the app to re-evaluate")
-        dispatchRestoreBroadcast()
+        if (!hasScenarioPlans() || !isUserUnlocked()) return
+        linkWakeDebouncer.request()
     }
 
     /**
