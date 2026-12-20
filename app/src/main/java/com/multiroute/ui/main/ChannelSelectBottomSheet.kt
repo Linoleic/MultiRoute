@@ -223,9 +223,10 @@ internal fun ChannelSelectBottomSheet(
                     checked = ipv6Disabled,
                     enabled = ipv6ControlEnabled,
                     onCheckedChange = { onToggleIpv6Disabled() },
-                    icon = R.drawable.ic_symbol_cloud_off,
+                    icon = R.drawable.ic_symbol_block,
                     index = 0,
                     count = 1,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                     modifier = Modifier.padding(top = 12.dp)
                 )
             }

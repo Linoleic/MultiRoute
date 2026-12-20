@@ -296,7 +296,7 @@ internal fun AppearanceSettingsPanel(uiState: MainUiState, viewModel: MainScreen
                 "dark" to stringResource(com.multiroute.R.string.settings_theme_dark)
             ),
             selected = themeMode,
-            icon = R.drawable.ic_symbol_tune,
+            icon = R.drawable.ic_symbol_contrast,
             index = 0,
             count = 4,
             segmented = true,
@@ -321,7 +321,7 @@ internal fun AppearanceSettingsPanel(uiState: MainUiState, viewModel: MainScreen
         SegmentedSwitchItem(
             title = stringResource(com.multiroute.R.string.settings_predictive_back),
             checked = com.multiroute.theme.ThemeSettings.predictiveBack,
-            icon = R.drawable.ic_symbol_arrow_back,
+            icon = R.drawable.ic_symbol_swipe_right,
             index = 2,
             count = 4,
             onCheckedChange = {
@@ -338,7 +338,7 @@ internal fun AppearanceSettingsPanel(uiState: MainUiState, viewModel: MainScreen
                 "en" to stringResource(com.multiroute.R.string.settings_language_en)
             ),
             selected = language,
-            icon = R.drawable.ic_symbol_language,
+            icon = R.drawable.ic_symbol_translate,
             index = 3,
             count = 4,
             segmented = true,
@@ -402,7 +402,7 @@ internal fun NetworkSettingsPanel(uiState: MainUiState, viewModel: MainScreenVie
                 title = stringResource(com.multiroute.R.string.routing_pause_global_title),
                 summary = stringResource(com.multiroute.R.string.routing_pause_global_hint),
                 checked = uiState.routingPaused,
-                icon = R.drawable.ic_symbol_pause,
+                icon = R.drawable.ic_symbol_pause_circle,
                 destructive = true,
                 index = 0,
                 count = 3,
@@ -441,7 +441,7 @@ internal fun NetworkSettingsPanel(uiState: MainUiState, viewModel: MainScreenVie
                 title = stringResource(com.multiroute.R.string.settings_auto_failover),
                 summary = stringResource(com.multiroute.R.string.settings_auto_failover_desc),
                 checked = uiState.isAutoFailoverEnabled,
-                icon = R.drawable.ic_symbol_sync,
+                icon = R.drawable.ic_symbol_alt_route,
                 index = 2,
                 count = 3,
                 onCheckedChange = { viewModel.toggleAutoFailover() }
@@ -467,7 +467,7 @@ internal fun NetworkSettingsPanel(uiState: MainUiState, viewModel: MainScreenVie
                         index = layout.holdOffIndex ?: 0,
                         count = layout.count
                     ).shape,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -481,9 +481,9 @@ internal fun NetworkSettingsPanel(uiState: MainUiState, viewModel: MainScreenVie
                             horizontalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
                             Icon(
-                                painter = painterResource(R.drawable.ic_symbol_hourglass_empty),
+                                painter = painterResource(R.drawable.ic_symbol_timer),
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(22.dp)
                             )
                             Column(
@@ -1441,13 +1441,14 @@ private fun CaptivePortalSettingRow(
     SegmentedListItem(
         onClick = { showCaptivePortalDialog = true },
         enabled = uiState.isRootGranted,
+        verticalAlignment = Alignment.CenterVertically,
         shapes = ListItemDefaults.segmentedShapes(index = index, count = count),
-        colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
         leadingContent = {
             Icon(
-                painter = painterResource(R.drawable.ic_symbol_network_check),
+                painter = painterResource(R.drawable.ic_symbol_captive_portal),
                 contentDescription = null,
-                tint = if (uiState.isRootGranted) MaterialTheme.colorScheme.primary
+                tint = if (uiState.isRootGranted) MaterialTheme.colorScheme.onSurfaceVariant
                 else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
                 modifier = Modifier.size(22.dp)
             )
@@ -1458,28 +1459,22 @@ private fun CaptivePortalSettingRow(
                 style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium)
             )
         },
-        supportingContent = {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        supportingContent = if (effectiveCpUrl.isNotBlank()) {
+            {
                 Text(
-                    text = cpSummaryText,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary
+                    text = effectiveCpUrl,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                if (effectiveCpUrl.isNotBlank()) {
-                    Text(
-                        text = effectiveCpUrl,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
             }
+        } else {
+            null
         },
         trailingContent = {
-            Icon(
-                painter = painterResource(R.drawable.ic_symbol_chevron_right),
-                contentDescription = null,
-                modifier = Modifier.size(20.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            Text(
+                text = cpSummaryText,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary
             )
         }
     )

@@ -61,16 +61,14 @@ fun ExpressiveSwitch(
         modifier = modifier,
         enabled = enabled,
         colors = colors,
-        thumbContent = if (checked) {
-            {
-                Icon(
-                    painter = painterResource(R.drawable.ic_symbol_check),
-                    contentDescription = null,
-                    modifier = Modifier.size(SwitchDefaults.IconSize)
-                )
-            }
-        } else {
-            null
+        thumbContent = {
+            Icon(
+                painter = painterResource(
+                    if (checked) R.drawable.ic_symbol_check else R.drawable.ic_symbol_close
+                ),
+                contentDescription = null,
+                modifier = Modifier.size(SwitchDefaults.IconSize)
+            )
         }
     )
 }
@@ -89,14 +87,13 @@ fun SegmentedSwitchItem(
     destructive: Boolean = false,
     index: Int = 0,
     count: Int = 1,
-    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainer,
     supportingExtra: (@Composable () -> Unit)? = null
 ) {
     val iconTint by animateColorAsState(
         targetValue = when {
             !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
             destructive && checked -> MaterialTheme.colorScheme.error
-            checked -> MaterialTheme.colorScheme.primary
             else -> MaterialTheme.colorScheme.onSurfaceVariant
         },
         animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
@@ -109,6 +106,7 @@ fun SegmentedSwitchItem(
             role = Role.Switch
             toggleableState = ToggleableState(checked)
         },
+        verticalAlignment = Alignment.CenterVertically,
         shapes = ListItemDefaults.segmentedShapes(index = index, count = count),
         colors = ListItemDefaults.segmentedColors(containerColor = containerColor),
         leadingContent = if (icon != null) {
@@ -180,7 +178,6 @@ fun InlineSwitchRow(
         targetValue = when {
             !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
             destructive && checked -> MaterialTheme.colorScheme.error
-            checked -> MaterialTheme.colorScheme.primary
             else -> MaterialTheme.colorScheme.onSurfaceVariant
         },
         animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),

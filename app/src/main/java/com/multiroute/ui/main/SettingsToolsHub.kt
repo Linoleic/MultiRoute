@@ -616,28 +616,28 @@ internal fun PreferenceChoiceRow(
     if (segmented) {
         SegmentedListItem(
             onClick = { show = true },
+            verticalAlignment = Alignment.CenterVertically,
             shapes = ListItemDefaults.segmentedShapes(index = index, count = count),
-            colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
             leadingContent = if (icon != null) {
                 {
                     Icon(
                         painterResource(icon),
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(22.dp)
                     )
                 }
             } else {
                 null
             },
-            supportingContent = {
+            trailingContent = {
                 Text(
                     selectedLabel,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.primary
                 )
             },
-            trailingContent = { Icon(painterResource(R.drawable.ic_symbol_chevron_right), contentDescription = null) },
             content = {
                 Text(
                     title,

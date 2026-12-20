@@ -1365,7 +1365,7 @@ private fun SoftApConfigDialog(
                     title = stringResource(R.string.hotspot_config_auto_shutdown),
                     checked = autoShutdown,
                     onCheckedChange = { autoShutdown = it },
-                    icon = R.drawable.ic_symbol_hourglass_empty
+                    icon = R.drawable.ic_symbol_timer
                 )
 
                 if (autoShutdown) {
