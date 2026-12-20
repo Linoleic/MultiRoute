@@ -55,6 +55,12 @@ object RouteRuleBuilder {
     /** Absolute path to the platform `ip6tables` binary. */
     const val IP6TABLES_BIN = "/system/bin/ip6tables"
 
+    /** Absolute path to the platform `settings` binary. */
+    const val SETTINGS_BIN = "/system/bin/settings"
+
+    /** Android `Settings.Secure` key holding `;`-separated cellular-preferred UIDs. */
+    const val MOBILE_DATA_PREFERRED_UIDS_KEY = "mobile_data_preferred_uids"
+
     /** Dedicated mangle POSTROUTING chain for per-UID × outgoing-interface accounting. */
     const val STATS_MANGLE_CHAIN = "MULTIROUTE_STATS"
 
@@ -896,23 +902,27 @@ object RouteRuleBuilder {
         logPath: String = BOOT_LOG_PATH,
         waitAttempts: Int = 36,
         waitIntervalSeconds: Int = 5,
-        vpnInterfaces: Set<String> = emptySet()
+        vpnInterfaces: Set<String> = emptySet(),
+        managedCellularUids: Collection<Int> = emptySet()
     ): String {
         val safeIfaces = interfaces.filter { isValidInterfaceName(it) }.distinct().sorted()
         val logDir = logPath.substringBeforeLast('/', "/data/adb/multiroute")
+        val uninstallCellularCleanup = buildUninstallCellularCleanupSnippet(managedCellularUids, indent = "    ")
+        val uninstallCellularCleanupIndented = buildUninstallCellularCleanupSnippet(managedCellularUids, indent = "      ")
 
         // Without any channel there is usually nothing to restore, and an empty `for` list would be a
         // shell syntax error - emit a no-op script unless channel-independent rules (e.g. IPv6 disable) exist.
         if (safeIfaces.isEmpty()) {
             val trimmedApply = applyScript.trim()
             if (trimmedApply.isEmpty()) {
+                val cleanupBlock = if (uninstallCellularCleanup.isNotEmpty()) "\n$uninstallCellularCleanup" else ""
                 return """
                     |#!/system/bin/sh
                     |# MultiRoute boot-time policy routing recovery
                     |# Generated automatically - do not edit by hand.
                     |mkdir -p $logDir && chmod 700 $logDir
                     |if [ "${'$'}(getprop sys.boot_completed 2>/dev/null)" = "1" ] && /system/bin/pm path android >/dev/null 2>&1; then
-                    |  if ! /system/bin/pm path io.github.linoleic.multiroute >/dev/null 2>&1; then
+                    |  if ! /system/bin/pm path io.github.linoleic.multiroute >/dev/null 2>&1; then$cleanupBlock
                     |    rm -f /data/adb/service.d/00-multiroute-restore.sh /data/adb/service.d/01-multiroute-dualwifi.sh /data/adb/service.d/02-multiroute-adb.sh /data/system/multiroute_active /data/system/multiroute_rules_cache /data/system/multiroute_scenario_plans /data/system/multiroute_configured_route_interfaces "$logPath" /data/adb/multiroute/adb_boot_status /data/adb/multiroute/last_adb_boot.log 2>/dev/null
                     |    exit 0
                     |  fi
@@ -922,6 +932,9 @@ object RouteRuleBuilder {
                     """.trimMargin()
             }
             val indentedIndependent = trimmedApply.lines().joinToString("\n") { "  $it" }
+            val cleanupPlaceholder = if (uninstallCellularCleanupIndented.isNotEmpty()) {
+                "\n${uninstallCellularCleanupIndented.replace("$", "@@")}"
+            } else ""
             val independentTemplate = """
 #!/system/bin/sh
 # MultiRoute boot-time policy routing recovery
@@ -930,7 +943,7 @@ mkdir -p @@LOG_DIR@@ && chmod 700 @@LOG_DIR@@
 
 cleanup_if_uninstalled() {
   if [ "@@(getprop sys.boot_completed 2>/dev/null)" = "1" ] && /system/bin/pm path android >/dev/null 2>&1; then
-    if ! /system/bin/pm path io.github.linoleic.multiroute >/dev/null 2>&1; then
+    if ! /system/bin/pm path io.github.linoleic.multiroute >/dev/null 2>&1; then@@CELLULAR_CLEANUP@@
       rm -f /data/adb/service.d/00-multiroute-restore.sh /data/adb/service.d/01-multiroute-dualwifi.sh /data/adb/service.d/02-multiroute-adb.sh /data/system/multiroute_active /data/system/multiroute_rules_cache /data/system/multiroute_scenario_plans /data/system/multiroute_configured_route_interfaces "@@LOG_PATH@@" /data/adb/multiroute/adb_boot_status /data/adb/multiroute/last_adb_boot.log 2>/dev/null
       exit 0
     fi
@@ -954,6 +967,7 @@ exit 0
 """
             return independentTemplate
                 .trimIndent()
+                .replace("@@CELLULAR_CLEANUP@@", cleanupPlaceholder)
                 .replace("@@BODY@@", indentedIndependent)
                 .replace("@@LOG_DIR@@", logDir)
                 .replace("@@LOG_PATH@@", logPath)
@@ -962,6 +976,9 @@ exit 0
 
         val body = applyScript.trim().ifEmpty { ":" }
         val indentedBody = body.lines().joinToString("\n") { "  $it" }
+        val cleanupPlaceholder = if (uninstallCellularCleanupIndented.isNotEmpty()) {
+            "\n${uninstallCellularCleanupIndented.replace("$", "@@")}"
+        } else ""
 
         val template = """
 #!/system/bin/sh
@@ -972,7 +989,7 @@ mkdir -p @@LOG_DIR@@ && chmod 700 @@LOG_DIR@@
 # Remove leftover root artifacts on post-boot invocation if the package was uninstalled.
 cleanup_if_uninstalled() {
   if [ "@@(getprop sys.boot_completed 2>/dev/null)" = "1" ] && /system/bin/pm path android >/dev/null 2>&1; then
-    if ! /system/bin/pm path io.github.linoleic.multiroute >/dev/null 2>&1; then
+    if ! /system/bin/pm path io.github.linoleic.multiroute >/dev/null 2>&1; then@@CELLULAR_CLEANUP@@
       rm -f /data/adb/service.d/00-multiroute-restore.sh /data/adb/service.d/01-multiroute-dualwifi.sh /data/adb/service.d/02-multiroute-adb.sh /data/system/multiroute_active /data/system/multiroute_rules_cache /data/system/multiroute_scenario_plans /data/system/multiroute_configured_route_interfaces "@@LOG_PATH@@" /data/adb/multiroute/adb_boot_status /data/adb/multiroute/last_adb_boot.log 2>/dev/null
       exit 0
     fi
@@ -1041,6 +1058,7 @@ exit 0
 
         return template
             .trimIndent()
+            .replace("@@CELLULAR_CLEANUP@@", cleanupPlaceholder)
             .replace("@@BODY@@", indentedBody)
             .replace("@@READY_CASES@@", safeIfaces.joinToString("\n") { iface ->
                 "    $iface) ${buildRouteReadinessProbe(iface, iface in vpnInterfaces)} ;;"
@@ -1172,6 +1190,52 @@ exit 0
     /** Serializes a UID list in the same form; drops invalid entries and keeps it sorted. */
     fun buildUidList(uids: Collection<Int>): String =
         uids.filter { isValidUid(it) }.distinct().sorted().joinToString(";")
+
+    /**
+     * Builds a safe shell command to update Android's `Settings.Secure.mobile_data_preferred_uids`.
+     * Single-quotes non-empty `;`-separated lists so shells never treat `;` as a command separator,
+     * and deletes the key entirely when [uids] is empty.
+     */
+    fun buildMobileDataPreferredUidsCommand(uids: Collection<Int>): String {
+        val text = buildUidList(uids)
+        return if (text.isEmpty()) {
+            "$SETTINGS_BIN delete secure $MOBILE_DATA_PREFERRED_UIDS_KEY"
+        } else {
+            "$SETTINGS_BIN put secure $MOBILE_DATA_PREFERRED_UIDS_KEY '$text'"
+        }
+    }
+
+    /**
+     * Builds a POSIX `/system/bin/sh` snippet run on uninstall to remove only [managedUids]
+     * from `Settings.Secure.mobile_data_preferred_uids` while preserving third-party/system UIDs.
+     */
+    fun buildUninstallCellularCleanupSnippet(
+        managedUids: Collection<Int>,
+        indent: String = "    "
+    ): String {
+        val managed = buildUidList(managedUids)
+        if (managed.isEmpty()) return ""
+        return buildString {
+            appendLine("${indent}_mr_mdp=\$($SETTINGS_BIN get secure $MOBILE_DATA_PREFERRED_UIDS_KEY 2>/dev/null)")
+            appendLine("${indent}if [ -n \"\$_mr_mdp\" ] && [ \"\$_mr_mdp\" != \"null\" ]; then")
+            appendLine("${indent}  _mr_keep=\"\"")
+            appendLine("${indent}  _mr_old_ifs=\"\$IFS\"")
+            appendLine("${indent}  IFS=\";\"")
+            appendLine("${indent}  for _mr_u in \$_mr_mdp; do")
+            appendLine("${indent}    case \";$managed;\" in")
+            appendLine("${indent}      *\";\$_mr_u;\"*) ;;")
+            appendLine("${indent}      *) [ -n \"\$_mr_u\" ] && _mr_keep=\"\${_mr_keep:+\$_mr_keep;}\$_mr_u\" ;;")
+            appendLine("${indent}    esac")
+            appendLine("${indent}  done")
+            appendLine("${indent}  IFS=\"\$_mr_old_ifs\"")
+            appendLine("${indent}  if [ -n \"\$_mr_keep\" ]; then")
+            appendLine("${indent}    $SETTINGS_BIN put secure $MOBILE_DATA_PREFERRED_UIDS_KEY \"\$_mr_keep\" 2>/dev/null || true")
+            appendLine("${indent}  else")
+            appendLine("${indent}    $SETTINGS_BIN delete secure $MOBILE_DATA_PREFERRED_UIDS_KEY 2>/dev/null || true")
+            appendLine("${indent}  fi")
+            append("${indent}fi")
+        }
+    }
 
     /**
      * Reconciles the assigned cellular UIDs with the platform's list.

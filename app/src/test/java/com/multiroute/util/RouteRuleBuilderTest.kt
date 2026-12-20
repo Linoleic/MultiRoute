@@ -497,6 +497,50 @@ class RouteRuleBuilderTest {
     }
 
     @Test
+    fun testBuildMobileDataPreferredUidsCommandQuotesAndDeletesWhenEmpty() {
+        assertEquals(
+            "/system/bin/settings delete secure mobile_data_preferred_uids",
+            RouteRuleBuilder.buildMobileDataPreferredUidsCommand(emptyList())
+        )
+        assertEquals(
+            "/system/bin/settings put secure mobile_data_preferred_uids '10251;10530'",
+            RouteRuleBuilder.buildMobileDataPreferredUidsCommand(listOf(10530, 10251, 10530, 999))
+        )
+    }
+
+    @Test
+    fun testBootRestoreScriptIncludesUninstallCellularCleanupAcrossAllBranches() {
+        val managed = setOf(10251, 10405)
+
+        val emptyNoop = RouteRuleBuilder.buildBootRestoreScript("", emptyList(), managedCellularUids = managed)
+        assertTrue(emptyNoop.contains("case \";10251;10405;\" in"))
+        assertTrue(emptyNoop.contains("/system/bin/settings delete secure mobile_data_preferred_uids"))
+        assertTrue(emptyNoop.indexOf("10251;10405") < emptyNoop.indexOf("rm -f /data/adb/service.d/00-multiroute-restore.sh"))
+
+        val independent = RouteRuleBuilder.buildBootRestoreScript(
+            "/system/bin/ip -6 rule add unreachable uidrange 10251-10251 pref 12850;",
+            emptyList(),
+            managedCellularUids = managed
+        )
+        assertTrue(independent.contains("case \";10251;10405;\" in"))
+        assertTrue(independent.contains("/system/bin/settings put secure mobile_data_preferred_uids"))
+
+        val normal = RouteRuleBuilder.buildBootRestoreScript(
+            "/system/bin/ip rule add uidrange 10251-10251 lookup rmnet_data1 pref 14500;",
+            listOf("rmnet_data1"),
+            managedCellularUids = managed
+        )
+        assertTrue(normal.contains("case \";10251;10405;\" in"))
+        assertTrue(normal.indexOf("10251;10405") < normal.indexOf("rm -f /data/adb/service.d/00-multiroute-restore.sh"))
+
+        val withoutManaged = RouteRuleBuilder.buildBootRestoreScript(
+            "/system/bin/ip rule add uidrange 10251-10251 lookup rmnet_data1 pref 14500;",
+            listOf("rmnet_data1")
+        )
+        assertFalse(withoutManaged.contains("_mr_mdp="))
+    }
+
+    @Test
     fun testParseKernelUidRules() {
         val parsed = RouteRuleBuilder.parseKernelUidRules(
             listOf(

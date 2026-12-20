@@ -320,11 +320,15 @@ internal class RouteSyncCoordinator(
     fun updateBootRestoreScript(
         applyScript: String,
         interfaces: Collection<String>,
-        vpnInterfaces: Set<String> = emptySet()
+        vpnInterfaces: Set<String> = emptySet(),
+        managedCellularUids: Collection<Int> = emptySet()
     ): Boolean {
         return try {
             val scriptContent = RouteRuleBuilder.buildBootRestoreScript(
-                applyScript, interfaces, vpnInterfaces = vpnInterfaces
+                applyScript,
+                interfaces,
+                vpnInterfaces = vpnInterfaces,
+                managedCellularUids = managedCellularUids
             )
 
             val cmd = "mkdir -p /data/adb/service.d /data/adb/multiroute && " +
@@ -770,10 +774,21 @@ internal class RouteSyncCoordinator(
                 emptyMap()
             }
             if (!success || !updateRuleCache(context, emptyMap(), vpnPackageRoutes = vpnPkgRoutes)) return false
-            syncCellularPreferredUids(context, emptySet())
+            val remainingManagedCellular = syncCellularPreferredUids(context, emptySet())
             val bootOk = if (vpnCidrTargets.isNotEmpty() || ipv6DisabledUids.isNotEmpty()) {
                 val cidrIfaces = vpnCidrTargets.map { it.interfaceName }.toSet()
-                updateBootRestoreScript(syncScript, cidrIfaces, cidrIfaces)
+                updateBootRestoreScript(
+                    syncScript,
+                    cidrIfaces,
+                    cidrIfaces,
+                    managedCellularUids = remainingManagedCellular
+                )
+            } else if (remainingManagedCellular.isNotEmpty()) {
+                updateBootRestoreScript(
+                    "",
+                    emptyList(),
+                    managedCellularUids = remainingManagedCellular
+                )
             } else {
                 shell.executeCommand("rm -f /data/adb/service.d/00-multiroute-restore.sh")
             }
@@ -942,11 +957,20 @@ internal class RouteSyncCoordinator(
                 ipv6Capabilities = ipv6Caps,
                 strictFailClosedUids = failoverResolution.strictFailClosedUids
             )
+            val cellularUids = activeChannelMap.filterKeys {
+                CellularDefaultNetworkPolicy.isCellular(it)
+            }.values.flatten().toSet()
+            val managedCellular = syncCellularPreferredUids(context, cellularUids)
             val cidrIfaces = vpnCidrTargets.map { it.interfaceName }.toSet()
-            val bootSaved = if (bootChannels.isEmpty() && cidrIfaces.isEmpty() && ipv6DisabledUids.isEmpty()) {
+            val bootSaved = if (bootChannels.isEmpty() && cidrIfaces.isEmpty() && ipv6DisabledUids.isEmpty() && managedCellular.isEmpty()) {
                 shell.executeCommand("rm -f /data/adb/service.d/00-multiroute-restore.sh")
             } else {
-                updateBootRestoreScript(bootScript, bootChannels.keys + cidrIfaces, splitVpnInterfaces + cidrIfaces)
+                updateBootRestoreScript(
+                    bootScript,
+                    bootChannels.keys + cidrIfaces,
+                    splitVpnInterfaces + cidrIfaces,
+                    managedCellularUids = managedCellular
+                )
             }
             val vpnPkgRoutes = collectVpnPackageRoutes(rawEffectiveRules, activeChannelMap, vpnChannels)
             if (activeChannelMap.isEmpty()) {
@@ -955,10 +979,6 @@ internal class RouteSyncCoordinator(
             } else {
                 if (!updateRuleCache(context, activeChannelMap, dynamicUids, vpnPkgRoutes)) return false
             }
-            val cellularUids = activeChannelMap.filterKeys {
-                CellularDefaultNetworkPolicy.isCellular(it)
-            }.values.flatten().toSet()
-            syncCellularPreferredUids(context, cellularUids)
             notifyRouteRulesChanged(context)
             runCatching {
                 com.multiroute.hotspot.HotspotPolicyReconciler.reconcileFromBackground(context, force = false)
@@ -1077,18 +1097,34 @@ internal class RouteSyncCoordinator(
         }
     }
 
-    private fun syncMobileDataPreferredUids(context: Context, desired: Set<Int>) {
-        val text = RouteRuleBuilder.buildUidList(desired)
-        val current = runCatching {
-            Settings.Secure.getString(context.contentResolver, "mobile_data_preferred_uids") ?: ""
-        }.getOrDefault("")
-        if (text == current) return
+    private fun readMobileDataPreferredUids(context: Context): String? {
         val direct = runCatching {
-            Settings.Secure.putString(context.contentResolver, "mobile_data_preferred_uids", text)
-        }.getOrDefault(false)
-        if (!direct) {
-            shell.executeCommand("settings put secure mobile_data_preferred_uids \"$text\"")
+            Settings.Secure.getString(context.contentResolver, RouteRuleBuilder.MOBILE_DATA_PREFERRED_UIDS_KEY)
         }
+        if (direct.isSuccess) return direct.getOrNull()
+        return shell.executeShellWithOutput(
+            "${RouteRuleBuilder.SETTINGS_BIN} get secure ${RouteRuleBuilder.MOBILE_DATA_PREFERRED_UIDS_KEY}",
+            timeoutSeconds = 3
+        ).firstOrNull()?.trim()?.takeUnless { it == "null" }
+    }
+
+    private fun syncMobileDataPreferredUids(context: Context, desired: Set<Int>): Boolean {
+        val currentRaw = readMobileDataPreferredUids(context)
+        if (desired.isEmpty()) {
+            if (currentRaw == null) return true
+            val deleted = shell.executeCommand(RouteRuleBuilder.buildMobileDataPreferredUidsCommand(emptySet()))
+            if (deleted) return true
+            return runCatching {
+                Settings.Secure.putString(context.contentResolver, RouteRuleBuilder.MOBILE_DATA_PREFERRED_UIDS_KEY, "")
+            }.getOrDefault(false)
+        }
+        val text = RouteRuleBuilder.buildUidList(desired)
+        if (text == currentRaw) return true
+        val direct = runCatching {
+            Settings.Secure.putString(context.contentResolver, RouteRuleBuilder.MOBILE_DATA_PREFERRED_UIDS_KEY, text)
+        }.getOrDefault(false)
+        if (direct) return true
+        return shell.executeCommand(RouteRuleBuilder.buildMobileDataPreferredUidsCommand(desired))
     }
 
     private fun notifyRouteRulesChanged(context: Context) {
@@ -1148,17 +1184,19 @@ internal class RouteSyncCoordinator(
         return shell.executeCommand(command)
     }
 
-    private fun syncCellularPreferredUids(context: Context, cellularUids: Set<Int>) {
+    private fun syncCellularPreferredUids(context: Context, cellularUids: Set<Int>): Set<Int> {
         val oursMerged = RouteConfigProvider.getMergedCellularUids(context)
-        val platformUids = RouteRuleBuilder.parseUidList(
-            runCatching {
-                Settings.Secure.getString(context.contentResolver, "mobile_data_preferred_uids")
-            }.getOrDefault("")
-        )
+        val platformUids = RouteRuleBuilder.parseUidList(readMobileDataPreferredUids(context))
         val (desiredPlatformUids, ourContribution) =
             RouteRuleBuilder.mergeCellularUids(platformUids, cellularUids, oursMerged)
-        syncMobileDataPreferredUids(context, desiredPlatformUids)
-        RouteConfigProvider.setMergedCellularUids(context, ourContribution)
+        val written = syncMobileDataPreferredUids(context, desiredPlatformUids)
+        return if (written) {
+            RouteConfigProvider.setMergedCellularUids(context, ourContribution)
+            ourContribution
+        } else {
+            Log.w(TAG, "Failed to update ${RouteRuleBuilder.MOBILE_DATA_PREFERRED_UIDS_KEY}; retaining ownership bookkeeping for retry")
+            oursMerged
+        }
     }
 }
 

@@ -399,6 +399,14 @@ internal class AppRoutingDelegate(
 
     fun clearAllRules() {
         scope.launch {
+            val previouslyRoutedUids = allApps
+                .filter { it.targetChannelId != CHANNEL_DEFAULT }
+                .map { it.uid }
+                .filter(RouteRuleBuilder::isValidUid)
+            if (previouslyRoutedUids.isNotEmpty()) {
+                val merged = RouteConfigProvider.getMergedCellularUids(application) + previouslyRoutedUids
+                RouteConfigProvider.setMergedCellularUids(application, merged)
+            }
             RouteConfigProvider.clearAllRules(application)
             allApps = allApps.map { it.copy(targetChannelId = CHANNEL_DEFAULT) }
             filterApps()
