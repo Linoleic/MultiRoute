@@ -1,7 +1,9 @@
 package com.multiroute.ui.main
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DetectionSectionLayoutTest {
@@ -44,5 +46,20 @@ class DetectionSectionLayoutTest {
         assertEquals(0, layout.autoProbeIndex)
         assertEquals(1, layout.captivePortalIndex)
         assertEquals(2, layout.count)
+    }
+
+    @Test
+    fun dynamicColorSupported_requiresAndroid12() {
+        assertFalse(isDynamicColorSupported(sdkInt = 30))
+        assertTrue(isDynamicColorSupported(sdkInt = 31))
+        assertTrue(isDynamicColorSupported(sdkInt = 36))
+    }
+
+    @Test
+    fun predictiveBackSupported_requiresAndroid13() {
+        assertFalse(isPredictiveBackSupported(sdkInt = 31))
+        assertFalse(isPredictiveBackSupported(sdkInt = 32))
+        assertTrue(isPredictiveBackSupported(sdkInt = 33))
+        assertTrue(isPredictiveBackSupported(sdkInt = 36))
     }
 }

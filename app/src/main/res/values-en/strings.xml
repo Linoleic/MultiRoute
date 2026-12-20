@@ -6,8 +6,10 @@
     <string name="settings_follow_system">Follow system</string>
     <string name="settings_theme_light">Light</string>
     <string name="settings_theme_dark">Dark</string>
-    <string name="settings_dynamic_color">Dynamic colour (Android 12+)</string>
-    <string name="settings_predictive_back">Predictive back gesture (Android 13+)</string>
+    <string name="settings_dynamic_color">Dynamic colour</string>
+    <string name="settings_dynamic_color_unsupported">Not supported on this device (requires Android 12+)</string>
+    <string name="settings_predictive_back">Predictive back gesture</string>
+    <string name="settings_predictive_back_unsupported">Not supported on this device (requires Android 13+)</string>
     <string name="settings_language">Language</string>
     <string name="settings_language_zh">简体中文</string>
     <string name="settings_language_en">English</string>
@@ -1374,9 +1376,9 @@
     <string name="hotspot_isolation_toggle_title">AP Client Isolation</string>
     <string name="hotspot_isolation_toggle_desc">Block forwarded traffic between tethered clients (same-band L2 depends on driver)</string>
     <string name="vpn_mgmt_title">VPN Management</string>
-    <string name="vpn_mgmt_tools_summary">Manage multi-VPN coexistence, intranet CIDR passthrough, and VPN hiding</string>
-    <string name="vpn_mgmt_summary_multi_on">Multi-VPN on (%1$d secondary)</string>
-    <string name="vpn_mgmt_summary_hide_on">VPN hide on (%1$d apps)</string>
+    <string name="vpn_mgmt_tools_summary">Multi-VPN, CIDR passthrough &amp; VPN hide</string>
+    <string name="vpn_mgmt_summary_multi_on">Multi-VPN (%1$d)</string>
+    <string name="vpn_mgmt_summary_hide_on">VPN hide (%1$d)</string>
     <string name="vpn_mgmt_hook_reboot_badge">Reboot Needed</string>
     <string name="vpn_mgmt_cidr_collapsed_active">Active: %1$d / %2$d · Tap to expand</string>
     <string name="vpn_mgmt_cidr_collapsed_none">Off · Tap to configure</string>

@@ -244,7 +244,7 @@ internal fun SettingsToolsHub(
             overview()
         } else {
             val canBack = returningToChannels || detailOpen
-            val usePredictive = ThemeSettings.predictiveBack
+            val usePredictive = isPredictiveBackSupported() && ThemeSettings.predictiveBack
             val backProgress = remember { Animatable(0f) }
             var backEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
             val backScope = rememberCoroutineScope()
@@ -312,7 +312,7 @@ internal fun ToolDetailOverlay(
     val details = rememberSaveableStateHolder()
 
     val canBack = current != null || returningToChannels
-    val usePredictive = ThemeSettings.predictiveBack
+    val usePredictive = isPredictiveBackSupported() && ThemeSettings.predictiveBack
     val backProgress = remember { Animatable(0f) }
     var backEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
     val backScope = rememberCoroutineScope()
@@ -576,6 +576,7 @@ internal fun SettingsEntry(
     SegmentedListItem(
         selected = selected,
         onClick = onClick,
+        verticalAlignment = Alignment.CenterVertically,
         shapes = ListItemDefaults.segmentedShapes(index = index, count = count),
         colors = ListItemDefaults.segmentedColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -593,7 +594,7 @@ internal fun SettingsEntry(
                 else MaterialTheme.colorScheme.primary
             )
         },
-        supportingContent = { Text(summary, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+        supportingContent = { Text(summary, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         trailingContent = { Icon(painterResource(R.drawable.ic_symbol_chevron_right), contentDescription = null) },
         content = { Text(title, style = MaterialTheme.typography.bodyLarge) }
     )

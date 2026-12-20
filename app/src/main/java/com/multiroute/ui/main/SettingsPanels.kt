@@ -8,6 +8,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -276,6 +277,12 @@ internal fun BackupSettingsPanel(uiState: MainUiState, viewModel: MainScreenView
     ConfigBackupCard(uiState = uiState, viewModel = viewModel, showTitle = showTitle)
 }
 
+internal fun isDynamicColorSupported(sdkInt: Int = Build.VERSION.SDK_INT): Boolean =
+    sdkInt >= Build.VERSION_CODES.S
+
+internal fun isPredictiveBackSupported(sdkInt: Int = Build.VERSION.SDK_INT): Boolean =
+    sdkInt >= Build.VERSION_CODES.TIRAMISU
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun AppearanceSettingsPanel(uiState: MainUiState, viewModel: MainScreenViewModel) {
@@ -284,6 +291,8 @@ internal fun AppearanceSettingsPanel(uiState: MainUiState, viewModel: MainScreen
     val host = ctx as? android.app.Activity
     val themeMode = com.multiroute.theme.ThemeSettings.mode
     val language = RouteConfigProvider.getLanguage(ctx)
+    val dynamicColorSupported = isDynamicColorSupported()
+    val predictiveBackSupported = isPredictiveBackSupported()
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)
@@ -308,7 +317,9 @@ internal fun AppearanceSettingsPanel(uiState: MainUiState, viewModel: MainScreen
 
         SegmentedSwitchItem(
             title = stringResource(com.multiroute.R.string.settings_dynamic_color),
-            checked = com.multiroute.theme.ThemeSettings.dynamicColor,
+            summary = if (dynamicColorSupported) null else stringResource(R.string.settings_dynamic_color_unsupported),
+            checked = dynamicColorSupported && com.multiroute.theme.ThemeSettings.dynamicColor,
+            enabled = dynamicColorSupported,
             icon = R.drawable.ic_symbol_palette,
             index = 1,
             count = 4,
@@ -320,7 +331,9 @@ internal fun AppearanceSettingsPanel(uiState: MainUiState, viewModel: MainScreen
 
         SegmentedSwitchItem(
             title = stringResource(com.multiroute.R.string.settings_predictive_back),
-            checked = com.multiroute.theme.ThemeSettings.predictiveBack,
+            summary = if (predictiveBackSupported) null else stringResource(R.string.settings_predictive_back_unsupported),
+            checked = predictiveBackSupported && com.multiroute.theme.ThemeSettings.predictiveBack,
+            enabled = predictiveBackSupported,
             icon = R.drawable.ic_symbol_swipe_right,
             index = 2,
             count = 4,

@@ -6,8 +6,10 @@
     <string name="settings_follow_system">跟随系统</string>
     <string name="settings_theme_light">浅色</string>
     <string name="settings_theme_dark">深色</string>
-    <string name="settings_dynamic_color">动态取色（Android 12+）</string>
-    <string name="settings_predictive_back">预测式返回动画（Android 13+）</string>
+    <string name="settings_dynamic_color">动态取色</string>
+    <string name="settings_dynamic_color_unsupported">当前系统不支持（需要 Android 12 及以上）</string>
+    <string name="settings_predictive_back">预测式返回动画</string>
+    <string name="settings_predictive_back_unsupported">当前系统不支持（需要 Android 13 及以上）</string>
     <string name="settings_language">语言</string>
     <string name="settings_language_zh">简体中文</string>
     <string name="settings_language_en">English</string>
@@ -1369,9 +1371,9 @@
     <string name="hotspot_isolation_toggle_title">AP 客户端隔离</string>
     <string name="hotspot_isolation_toggle_desc">阻断热点与 USB 共享设备间的转发互访（同频段二层隔离取决于驱动）</string>
     <string name="vpn_mgmt_title">VPN 管理</string>
-    <string name="vpn_mgmt_tools_summary">管理多 VPN 共存、内网 CIDR 穿透与 VPN 隐藏</string>
-    <string name="vpn_mgmt_summary_multi_on">多 VPN 已开启（%1$d 副槽位）</string>
-    <string name="vpn_mgmt_summary_hide_on">VPN 隐藏已开启（%1$d 应用）</string>
+    <string name="vpn_mgmt_tools_summary">多 VPN 共存、CIDR 穿透与 VPN 隐藏</string>
+    <string name="vpn_mgmt_summary_multi_on">多 VPN (%1$d 槽)</string>
+    <string name="vpn_mgmt_summary_hide_on">VPN 隐藏 (%1$d 应用)</string>
     <string name="vpn_mgmt_hook_reboot_badge">需重启</string>
     <string name="vpn_mgmt_cidr_collapsed_active">已开启 %1$d / %2$d 个 · 点击展开</string>
     <string name="vpn_mgmt_cidr_collapsed_none">未开启 · 点击展开配置</string>
