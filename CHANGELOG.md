@@ -5,6 +5,22 @@ Release notes are generated from the matching `## vX.Y.Z` section, verbatim. Kee
 bilingual, Chinese first: the release page is what most users read.
 -->
 
+## v1.18.2 - 2026-12-21
+
+**中文**
+
+### 修复
+
+- **修复重启后副卡自动启动与延迟上线未恢复分流（#15）**：开机恢复改为解锁感知并无条件响应解锁事件，后台链路监听由前缘节流改为尾缘防抖并精简并发广播；副卡在线校验增加 IP 与默认路由判定，延长漫游/eSIM 退避恢复窗口并在重装前加入释放沉淀与解锁自检，同时支持前台监听受限副卡网络。
+- **修复应用分流出口监测误判与前台频繁重同步**：将双向流量统计 `CONNMARK` 迁移至带签名的隔离位段并采用稳定槽位分配，避免与系统/OEM 连接标记冲突；缺少出站发包证据的孤立入站计数不再触发逃逸告警；为前台网络回调增加粗粒度指纹去重，消除纯信号波动引发的重复全量同步。
+
+**English**
+
+### Fixed
+
+- **Fixed Secondary SIM Boot Auto-Start & Late-Link Route Recovery (#15)**: Made boot restoration unlock-aware with unconditional unlock wakeups, switched background link monitoring from leading-edge throttling to trailing-edge debouncing with coalesced broadcasts, required IP and default-route readiness for secondary SIM detection with extended roaming/eSIM recovery backoff and teardown settle delay, and enabled foreground observation of restricted secondary cellular networks.
+- **Fixed False-Positive Egress Escape Alerts & Foreground Resync Churn**: Relocated bidirectional traffic `CONNMARK` accounting to an isolated signed bitfield with stable slot allocation to avoid system/OEM mark collisions, stopped classifying zero-TX orphan RX counters as escapes, and added coarse link-fingerprint deduplication to foreground network callbacks.
+
 ## v1.18.1 - 2026-12-20
 
 **中文**
