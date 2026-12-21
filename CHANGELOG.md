@@ -5,6 +5,30 @@ Release notes are generated from the matching `## vX.Y.Z` section, verbatim. Kee
 bilingual, Chinese first: the release page is what most users read.
 -->
 
+## v1.19.0 - 2026-12-21
+
+**中文**
+
+### 新增
+
+- **热点下游 IP 模式与信道选择**：热点管理支持切换「双栈 / 仅 IPv4 / 仅 IPv6」三种下游 IP 模式，编辑配置支持按当前频段与国家码选择 SoftAP 信道，并在面板实时展示热点频段、信道与带宽信息；同步精简热点与副卡相关界面文案。
+- **副卡自动激活模式**：副卡数据通道新增默认「自动」激活方式，优先使用请求方式并在建链失败时自动回退至兼容方式，展开详情同步显示当前生效方式。
+
+### 修复
+
+- **修复重启后副卡未在后台自启及关闭 Wi-Fi 无法恢复分流（#15）**：新增 `service.d` 副卡开机启动脚本，为后台恢复广播补齐 stopped 状态唤醒标志，并在链路切换重同步时按开关检查拉起副卡，消除仅动态规则场景下开机清理脚本的竞争问题。
+
+**English**
+
+### Added
+
+- **Hotspot Downstream IP Mode & Channel Selection**: Added Dual-stack, IPv4 Only, and IPv6 Only downstream IP modes for hotspot tethering, added band- and country-aware SoftAP channel selection in hotspot configuration, and displayed live radio band, channel, and bandwidth on the hotspot panel; simplified cellular and hotspot UI copy.
+- **Secondary SIM Auto Activation Mode**: Added a default Auto activation mode for the secondary cellular channel that tries Request mode first and falls back to Compatibility mode on failure, showing the active mode in expanded details.
+
+### Fixed
+
+- **Fixed Secondary SIM Background Boot Auto-Start & Post-Wi-Fi-Off Route Recovery (#15)**: Added a `service.d` boot launcher for the secondary SIM daemon, added stopped-package wakeup flags to restore broadcasts, checked secondary SIM auto-start during link-change resyncs, and removed the boot cleanup race when only dynamic rules are configured.
+
 ## v1.18.2 - 2026-12-21
 
 **中文**
