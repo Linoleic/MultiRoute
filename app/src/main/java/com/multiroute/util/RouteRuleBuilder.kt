@@ -346,7 +346,8 @@ object RouteRuleBuilder {
         ipv6DisablePref: Int = IPV6_DISABLE_PREF,
         ipv6DnsBlockPref: Int = IPV6_DNS_BLOCK_PREF,
         offlineBlockedUids: Set<Int> = emptySet(),
-        strictFailClosedUids: Set<Int> = emptySet()
+        strictFailClosedUids: Set<Int> = emptySet(),
+        useIpBatch: Boolean = false
     ): String {
         val uidCmds = buildUidRoutingCommands(channelToUidsMap, pref, vpnInterfaces, strictFailClosedUids)
         val routedUids = channelToUidsMap.filterKeys(::isValidInterfaceName).values.flatten().toSet()
@@ -355,28 +356,29 @@ object RouteRuleBuilder {
         val hasPrimaryRules = uidCmds.isNotEmpty() || offlineCmds.isNotEmpty()
 
         val commands = mutableListOf<String>()
-        commands.addAll(buildCleanupCommands(listOf(transientPref)))
+        fun cleanup(prefs: List<Int>) {
+            commands += if (useIpBatch) IpRuleBatch.cleanup(prefs) else buildCleanupCommands(prefs)
+        }
+        fun install(rules: List<String>) {
+            commands += if (useIpBatch) IpRuleBatch.install(rules) else rules
+        }
+        if (useIpBatch) commands += "set -o pipefail || exit 1;"
+        cleanup(listOf(transientPref))
         if (hasPrimaryRules) {
             // Make-before-break: install transient guard rules at [pref - 1] before deleting [pref]
             // so high-frequency apps never hit a routing vacuum window mid-sync.
-            commands.addAll(buildUidRoutingCommands(channelToUidsMap, transientPref, vpnInterfaces, strictFailClosedUids))
-            commands.addAll(buildOfflineBlockCommands(offlineBlockedUids - routedUids, transientPref, ipv6Capabilities))
-        }
-        commands.addAll(
-            buildCleanupCommands(
-                listOf(
-                    pref,
-                    vpnCidrPref,
-                    ipv6DisablePref,
-                    ipv6DnsBlockPref,
-                    lanBypassPref,
-                    dnsMarkPref,
-                    LEGACY_DNS_MARK_PREF
-                ).distinct()
+            install(
+                buildUidRoutingCommands(channelToUidsMap, transientPref, vpnInterfaces, strictFailClosedUids) +
+                    buildOfflineBlockCommands(offlineBlockedUids - routedUids, transientPref, ipv6Capabilities)
             )
+        }
+        cleanup(
+            listOf(pref, vpnCidrPref, ipv6DisablePref, ipv6DnsBlockPref, lanBypassPref,
+                dnsMarkPref, LEGACY_DNS_MARK_PREF).distinct()
         )
-        commands.addAll(buildIpv6DisableCommands(ipv6DisabledUids, ipv6DisablePref, ipv6Capabilities))
-        commands.addAll(buildVpnCidrPassthroughCommands(vpnCidrTargets, vpnCidrPref))
+        val primary = mutableListOf<String>()
+        primary += buildIpv6DisableCommands(ipv6DisabledUids, ipv6DisablePref, ipv6Capabilities)
+        primary += buildVpnCidrPassthroughCommands(vpnCidrTargets, vpnCidrPref)
 
         if (uidCmds.isNotEmpty()) {
             val physicalPrefixes = connectedPrefixes.filterKeys {
@@ -386,16 +388,16 @@ object RouteRuleBuilder {
                 isValidInterfaceName(it) && it !in vpnInterfaces && !isTunnelInterface(it)
             }.values.flatten().distinct().sorted()
             for (uid in physicalUids) {
-                commands.addAll(buildLanBypassCommands(physicalPrefixes, lanBypassPref, uid))
+                primary += buildLanBypassCommands(physicalPrefixes, lanBypassPref, uid)
             }
-            commands.addAll(uidCmds)
+            primary += uidCmds
         }
-        commands.addAll(offlineCmds)
+        primary += offlineCmds
+        install(primary)
         if (hasPrimaryRules) {
-            commands.addAll(buildCleanupCommands(listOf(transientPref)))
+            cleanup(listOf(transientPref))
         }
-        // DNS redirection is applied together with the routing rules so both are atomic and both are
-        // replayed by the boot script. An empty [channelResolvers] flushes the chain and drops the jump.
+        // DNS and SLA commands interleave netfilter and ip operations. Preserve their original order.
         val uidResolvers = resolveUidResolvers(channelToUidsMap, channelResolvers, dnsExcludedUids)
         val uidInterfaces = channelToUidsMap.flatMap { (iface, uids) -> uids.map { it to iface } }.toMap()
         commands.addAll(buildDnsRedirectCommands(uidResolvers, uidInterfaces, dnsMarkPref))

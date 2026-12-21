@@ -39,10 +39,7 @@ internal class RouteSyncCoordinator(
     companion object {
         private const val TAG = "MultiRoute-SU"
 
-        /**
-         * Budget for one full rule-application script. It contains 20-30 `ip` invocations, so it must not
-         * be judged with the 5s default used for single commands.
-         */
+        /** Full scripts can still contain hundreds of netfilter or legacy ip invocations. */
         private const val RULE_SCRIPT_TIMEOUT_SECONDS = 30L
         private const val RULE_SCRIPT_ATTEMPT_TIMEOUT_SECONDS = 15L
     }
@@ -53,6 +50,7 @@ internal class RouteSyncCoordinator(
      * soft reboot: one rule present, the second one only a minute later).
      */
     private val syncMutex = Mutex()
+    private val supportsIpBatch by lazy { shell.executeCommand(IpRuleBatch.probe) }
     private val _activeFailoverMap = MutableStateFlow<Map<String, String>>(emptyMap())
     val activeFailoverMap: StateFlow<Map<String, String>> = _activeFailoverMap.asStateFlow()
     private data class StatsSyncSignature(
@@ -625,7 +623,7 @@ internal class RouteSyncCoordinator(
     }
 
     private suspend fun syncAllRouteRulesInternal(context: Context): Boolean {
-        val syncStartMs = System.currentTimeMillis()
+        val syncStartNs = System.nanoTime()
         // A reconnect may arrive within the display cache TTL. Resolve SIM targets from fresh topology.
         CellularSubscriptions.invalidate()
         val keepAliveValue = if (RouteConfigProvider.isKeepSlaveWifiScreenOff(context)) "1" else "0"
@@ -758,15 +756,16 @@ internal class RouteSyncCoordinator(
         if (!hasAnyConfiguredTargets || (candidateChannels.isEmpty() && !hasOfflineBlockConfigured)) {
             _activeFailoverMap.value = emptyMap()
             val slaGuardVpns = if (ScenarioStore.isRoutingPaused(context)) emptySet() else vpnChannels.keys
-            val syncScript = RouteRuleBuilder.buildFullSyncScript(
+            fun cleanupScript(batch: Boolean) = RouteRuleBuilder.buildFullSyncScript(
                 emptyMap(),
                 vpnInterfaces = slaGuardVpns,
                 vpnCidrTargets = vpnCidrTargets,
                 ipv6DisabledUids = ipv6DisabledUids,
-                ipv6Capabilities = ipv6Caps
+                ipv6Capabilities = ipv6Caps,
+                useIpBatch = batch
             )
             val success = shell.executeCommand(
-                syncScript,
+                cleanupScript(supportsIpBatch),
                 timeoutSeconds = RULE_SCRIPT_TIMEOUT_SECONDS
             )
             syncStatsAccounting(context, emptyList(), emptyList())
@@ -780,7 +779,7 @@ internal class RouteSyncCoordinator(
             val bootOk = if (vpnCidrTargets.isNotEmpty() || ipv6DisabledUids.isNotEmpty()) {
                 val cidrIfaces = vpnCidrTargets.map { it.interfaceName }.toSet()
                 updateBootRestoreScript(
-                    syncScript,
+                    cleanupScript(false),
                     cidrIfaces,
                     cidrIfaces,
                     managedCellularUids = remainingManagedCellular
@@ -885,6 +884,7 @@ internal class RouteSyncCoordinator(
         )
 
         // 4. Sync Linux kernel policy routing dynamically for active interfaces
+        val batch = supportsIpBatch
         val script = RouteRuleBuilder.buildFullSyncScript(
             activeChannelMap,
             connectedPrefixes,
@@ -895,17 +895,27 @@ internal class RouteSyncCoordinator(
             ipv6DisabledUids = ipv6DisabledUids,
             ipv6Capabilities = ipv6Caps,
             offlineBlockedUids = failoverResolution.blockedUids,
-            strictFailClosedUids = failoverResolution.strictFailClosedUids
+            strictFailClosedUids = failoverResolution.strictFailClosedUids,
+            useIpBatch = batch
         )
-        val success = executeRuleScriptWithRetry(script)
-        val elapsedMs = System.currentTimeMillis() - syncStartMs
+        val scriptStartNs = System.nanoTime()
+        // A failed batch may have installed only part of the primary rules. Replaying from
+        // the start would remove the guards protecting those UIDs.
+        val success = if (batch) {
+            shell.executeCommand(script, timeoutSeconds = RULE_SCRIPT_TIMEOUT_SECONDS)
+        } else {
+            executeRuleScriptWithRetry(script)
+        }
+        val endNs = System.nanoTime()
+        val elapsedMs = (endNs - syncStartNs) / 1_000_000
+        val scriptMs = (endNs - scriptStartNs) / 1_000_000
         val scenarioSuffix = if (scenario.activeNames.isNotEmpty()) {
             " scenario=${scenario.activeNames.joinToString("+")}"
         } else ""
         DiagnosticEventLog.record(
             "RouteSync",
             "Sync ${if (success) "ok" else "failed"} (${elapsedMs}ms): " +
-                "active=${activeChannelMap.mapValues { it.value.size }} " +
+                "script=${scriptMs}ms batch=$batch active=${activeChannelMap.mapValues { it.value.size }} " +
                 "blocked=${failoverResolution.blockedUids.size} " +
                 "ipv6Off=${ipv6DisabledUids.size} " +
                 "dnsFollow=${RouteConfigProvider.isDnsFollowsChannel(context)}$scenarioSuffix",
