@@ -5,6 +5,30 @@ Release notes are generated from the matching `## vX.Y.Z` section, verbatim. Kee
 bilingual, Chinese first: the release page is what most users read.
 -->
 
+## v1.19.1-beta.1 - 2026-12-21
+
+**中文**
+
+### 优化
+
+- **路由同步性能大幅优化**：在支持的设备上批量执行实时策略路由（`ip rule`）与作用域内 DNS 防火墙（`iptables-restore`）事务更新，缩短双卡查询并在排队同步间复用通道快照，流量统计规则改为增量对账以保留实时计数。
+
+### 修复
+
+- **修复副卡「自动」模式单向锁死、开机广播超时及动态首选 UID 残留（#15）**：副卡自动模式改为双向切换（请求方式连续失败 2 次或曾成功后连续失败 3 次才降级，兼容方式失败 1 次即切回请求方式并恢复属性）；链路与 VPN 断开重同步改为先同步路由再非阻塞检查副卡拉起；`service.d` 启动脚本改用 `setsid`/`nohup` 脱离会话并在应用启动时同步更新；首次开机同步前清理上次重启残留的本模块动态 `mobile_data_preferred_uids`（保留系统/第三方条目）；诊断日志补充副卡守护进程状态与开机日志分段，加载期间禁用导出/复制按钮。
+- **优化开机及后台恢复唤醒机制以绕过应用冻结**：优先通过同步 `ContentProvider.call` 直连唤醒以自动解冻被 AOSP/OEM 墓碑冻结的进程并合并并发恢复请求，失败时降级为带 `FLAG_RECEIVER_FOREGROUND` 与临时白名单选项的前台广播并收紧接收器执行超时，消除 HyperOS 等系统下的冻结拦截与广播 ANR 警告。
+
+**English**
+
+### Performance
+
+- **Major Route Sync Speedup**: Batched live policy rule (`ip rule`) updates and scoped DNS firewall (`iptables-restore`) transactions on supported devices, shortened dual-SIM inventory queries while sharing snapshots across queued syncs, and switched traffic accounting rules to incremental reconciliation to preserve live counters.
+
+### Fixed
+
+- **Fixed Secondary SIM Auto Mode Latching, Boot Broadcast Timeout & Stale Dynamic Preferred UIDs (#15)**: Made Auto mode bidirectional (downgrading from Request mode after 2 failures, or 3 failures after a prior success, and reverting from Compatibility mode back to Request mode after 1 failure while restoring the system property); made link-change and VPN-disconnect resyncs run route sync before non-blocking secondary SIM checks; hardened the `service.d` launcher with `setsid`/`nohup` and synced it on app startup; cleared stale dynamic `mobile_data_preferred_uids` from previous boots before the first sync (preserving foreign/system entries); added a secondary SIM daemon & boot log section to diagnostics and disabled export/copy actions while loading.
+- **Improved Boot & Background Restore Wakeup Against App Freezing**: Switched primary wakeup to synchronous `ContentProvider.call` to thaw AOSP/OEM frozen processes and coalesce concurrent restore requests, upgraded the fallback broadcast with `FLAG_RECEIVER_FOREGROUND` and temporary allowlist options, and bounded receiver execution time to eliminate freeze denials and broadcast ANR warnings on HyperOS and similar ROMs.
+
 ## v1.19.0 - 2026-12-21
 
 **中文**
