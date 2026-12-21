@@ -181,4 +181,83 @@ class HotspotClientParserTest {
         assertTrue(SoftApConfig.isValidPassphrase(SoftApConfig.SECURITY_WPA3_SAE, "a".repeat(63)))
         assertFalse(SoftApConfig.isValidPassphrase(SoftApConfig.SECURITY_WPA3_SAE, "a".repeat(64)))
     }
+
+    @Test
+    fun softApConfigChannelsRoundTripAndValidation() {
+        val cfg = SoftApConfig(
+            ssid = "MultiRoute-5G",
+            passphrase = "password123",
+            securityType = SoftApConfig.SECURITY_WPA2_PSK,
+            bands = listOf(SoftApConfig.BAND_2GHZ, SoftApConfig.BAND_5GHZ),
+            channels = mapOf(
+                SoftApConfig.BAND_2GHZ to 6,
+                SoftApConfig.BAND_5GHZ to 157
+            )
+        )
+        assertNull(HotspotClientParser.validateSoftApConfig(cfg))
+        val encoded = HotspotClientParser.encodeSoftApConfigJson(cfg)
+        val decoded = HotspotClientParser.parseSoftApConfigJson(encoded)
+        assertNotNull(decoded)
+        assertEquals(mapOf(SoftApConfig.BAND_2GHZ to 6, SoftApConfig.BAND_5GHZ to 157), decoded!!.channels)
+
+        assertEquals(
+            "invalid_channel",
+            HotspotClientParser.validateSoftApConfig(
+                cfg.copy(channels = mapOf(SoftApConfig.BAND_2GHZ to 157))
+            )
+        )
+        assertEquals(
+            "invalid_channel",
+            HotspotClientParser.validateSoftApConfig(
+                cfg.copy(
+                    bands = listOf(SoftApConfig.BAND_ANY_2_5),
+                    channels = mapOf(SoftApConfig.BAND_ANY_2_5 to 36)
+                )
+            )
+        )
+        assertTrue(SoftApConfig.isDfsChannel5g(52))
+        assertTrue(SoftApConfig.isDfsChannel5g(144))
+        assertFalse(SoftApConfig.isDfsChannel5g(149))
+    }
+
+    @Test
+    fun parseSoftApCapabilityChannelsAndRadioInfo() {
+        val dumpsysLines = listOf(
+            "mSoftApCountryCode: CN",
+            "mCurrentSoftApCapability: SupportedFeatures=3199 MaximumSupportedClientNumber=32 SupportedChannelListIn24g[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13] SupportedChannelListIn5g[36, 40, 44, 48, 52, 56, 60, 64, 149, 153, 157, 161, 165] SupportedChannelListIn6g[] mCountryCodeFromDriverCN",
+            "mCurrentSoftApInfoMap {wlan2=SoftApInfo{bandwidth= 4, frequency= 5785,bssid=0a:3d:fd:ca:93:da, wifiStandard= 6}}"
+        )
+        val caps = HotspotClientParser.parseSoftApCapabilityChannels(dumpsysLines)
+        assertEquals("CN", caps.countryCode)
+        assertEquals((1..13).toList(), caps.supportedChannels24g)
+        assertEquals(listOf(36, 40, 44, 48, 52, 56, 60, 64, 149, 153, 157, 161, 165), caps.supportedChannels5g)
+        assertTrue(caps.supportedChannels6g.isEmpty())
+
+        val dumpsysRadio = HotspotClientParser.parseDumpsysSoftApRadioInfo(dumpsysLines)
+        assertEquals(1, dumpsysRadio.size)
+        assertEquals("wlan2", dumpsysRadio[0].iface)
+        assertEquals(5785, dumpsysRadio[0].frequencyMhz)
+        assertEquals(157, dumpsysRadio[0].channel)
+        assertEquals(80, dumpsysRadio[0].bandwidthMhz)
+        assertEquals("5 GHz", dumpsysRadio[0].bandLabel)
+
+        val iwLines = listOf(
+            "Interface wlan2",
+            "\ttype AP",
+            "\tchannel 157 (5785 MHz), width: 80 MHz, center1: 5775 MHz",
+            "Interface wlan3",
+            "\ttype AP",
+            "\tchannel 6 (2437 MHz), width: 20 MHz, center1: 2437 MHz"
+        )
+        val iwRadio = HotspotClientParser.parseIwDevInfo(iwLines, fallbackIface = "ap_br_wlan2")
+        assertEquals(2, iwRadio.size)
+        assertEquals("wlan2", iwRadio[0].iface)
+        assertEquals(157, iwRadio[0].channel)
+        assertEquals(80, iwRadio[0].bandwidthMhz)
+        assertEquals("5 GHz", iwRadio[0].bandLabel)
+        assertEquals("wlan3", iwRadio[1].iface)
+        assertEquals(6, iwRadio[1].channel)
+        assertEquals(20, iwRadio[1].bandwidthMhz)
+        assertEquals("2.4 GHz", iwRadio[1].bandLabel)
+    }
 }

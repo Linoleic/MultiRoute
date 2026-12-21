@@ -31,6 +31,7 @@ internal object HotspotPolicyReconciler {
     private const val MARKER_TTL_START = "__MR_BG_TTL__"
     const val MARKER_NEIGH_PREFIX = "__MR_NEIGH__:"
     const val MARKER_IW_PREFIX = "__MR_IW__:"
+    const val MARKER_IW_INFO_PREFIX = "__MR_IW_INFO__:"
 
     data class ReconcileResult(
         val ok: Boolean,
@@ -119,13 +120,18 @@ internal object HotspotPolicyReconciler {
         val blocks = mutableListOf<HotspotPolicyRuleBuilder.ClientBlockSpec>()
         val routes = mutableListOf<HotspotPolicyRuleBuilder.ClientRouteSpec>()
 
-        val vpnShareChannel = settings.vpnShareTarget.takeIf { it.isNotBlank() }?.let { target ->
-            channels.firstOrNull { ch ->
-                (ch.isVpn || RouteRuleBuilder.isTunnelInterface(ch.interfaceName)) &&
-                    (ch.interfaceName.equals(target, ignoreCase = true) || ch.id.equals(target, ignoreCase = true))
+        val isIpv6Only = settings.ipMode == HotspotIpMode.IPV6_ONLY
+        val vpnShareChannel = if (isIpv6Only) {
+            null
+        } else {
+            settings.vpnShareTarget.takeIf { it.isNotBlank() }?.let { target ->
+                channels.firstOrNull { ch ->
+                    (ch.isVpn || RouteRuleBuilder.isTunnelInterface(ch.interfaceName)) &&
+                        (ch.interfaceName.equals(target, ignoreCase = true) || ch.id.equals(target, ignoreCase = true))
+                }
             }
         }
-        val vpnShareSpec = if (tetheredInterfaces.isNotEmpty() && vpnShareChannel != null) {
+        val vpnShareSpec = if (!isIpv6Only && tetheredInterfaces.isNotEmpty() && vpnShareChannel != null) {
             HotspotPolicyRuleBuilder.VpnShareSpec(
                 vpnIface = vpnShareChannel.interfaceName,
                 vpnDnsIpv4 = vpnShareChannel.dnsServers.firstOrNull { RouteRuleBuilder.isValidPrefix("$it/32") }
@@ -145,6 +151,7 @@ internal object HotspotPolicyReconciler {
                     )
                     continue
                 }
+                if (isIpv6Only) continue
                 val resolved = resolveTargetInterface(policy.routeTarget, channels)
                 val ipv4 = client.ipv4
                 if (resolved != null && !ipv4.isNullOrBlank()) {
@@ -161,23 +168,26 @@ internal object HotspotPolicyReconciler {
             }
         }
 
-        val effectiveTtl = if (settings.fixedTtlEnabled && ttlSupportedCache && tetheredInterfaces.isNotEmpty()) {
+        val effectiveVpnCidrPassthroughs = if (isIpv6Only) emptyList() else vpnCidrPassthroughs
+        val effectiveTtl = if (!isIpv6Only && settings.fixedTtlEnabled && ttlSupportedCache && tetheredInterfaces.isNotEmpty()) {
             settings.fixedTtlValue.coerceIn(1, 255)
         } else {
             null
         }
         val effectiveIsolation = settings.clientIsolationEnabled && tetheredInterfaces.isNotEmpty()
-        val vpnKillSwitchActive = tetheredInterfaces.isNotEmpty() &&
+        val vpnKillSwitchActive = !isIpv6Only &&
+            tetheredInterfaces.isNotEmpty() &&
             settings.vpnShareTarget.isNotBlank() &&
             settings.vpnKillSwitchEnabled &&
             vpnShareSpec == null
 
         val signature = buildString {
             append(tetheredInterfaces.joinToString(",") { "${it.iface}:${it.ipv4Subnet.orEmpty()}" })
+            append("|M:").append(settings.ipMode.wireName)
             append("|V:")
             append(vpnShareSpec?.let { "${it.vpnIface}:${it.vpnDnsIpv4.orEmpty()}" }.orEmpty())
             append("|VC:")
-            append(vpnCidrPassthroughs.joinToString(",") { "${it.vpnIface}=[${it.prefixes.joinToString("+")}]" })
+            append(effectiveVpnCidrPassthroughs.joinToString(",") { "${it.vpnIface}=[${it.prefixes.joinToString("+")}]" })
             append("|K:").append(vpnKillSwitchActive)
             append("|S:").append(settings.clientStatsEnabled)
             append("|T:").append(effectiveTtl ?: 0)
@@ -189,10 +199,11 @@ internal object HotspotPolicyReconciler {
         }
         val activeCount = blocks.size + routes.size +
             (if (vpnShareSpec != null) 1 else 0) +
-            vpnCidrPassthroughs.size +
+            effectiveVpnCidrPassthroughs.size +
             (if (vpnKillSwitchActive) 1 else 0) +
             (if (effectiveTtl != null) 1 else 0) +
-            (if (effectiveIsolation) 1 else 0)
+            (if (effectiveIsolation) 1 else 0) +
+            (if (settings.ipMode != HotspotIpMode.DUAL_STACK && tetheredInterfaces.isNotEmpty()) 1 else 0)
 
         if (!force && signature == lastAppliedSignature) {
             return@withLock ReconcileResult(
@@ -213,7 +224,8 @@ internal object HotspotPolicyReconciler {
             keepBpfOffloadDisabled = settings.clientStatsEnabled,
             clientIsolationEnabled = effectiveIsolation,
             vpnKillSwitchActive = vpnKillSwitchActive,
-            vpnCidrPassthroughs = vpnCidrPassthroughs
+            vpnCidrPassthroughs = effectiveVpnCidrPassthroughs,
+            ipMode = settings.ipMode
         )
         val ok = withContext(Dispatchers.IO) {
             SuHelper.executeCommand(script)
@@ -384,6 +396,9 @@ internal object HotspotPolicyReconciler {
                 line.startsWith(MARKER_IW_PREFIX) -> {
                     val iface = line.removePrefix(MARKER_IW_PREFIX).trim()
                     currentTarget = iwByIface.getOrPut(iface) { mutableListOf() }
+                }
+                line.startsWith(MARKER_IW_INFO_PREFIX) -> {
+                    currentTarget = null
                 }
                 else -> currentTarget?.add(line)
             }

@@ -21,6 +21,36 @@ data class TetheredInterface(
 )
 
 /**
+ * Downstream IP protocol mode for tethered clients.
+ */
+enum class HotspotIpMode(val wireName: String) {
+    DUAL_STACK("dual"),
+    IPV4_ONLY("ipv4_only"),
+    IPV6_ONLY("ipv6_only");
+
+    companion object {
+        fun fromWireName(raw: String?): HotspotIpMode =
+            parseStrict(raw) ?: DUAL_STACK
+
+        fun parseStrict(raw: String?): HotspotIpMode? {
+            val normalized = raw?.trim()?.lowercase() ?: return null
+            return entries.firstOrNull { it.wireName == normalized }
+        }
+    }
+}
+
+/**
+ * Live SoftAP radio parameters observed on an active Wi-Fi tethering interface.
+ */
+data class SoftApRadioInfo(
+    val iface: String,
+    val frequencyMhz: Int,
+    val channel: Int,
+    val bandwidthMhz: Int? = null,
+    val bandLabel: String
+)
+
+/**
  * SoftAP configuration matching `android.net.wifi.SoftApConfiguration` fields.
  */
 data class SoftApConfig(
@@ -28,6 +58,7 @@ data class SoftApConfig(
     val passphrase: String,
     val securityType: Int,
     val bands: List<Int>,
+    val channels: Map<Int, Int> = emptyMap(),
     val hiddenSsid: Boolean = false,
     val autoShutdownEnabled: Boolean = true,
     val shutdownTimeoutMillis: Long = -1L,
@@ -44,6 +75,8 @@ data class SoftApConfig(
         const val BAND_ANY_2_5 = BAND_2GHZ or BAND_5GHZ
         const val BAND_6GHZ = 4
 
+        const val CHANNEL_AUTO = 0
+
         const val DEFAULT_SHUTDOWN_TIMEOUT_MILLIS = -1L
         const val MIN_SHUTDOWN_TIMEOUT_MINUTES = 1
         const val MAX_SHUTDOWN_TIMEOUT_MINUTES = 1440
@@ -53,17 +86,57 @@ data class SoftApConfig(
 
         fun isValidPassphrase(securityType: Int, passphrase: String): Boolean =
             securityType == SECURITY_OPEN || passphrase.length in 8..63
+
+        fun isValidChannelForBand(band: Int, channel: Int): Boolean {
+            if (channel == CHANNEL_AUTO) return true
+            return when (band) {
+                BAND_2GHZ -> channel in 1..14
+                BAND_5GHZ -> channel in 32..177
+                BAND_6GHZ -> channel in 1..233
+                BAND_ANY_2_5 -> false
+                else -> false
+            }
+        }
+
+        fun isDfsChannel5g(channel: Int): Boolean = channel in 52..144
+
+        fun frequencyToChannel(freqMhz: Int): Int? = when (freqMhz) {
+            in 2412..2472 -> if ((freqMhz - 2407) % 5 == 0) (freqMhz - 2407) / 5 else null
+            2484 -> 14
+            in 5160..5885 -> if ((freqMhz - 5000) % 5 == 0) (freqMhz - 5000) / 5 else null
+            in 5955..7115 -> if ((freqMhz - 5950) % 5 == 0) (freqMhz - 5950) / 5 else null
+            else -> null
+        }
+
+        fun frequencyToBandLabel(freqMhz: Int): String? = when (freqMhz) {
+            in 2400..2500 -> "2.4 GHz"
+            in 5000..5900 -> "5 GHz"
+            in 5925..7125 -> "6 GHz"
+            else -> null
+        }
     }
 }
 
 /**
- * Hardware/platform SoftAP capabilities reported by `cmd wifi get-softap-supported-features`.
+ * Hardware/platform SoftAP capabilities reported by `cmd wifi get-softap-supported-features`
+ * and driver channel capabilities from `dumpsys wifi`.
  */
 data class SoftApCapabilities(
     val wpa3Supported: Boolean = false,
     val bridgedApSupported: Boolean = false,
-    val acsSupported: Boolean = false
-)
+    val acsSupported: Boolean = false,
+    val supportedChannels24g: List<Int> = emptyList(),
+    val supportedChannels5g: List<Int> = emptyList(),
+    val supportedChannels6g: List<Int> = emptyList(),
+    val countryCode: String? = null
+) {
+    fun supportedChannelsForBand(band: Int): List<Int> = when (band) {
+        SoftApConfig.BAND_2GHZ -> supportedChannels24g
+        SoftApConfig.BAND_5GHZ -> supportedChannels5g
+        SoftApConfig.BAND_6GHZ -> supportedChannels6g
+        else -> emptyList()
+    }
+}
 
 /**
  * A client device observed on an active tethered downstream interface.
@@ -115,10 +188,15 @@ data class HotspotSettings(
     val clientStatsEnabled: Boolean = false,
     val fixedTtlEnabled: Boolean = false,
     val fixedTtlValue: Int = 64,
-    val clientIsolationEnabled: Boolean = false
+    val clientIsolationEnabled: Boolean = false,
+    val ipMode: HotspotIpMode = HotspotIpMode.DUAL_STACK
 ) {
     fun hasActivePolicy(): Boolean =
-        vpnShareTarget.isNotBlank() || clientStatsEnabled || fixedTtlEnabled || clientIsolationEnabled
+        vpnShareTarget.isNotBlank() ||
+            clientStatsEnabled ||
+            fixedTtlEnabled ||
+            clientIsolationEnabled ||
+            ipMode != HotspotIpMode.DUAL_STACK
 }
 
 /**
@@ -126,6 +204,7 @@ data class HotspotSettings(
  */
 data class HotspotManagementState(
     val tetheredInterfaces: List<TetheredInterface> = emptyList(),
+    val radioInfoByIface: Map<String, List<SoftApRadioInfo>> = emptyMap(),
     val wifiTetheringActive: Boolean = false,
     val usbTetheringActive: Boolean = false,
     val bpfOffloadEnabled: Boolean = false,

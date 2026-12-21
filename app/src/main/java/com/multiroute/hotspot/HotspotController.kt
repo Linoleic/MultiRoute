@@ -37,8 +37,12 @@ internal class HotspotController(
         private const val MARKER_LEASES_START = "__MR_LEASES_START__"
         private const val MARKER_NETDEV_START = "__MR_NETDEV_START__"
         private const val MARKER_TTL_START = "__MR_TTL_START__"
+        private const val MARKER_WIFI_CAPS_START = "__MR_WIFI_CAPS_START__"
         private const val MARKER_STATS_START = "__MR_STATS_START__"
     }
+
+    @Volatile
+    private var cachedChannelCaps: SoftApCapabilities? = null
 
     private val _state = MutableStateFlow(
         HotspotManagementState(
@@ -69,6 +73,7 @@ internal class HotspotController(
         val nowMs = SystemClock.elapsedRealtime()
 
         val ttlProbedAlready = HotspotPolicyReconciler.isTtlProbed()
+        val fetchWifiCaps = includeConfig || cachedChannelCaps == null
         val snapshot = withContext(Dispatchers.IO) {
             val baseCmd = buildString {
                 append("echo $MARKER_TETHER_START; /system/bin/dumpsys tethering 2>/dev/null; ")
@@ -79,28 +84,63 @@ internal class HotspotController(
                 if (!ttlProbedAlready) {
                     append("; echo $MARKER_TTL_START; cat /proc/net/ip_tables_targets 2>/dev/null || true")
                 }
+                if (fetchWifiCaps) {
+                    append("; echo $MARKER_WIFI_CAPS_START; /system/bin/dumpsys wifi 2>/dev/null | /system/bin/grep -E 'mCurrentSoftApCapability|mSoftApCountryCode|mCurrentSoftApInfoMap' 2>/dev/null || true")
+                }
             }
             val baseLines = runCatching {
-                SuHelper.executeShellWithOutput(baseCmd, timeoutSeconds = 6)
+                SuHelper.executeShellWithOutput(baseCmd, timeoutSeconds = 8)
             }.getOrDefault(emptyList())
 
             val tetherLines = HotspotPolicyReconciler.sectionLines(baseLines, MARKER_TETHER_START, MARKER_CAPS_START)
             val capsLines = HotspotPolicyReconciler.sectionLines(baseLines, MARKER_CAPS_START, MARKER_ADDR_START)
             val addrLines = HotspotPolicyReconciler.sectionLines(baseLines, MARKER_ADDR_START, MARKER_LEASES_START)
             val leaseFileLines = HotspotPolicyReconciler.sectionLines(baseLines, MARKER_LEASES_START, MARKER_NETDEV_START)
+            val netDevEndMarker = when {
+                !ttlProbedAlready -> MARKER_TTL_START
+                fetchWifiCaps -> MARKER_WIFI_CAPS_START
+                else -> null
+            }
             val netDevLines = HotspotPolicyReconciler.sectionLines(
                 baseLines,
                 MARKER_NETDEV_START,
-                if (!ttlProbedAlready) MARKER_TTL_START else null
+                netDevEndMarker
             )
             if (!ttlProbedAlready) {
-                val ttlLines = HotspotPolicyReconciler.sectionLines(baseLines, MARKER_TTL_START, null)
+                val ttlLines = HotspotPolicyReconciler.sectionLines(
+                    baseLines,
+                    MARKER_TTL_START,
+                    if (fetchWifiCaps) MARKER_WIFI_CAPS_START else null
+                )
                 HotspotPolicyReconciler.updateTtlSupported(HotspotTrafficParser.parseTtlTargetSupported(ttlLines))
+            }
+
+            val baseCaps = HotspotClientParser.parseSoftApCapabilities(capsLines)
+            val wifiCapsLines = if (fetchWifiCaps) {
+                HotspotPolicyReconciler.sectionLines(baseLines, MARKER_WIFI_CAPS_START, null)
+            } else {
+                emptyList()
+            }
+            val capabilities = if (fetchWifiCaps && wifiCapsLines.isNotEmpty()) {
+                HotspotClientParser.parseSoftApCapabilityChannels(wifiCapsLines, baseCaps).also {
+                    cachedChannelCaps = it
+                }
+            } else {
+                val cached = cachedChannelCaps
+                if (cached != null) {
+                    baseCaps.copy(
+                        supportedChannels24g = cached.supportedChannels24g,
+                        supportedChannels5g = cached.supportedChannels5g,
+                        supportedChannels6g = cached.supportedChannels6g,
+                        countryCode = cached.countryCode
+                    )
+                } else {
+                    baseCaps
+                }
             }
 
             val tetheredInterfaces = HotspotClientParser.parseTetheredInterfaces(tetherLines, addrLines)
             val bpfOffloadEnabled = HotspotClientParser.parseBpfOffloadEnabled(tetherLines)
-            val capabilities = HotspotClientParser.parseSoftApCapabilities(capsLines)
             val leases = HotspotClientParser.parseDhcpLeases(tetherLines + leaseFileLines)
             val ifaceTraffic = HotspotTrafficParser.parseInterfaceTraffic(
                 netDevLines,
@@ -108,6 +148,7 @@ internal class HotspotController(
             )
 
             var rawStatsLines: List<String> = emptyList()
+            val radioInfoByIface = linkedMapOf<String, List<SoftApRadioInfo>>()
             val clients = if (tetheredInterfaces.isNotEmpty()) {
                 val clientCmd = buildString {
                     tetheredInterfaces.forEach { entry ->
@@ -118,6 +159,12 @@ internal class HotspotController(
                         if (entry.type == TetherType.WIFI) {
                             append("echo ${HotspotPolicyReconciler.MARKER_IW_PREFIX}$safeIface; ")
                             append("if [ -x /system/bin/iw ]; then /system/bin/iw dev $safeIface station dump 2>/dev/null; fi; ")
+                            append("echo ${HotspotPolicyReconciler.MARKER_IW_INFO_PREFIX}$safeIface; ")
+                            append("if [ -x /system/bin/iw ]; then ")
+                            append("if [ -d /sys/class/net/$safeIface/brif ]; then ")
+                            append("for m in /sys/class/net/$safeIface/brif/*; do [ -e \"\$m\" ] && /system/bin/iw dev \"\${m##*/}\" info 2>/dev/null; done; ")
+                            append("else /system/bin/iw dev $safeIface info 2>/dev/null; fi; ")
+                            append("fi; ")
                         }
                     }
                     if (settings.clientStatsEnabled) {
@@ -133,6 +180,7 @@ internal class HotspotController(
                 if (statsMarkerIdx >= 0 && statsMarkerIdx + 1 < clientLines.size) {
                     rawStatsLines = clientLines.subList(statsMarkerIdx + 1, clientLines.size)
                 }
+                parseRadioInfoSections(discoveryLines, tetheredInterfaces, wifiCapsLines, radioInfoByIface)
                 HotspotPolicyReconciler.buildMergedClients(tetheredInterfaces, discoveryLines, leases)
             } else {
                 emptyList()
@@ -146,6 +194,7 @@ internal class HotspotController(
 
             RefreshSnapshot(
                 tetheredInterfaces = tetheredInterfaces,
+                radioInfoByIface = radioInfoByIface,
                 bpfOffloadEnabled = bpfOffloadEnabled,
                 capabilities = capabilities,
                 clients = clients,
@@ -177,6 +226,7 @@ internal class HotspotController(
         _state.update {
             it.copy(
                 tetheredInterfaces = snapshot.tetheredInterfaces,
+                radioInfoByIface = snapshot.radioInfoByIface,
                 wifiTetheringActive = wifiActive,
                 usbTetheringActive = usbActive,
                 bpfOffloadEnabled = snapshot.bpfOffloadEnabled,
@@ -253,6 +303,7 @@ internal class HotspotController(
                     "invalid_ssid_length" -> application.getString(R.string.hotspot_err_invalid_ssid)
                     "invalid_passphrase_length" -> application.getString(R.string.hotspot_err_invalid_passphrase)
                     "invalid_shutdown_timeout" -> application.getString(R.string.hotspot_err_invalid_timeout)
+                    "invalid_channel" -> application.getString(R.string.hotspot_err_invalid_channel)
                     else -> application.getString(R.string.hotspot_err_invalid_config)
                 }
                 _state.update { it.copy(errorMessage = msg) }
@@ -372,6 +423,10 @@ internal class HotspotController(
 
     fun setClientIsolationEnabled(enabled: Boolean) {
         updateSettingsAndApply { it.copy(clientIsolationEnabled = enabled) }
+    }
+
+    fun setIpMode(mode: HotspotIpMode) {
+        updateSettingsAndApply { it.copy(ipMode = mode) }
     }
 
     fun setClientBlocked(mac: String, blocked: Boolean) {
@@ -590,8 +645,45 @@ internal class HotspotController(
         return Result.success(lines)
     }
 
+    private fun parseRadioInfoSections(
+        discoveryLines: List<String>,
+        tetheredInterfaces: List<TetheredInterface>,
+        wifiCapsLines: List<String>,
+        out: MutableMap<String, List<SoftApRadioInfo>>
+    ) {
+        val infoLinesByIface = mutableMapOf<String, MutableList<String>>()
+        var current: MutableList<String>? = null
+        for (line in discoveryLines) {
+            when {
+                line.startsWith(HotspotPolicyReconciler.MARKER_IW_INFO_PREFIX) -> {
+                    val iface = line.removePrefix(HotspotPolicyReconciler.MARKER_IW_INFO_PREFIX).trim()
+                    current = infoLinesByIface.getOrPut(iface) { mutableListOf() }
+                }
+                line.startsWith(HotspotPolicyReconciler.MARKER_NEIGH_PREFIX) ||
+                    line.startsWith(HotspotPolicyReconciler.MARKER_IW_PREFIX) -> {
+                    current = null
+                }
+                else -> current?.add(line)
+            }
+        }
+        val wifiIfaces = tetheredInterfaces.filter { it.type == TetherType.WIFI }.map { it.iface }
+        val dumpsysFallback by lazy {
+            if (wifiCapsLines.isNotEmpty()) HotspotClientParser.parseDumpsysSoftApRadioInfo(wifiCapsLines)
+            else emptyList()
+        }
+        for (iface in wifiIfaces) {
+            val parsed = HotspotClientParser.parseIwDevInfo(infoLinesByIface[iface].orEmpty(), iface)
+            if (parsed.isNotEmpty()) {
+                out[iface] = parsed
+            } else if (dumpsysFallback.isNotEmpty()) {
+                out[iface] = dumpsysFallback
+            }
+        }
+    }
+
     private data class RefreshSnapshot(
         val tetheredInterfaces: List<TetheredInterface>,
+        val radioInfoByIface: Map<String, List<SoftApRadioInfo>>,
         val bpfOffloadEnabled: Boolean,
         val capabilities: SoftApCapabilities,
         val clients: List<HotspotClient>,

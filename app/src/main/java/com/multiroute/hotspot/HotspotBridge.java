@@ -7,9 +7,11 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Base64;
+import android.util.SparseIntArray;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
+import java.util.Iterator;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
@@ -127,6 +129,38 @@ public final class HotspotBridge {
         }
     }
 
+    private static JSONObject extractChannels(Object config) {
+        JSONObject channelsJson = new JSONObject();
+        if (Build.VERSION.SDK_INT >= 31) {
+            try {
+                Object arrObj = config.getClass().getMethod("getChannels").invoke(config);
+                if (arrObj instanceof SparseIntArray) {
+                    SparseIntArray arr = (SparseIntArray) arrObj;
+                    for (int i = 0; i < arr.size(); i++) {
+                        int band = arr.keyAt(i);
+                        int ch = arr.valueAt(i);
+                        if (band > 0) {
+                            channelsJson.put(String.valueOf(band), Math.max(0, ch));
+                        }
+                    }
+                    if (channelsJson.length() > 0) {
+                        return channelsJson;
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        try {
+            int band = (Integer) config.getClass().getMethod("getBand").invoke(config);
+            int channel = (Integer) config.getClass().getMethod("getChannel").invoke(config);
+            if (band > 0) {
+                channelsJson.put(String.valueOf(band), Math.max(0, channel));
+            }
+        } catch (Throwable ignored) {
+        }
+        return channelsJson;
+    }
+
     private static void handleGetConfig(Context context) throws Exception {
         WifiManager wm = requireWifiManager(context);
         Object config = wm.getClass().getMethod("getSoftApConfiguration").invoke(wm);
@@ -143,6 +177,7 @@ public final class HotspotBridge {
             bandsJson.put(band);
         }
         json.put("bands", bandsJson);
+        json.put("channels", extractChannels(config));
         json.put("hiddenSsid", invokeBoolean(config, "isHiddenSsid", false));
         json.put("autoShutdownEnabled", invokeBoolean(config, "isAutoShutdownEnabled", true));
         json.put("shutdownTimeoutMillis", invokeLong(config, "getShutdownTimeoutMillis", -1L));
@@ -185,7 +220,51 @@ public final class HotspotBridge {
             builderClass.getMethod("setPassphrase", String.class, int.class).invoke(builder, passphrase, securityType);
         }
 
-        if (json.has("bands")) {
+        boolean appliedChannels = false;
+        if (json.has("channels")) {
+            JSONObject channelsObj = json.optJSONObject("channels");
+            if (channelsObj != null && channelsObj.length() > 0) {
+                SparseIntArray channelsArr = new SparseIntArray();
+                boolean hasExplicitChannel = false;
+                Iterator<String> keys = channelsObj.keys();
+                while (keys.hasNext()) {
+                    String key = keys.next();
+                    try {
+                        int band = Integer.parseInt(key);
+                        int ch = channelsObj.optInt(key, 0);
+                        if (band > 0 && ch >= 0) {
+                            channelsArr.put(band, ch);
+                            if (ch > 0) {
+                                hasExplicitChannel = true;
+                            }
+                        }
+                    } catch (NumberFormatException ignored) {
+                    }
+                }
+                if (hasExplicitChannel && channelsArr.size() > 0) {
+                    if (Build.VERSION.SDK_INT >= 31) {
+                        try {
+                            builderClass.getMethod("setChannels", SparseIntArray.class)
+                                    .invoke(builder, channelsArr);
+                            appliedChannels = true;
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                    if (!appliedChannels && channelsArr.size() == 1) {
+                        try {
+                            // API 30 signature: setChannel(int channel, int band)
+                            builderClass.getMethod("setChannel", int.class, int.class)
+                                    .invoke(builder, channelsArr.valueAt(0), channelsArr.keyAt(0));
+                            appliedChannels = true;
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                }
+            }
+        }
+
+        // Calling setBands/setBand resets configured channels to 0 on Android.
+        if (!appliedChannels && json.has("bands")) {
             JSONArray bandsArr = json.getJSONArray("bands");
             if (bandsArr.length() > 0) {
                 int[] bands = new int[bandsArr.length()];

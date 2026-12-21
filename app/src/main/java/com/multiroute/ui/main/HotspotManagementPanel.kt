@@ -47,8 +47,10 @@ import com.multiroute.R
 import com.multiroute.hotspot.HotspotClient
 import com.multiroute.hotspot.HotspotClientPolicy
 import com.multiroute.hotspot.HotspotClientTraffic
+import com.multiroute.hotspot.HotspotIpMode
 import com.multiroute.hotspot.HotspotManagementState
 import com.multiroute.hotspot.SoftApConfig
+import com.multiroute.hotspot.SoftApRadioInfo
 import com.multiroute.hotspot.TetherType
 import com.multiroute.hotspot.WifiQrEncoder
 import com.multiroute.model.NetworkChannel
@@ -81,6 +83,7 @@ internal fun HotspotManagementPanel(
     var showUpstreamDialog by rememberSaveable { mutableStateOf(false) }
     var showFallbackUpstreamDialog by rememberSaveable { mutableStateOf(false) }
     var showClearPoliciesDialog by rememberSaveable { mutableStateOf(false) }
+    var showIpModeDialog by rememberSaveable { mutableStateOf(false) }
     var selectedClientMac by rememberSaveable { mutableStateOf<String?>(null) }
 
     LaunchedEffect(lifecycle, controller) {
@@ -258,9 +261,21 @@ internal fun HotspotManagementPanel(
 
         HotspotAdvancedCard(
             state = state,
+            onOpenIpModePicker = { showIpModeDialog = true },
             onToggleStats = { controller.setClientStatsEnabled(it) },
             onToggleIsolation = { controller.setClientIsolationEnabled(it) },
             onToggleFixedTtl = { controller.setFixedTtl(it) }
+        )
+    }
+
+    if (showIpModeDialog) {
+        HotspotIpModeDialog(
+            currentMode = state.settings.ipMode,
+            onSelect = { mode ->
+                controller.setIpMode(mode)
+                showIpModeDialog = false
+            },
+            onDismiss = { showIpModeDialog = false }
         )
     }
 
@@ -461,11 +476,16 @@ private fun TetheringControlCard(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         state.tetheredInterfaces.forEach { entry ->
+                            val radioInfos = if (entry.type == TetherType.WIFI) {
+                                state.radioInfoByIface[entry.iface].orEmpty()
+                            } else {
+                                emptyList()
+                            }
                             val label = buildString {
                                 append(tetherTypeLabel(entry.type))
                                 append(" · ")
                                 append(entry.iface)
-                                if (entry.type == TetherType.WIFI && wifiStatus.hotspotBand != null) {
+                                if (entry.type == TetherType.WIFI && radioInfos.isEmpty() && wifiStatus.hotspotBand != null) {
                                     append(" · ")
                                     append(wifiStatus.hotspotBand)
                                 }
@@ -486,6 +506,35 @@ private fun TetheringControlCard(
                                         text = label,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                            radioInfos.forEach { info ->
+                                val radioText = if (info.bandwidthMhz != null) {
+                                    stringResource(
+                                        R.string.hotspot_radio_info_bw,
+                                        info.bandLabel,
+                                        info.channel,
+                                        info.bandwidthMhz
+                                    )
+                                } else {
+                                    stringResource(
+                                        R.string.hotspot_radio_info_no_bw,
+                                        info.bandLabel,
+                                        info.channel
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer
+                                ) {
+                                    Text(
+                                        text = radioText,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFeatureSettings = "tnum"
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                     )
                                 }
@@ -594,8 +643,24 @@ private fun TetheringControlCard(
                 )
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    val configuredChannels = config.channels
+                        .filter { (band, ch) -> ch > 0 && band in config.bands }
+                        .toSortedMap()
+                        .values
+                        .joinToString(" / ")
+                    val summaryLine = buildString {
+                        append(config.ssid)
+                        append(" · ")
+                        append(bandSummary(config.bands))
+                        if (configuredChannels.isNotEmpty()) {
+                            append(" · ")
+                            append(stringResource(R.string.hotspot_config_channel_summary, configuredChannels))
+                        }
+                        append(" · ")
+                        append(securityLabel(config.securityType))
+                    }
                     Text(
-                        text = "${config.ssid} · ${bandSummary(config.bands)} · ${securityLabel(config.securityType)}",
+                        text = summaryLine,
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Medium
                     )
@@ -710,6 +775,13 @@ private fun HotspotUpstreamCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     when {
+                        state.settings.ipMode == HotspotIpMode.IPV6_ONLY && selectedVpnLabel != null -> {
+                            Text(
+                                text = stringResource(R.string.hotspot_ip_mode_vpn_paused_note),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.tertiary
+                            )
+                        }
                         activeVpnLabel != null -> {
                             Text(
                                 text = stringResource(R.string.hotspot_vpn_share_active_desc, activeVpnLabel),
@@ -1213,6 +1285,12 @@ private fun SoftApConfigDialog(
             }
         )
     }
+    var channel24 by rememberSaveable {
+        mutableIntStateOf(initial.channels[SoftApConfig.BAND_2GHZ] ?: SoftApConfig.CHANNEL_AUTO)
+    }
+    var channel5 by rememberSaveable {
+        mutableIntStateOf(initial.channels[SoftApConfig.BAND_5GHZ] ?: SoftApConfig.CHANNEL_AUTO)
+    }
     var hiddenSsid by rememberSaveable { mutableStateOf(initial.hiddenSsid) }
     var autoShutdown by rememberSaveable { mutableStateOf(initial.autoShutdownEnabled) }
     val presetMinutes = remember { listOf(-1, 5, 10, 15, 30, 60) }
@@ -1341,6 +1419,66 @@ private fun SoftApConfigDialog(
                     }
                 }
 
+                val channels24List = remember(capabilities.supportedChannels24g) {
+                    capabilities.supportedChannels24g.ifEmpty { (1..11).toList() }
+                }
+                val channels5List = remember(capabilities.supportedChannels5g) {
+                    capabilities.supportedChannels5g.ifEmpty { listOf(36, 40, 44, 48, 149, 153, 157, 161, 165) }
+                }
+                when (bandSelection) {
+                    SoftApConfig.BAND_2GHZ -> {
+                        ChannelChipPicker(
+                            label = stringResource(R.string.hotspot_config_channel_label),
+                            channels = channels24List,
+                            selected = channel24,
+                            markDfs = false,
+                            onSelect = { channel24 = it }
+                        )
+                    }
+                    SoftApConfig.BAND_5GHZ -> {
+                        ChannelChipPicker(
+                            label = stringResource(R.string.hotspot_config_channel_label),
+                            channels = channels5List,
+                            selected = channel5,
+                            markDfs = true,
+                            onSelect = { channel5 = it }
+                        )
+                    }
+                    99 -> {
+                        ChannelChipPicker(
+                            label = stringResource(R.string.hotspot_config_channel_24_label),
+                            channels = channels24List,
+                            selected = channel24,
+                            markDfs = false,
+                            onSelect = { channel24 = it }
+                        )
+                        ChannelChipPicker(
+                            label = stringResource(R.string.hotspot_config_channel_5_label),
+                            channels = channels5List,
+                            selected = channel5,
+                            markDfs = true,
+                            onSelect = { channel5 = it }
+                        )
+                    }
+                    SoftApConfig.BAND_ANY_2_5 -> {
+                        Text(
+                            text = stringResource(R.string.hotspot_config_channel_any_note),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                if (bandSelection != SoftApConfig.BAND_ANY_2_5) {
+                    val hintText = capabilities.countryCode?.let {
+                        stringResource(R.string.hotspot_config_channel_hint_country, it)
+                    } ?: stringResource(R.string.hotspot_config_channel_hint)
+                    Text(
+                        text = hintText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
                 OutlinedTextField(
                     value = maxClientsText,
                     onValueChange = { input -> maxClientsText = input.filter { it.isDigit() } },
@@ -1437,12 +1575,22 @@ private fun SoftApConfigDialog(
                         timeoutMode > 0 -> timeoutMode * 60_000L
                         else -> (customTimeoutText.toLongOrNull() ?: 10L) * 60_000L
                     }
+                    val channelsMap = when (bandSelection) {
+                        99 -> mapOf(
+                            SoftApConfig.BAND_2GHZ to channel24,
+                            SoftApConfig.BAND_5GHZ to channel5
+                        )
+                        SoftApConfig.BAND_ANY_2_5 -> mapOf(SoftApConfig.BAND_ANY_2_5 to SoftApConfig.CHANNEL_AUTO)
+                        SoftApConfig.BAND_5GHZ -> mapOf(SoftApConfig.BAND_5GHZ to channel5)
+                        else -> mapOf(SoftApConfig.BAND_2GHZ to channel24)
+                    }
                     onSave(
                         initial.copy(
                             ssid = ssid,
                             passphrase = if (securityType == SoftApConfig.SECURITY_OPEN) "" else passphrase,
                             securityType = securityType,
                             bands = bands,
+                            channels = channelsMap,
                             hiddenSsid = hiddenSsid,
                             autoShutdownEnabled = autoShutdown,
                             shutdownTimeoutMillis = resolvedTimeoutMillis,
@@ -1733,24 +1881,72 @@ private fun SoftApQrDialog(
 @Composable
 private fun HotspotAdvancedCard(
     state: HotspotManagementState,
+    onOpenIpModePicker: () -> Unit,
     onToggleStats: (Boolean) -> Unit,
     onToggleIsolation: (Boolean) -> Unit,
     onToggleFixedTtl: (Boolean) -> Unit
 ) {
+    val isIpv6Only = state.settings.ipMode == HotspotIpMode.IPV6_ONLY
+    val ttlEnabled = state.ttlTargetSupported && !isIpv6Only
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         SettingsSectionLabel(R.string.hotspot_advanced_title)
         Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+            SegmentedListItem(
+                onClick = onOpenIpModePicker,
+                verticalAlignment = Alignment.CenterVertically,
+                shapes = ListItemDefaults.segmentedShapes(index = 0, count = 4),
+                colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                leadingContent = {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_symbol_public),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(22.dp)
+                    )
+                },
+                content = {
+                    Text(
+                        text = stringResource(R.string.hotspot_ip_mode_title),
+                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium)
+                    )
+                },
+                supportingContent = {
+                    Text(
+                        text = ipModeDesc(state.settings.ipMode),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                },
+                trailingContent = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = ipModeShortLabel(state.settings.ipMode),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Icon(
+                            painter = painterResource(R.drawable.ic_symbol_chevron_right),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            )
             SegmentedSwitchItem(
                 title = stringResource(R.string.hotspot_stats_toggle_title),
                 summary = stringResource(R.string.hotspot_stats_toggle_desc),
                 checked = state.settings.clientStatsEnabled,
                 onCheckedChange = onToggleStats,
                 icon = R.drawable.ic_symbol_bar_chart,
-                index = 0,
-                count = 3
+                index = 1,
+                count = 4
             )
             SegmentedSwitchItem(
                 title = stringResource(R.string.hotspot_isolation_toggle_title),
@@ -1758,24 +1954,137 @@ private fun HotspotAdvancedCard(
                 checked = state.settings.clientIsolationEnabled,
                 onCheckedChange = onToggleIsolation,
                 icon = R.drawable.ic_symbol_security,
-                index = 1,
-                count = 3
+                index = 2,
+                count = 4
             )
             SegmentedSwitchItem(
                 title = stringResource(R.string.hotspot_ttl_toggle_title),
                 summary = stringResource(
-                    if (state.ttlTargetSupported) R.string.hotspot_ttl_toggle_desc
-                    else R.string.hotspot_ttl_unsupported_desc
+                    when {
+                        !state.ttlTargetSupported -> R.string.hotspot_ttl_unsupported_desc
+                        isIpv6Only -> R.string.hotspot_ttl_ipv6_only_desc
+                        else -> R.string.hotspot_ttl_toggle_desc
+                    }
                 ),
-                checked = state.settings.fixedTtlEnabled && state.ttlTargetSupported,
-                enabled = state.ttlTargetSupported,
+                checked = state.settings.fixedTtlEnabled && ttlEnabled,
+                enabled = ttlEnabled,
                 onCheckedChange = onToggleFixedTtl,
                 icon = R.drawable.ic_symbol_tune,
-                index = 2,
-                count = 3
+                index = 3,
+                count = 4
             )
         }
     }
+}
+
+@Composable
+private fun ChannelChipPicker(
+    label: String,
+    channels: List<Int>,
+    selected: Int,
+    markDfs: Boolean,
+    onSelect: (Int) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(text = label, style = MaterialTheme.typography.labelLarge)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            FilterChip(
+                selected = selected == SoftApConfig.CHANNEL_AUTO,
+                onClick = { onSelect(SoftApConfig.CHANNEL_AUTO) },
+                label = { Text(stringResource(R.string.hotspot_config_channel_auto)) }
+            )
+            channels.forEach { ch ->
+                val chipText = if (markDfs && SoftApConfig.isDfsChannel5g(ch)) {
+                    stringResource(R.string.hotspot_config_channel_dfs_suffix, ch)
+                } else {
+                    ch.toString()
+                }
+                FilterChip(
+                    selected = selected == ch,
+                    onClick = { onSelect(ch) },
+                    label = { Text(chipText) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HotspotIpModeDialog(
+    currentMode: HotspotIpMode,
+    onSelect: (HotspotIpMode) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { AutoSizeDialogTitle(stringResource(R.string.hotspot_ip_mode_dialog_title)) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                HotspotIpMode.entries.forEach { mode ->
+                    val selected = mode == currentMode
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .selectable(selected, role = Role.RadioButton) { onSelect(mode) }
+                            .padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        RadioButton(selected = selected, onClick = null)
+                        Column(
+                            modifier = Modifier.padding(start = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = ipModeTitle(mode),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = ipModeDesc(mode),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = stringResource(R.string.hotspot_ip_mode_reconnect_hint),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(android.R.string.cancel)) }
+        }
+    )
+}
+
+@Composable
+private fun ipModeTitle(mode: HotspotIpMode): String = when (mode) {
+    HotspotIpMode.DUAL_STACK -> stringResource(R.string.hotspot_ip_mode_dual)
+    HotspotIpMode.IPV4_ONLY -> stringResource(R.string.hotspot_ip_mode_ipv4)
+    HotspotIpMode.IPV6_ONLY -> stringResource(R.string.hotspot_ip_mode_ipv6)
+}
+
+@Composable
+private fun ipModeShortLabel(mode: HotspotIpMode): String = when (mode) {
+    HotspotIpMode.DUAL_STACK -> "IPv4 + IPv6"
+    HotspotIpMode.IPV4_ONLY -> stringResource(R.string.hotspot_ip_mode_ipv4)
+    HotspotIpMode.IPV6_ONLY -> stringResource(R.string.hotspot_ip_mode_ipv6_short)
+}
+
+@Composable
+private fun ipModeDesc(mode: HotspotIpMode): String = when (mode) {
+    HotspotIpMode.DUAL_STACK -> stringResource(R.string.hotspot_ip_mode_dual_desc)
+    HotspotIpMode.IPV4_ONLY -> stringResource(R.string.hotspot_ip_mode_ipv4_desc)
+    HotspotIpMode.IPV6_ONLY -> stringResource(R.string.hotspot_ip_mode_ipv6_desc)
 }
 
 @Composable

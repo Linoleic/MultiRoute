@@ -340,6 +340,103 @@ internal object HotspotClientParser {
         )
     }
 
+    private val channelList24gRegex = Regex("""SupportedChannelListIn24g\[([^\]]*)]""")
+    private val channelList5gRegex = Regex("""SupportedChannelListIn5g\[([^\]]*)]""")
+    private val channelList6gRegex = Regex("""SupportedChannelListIn6g\[([^\]]*)]""")
+    private val countryCodeRegex = Regex("""mSoftApCountryCode:\s*([A-Za-z]{2})\b""")
+    private val driverCountryCodeRegex = Regex("""mCountryCodeFromDriver([A-Za-z]{2})\b""")
+    private val iwIfaceRegex = Regex("""^\s*Interface\s+(\S+)""")
+    private val iwChannelRegex = Regex("""\bchannel\s+(\d+)\s+\((\d+)\s+MHz\)(?:,\s*width:\s*(\d+)\s+MHz)?""")
+    private val dumpsysSoftApInfoRegex = Regex("""(\w+)\s*=\s*SoftApInfo\{([^}]*)\}""")
+    private val dumpsysBandwidthRegex = Regex("""bandwidth\s*=\s*(\d+)""")
+    private val dumpsysFrequencyRegex = Regex("""frequency\s*=\s*(\d+)""")
+
+    private fun parseChannelInts(raw: String?): List<Int> =
+        raw?.split(',')
+            ?.mapNotNull { it.trim().toIntOrNull() }
+            ?.filter { it > 0 }
+            ?.distinct()
+            ?.sorted()
+            .orEmpty()
+
+    fun parseSoftApCapabilityChannels(
+        lines: Collection<String>,
+        base: SoftApCapabilities = SoftApCapabilities()
+    ): SoftApCapabilities {
+        val joined = lines.joinToString("\n")
+        val ch24 = channelList24gRegex.find(joined)?.groupValues?.get(1)?.let(::parseChannelInts)
+            ?: base.supportedChannels24g
+        val ch5 = channelList5gRegex.find(joined)?.groupValues?.get(1)?.let(::parseChannelInts)
+            ?: base.supportedChannels5g
+        val ch6 = channelList6gRegex.find(joined)?.groupValues?.get(1)?.let(::parseChannelInts)
+            ?: base.supportedChannels6g
+        val country = countryCodeRegex.find(joined)?.groupValues?.get(1)?.uppercase(Locale.US)
+            ?: driverCountryCodeRegex.find(joined)?.groupValues?.get(1)?.uppercase(Locale.US)
+            ?: base.countryCode
+        return base.copy(
+            supportedChannels24g = ch24,
+            supportedChannels5g = ch5,
+            supportedChannels6g = ch6,
+            countryCode = country
+        )
+    }
+
+    fun parseIwDevInfo(lines: Collection<String>, fallbackIface: String): List<SoftApRadioInfo> {
+        val result = mutableListOf<SoftApRadioInfo>()
+        var currentIface = fallbackIface
+        for (line in lines) {
+            iwIfaceRegex.find(line)?.let {
+                currentIface = it.groupValues[1]
+                return@let
+            }
+            val match = iwChannelRegex.find(line) ?: continue
+            val channel = match.groupValues[1].toIntOrNull() ?: continue
+            val freqMhz = match.groupValues[2].toIntOrNull() ?: continue
+            val bwMhz = match.groupValues[3].toIntOrNull()
+            val bandLabel = SoftApConfig.frequencyToBandLabel(freqMhz) ?: continue
+            result.add(
+                SoftApRadioInfo(
+                    iface = currentIface,
+                    frequencyMhz = freqMhz,
+                    channel = channel,
+                    bandwidthMhz = bwMhz,
+                    bandLabel = bandLabel
+                )
+            )
+        }
+        return result.distinctBy { it.iface to it.frequencyMhz }
+    }
+
+    fun parseDumpsysSoftApRadioInfo(lines: Collection<String>): List<SoftApRadioInfo> {
+        val joined = lines.joinToString("\n")
+        val result = mutableListOf<SoftApRadioInfo>()
+        for (entry in dumpsysSoftApInfoRegex.findAll(joined)) {
+            val iface = entry.groupValues[1]
+            val body = entry.groupValues[2]
+            val freqMhz = dumpsysFrequencyRegex.find(body)?.groupValues?.get(1)?.toIntOrNull() ?: continue
+            val channel = SoftApConfig.frequencyToChannel(freqMhz) ?: continue
+            val bandLabel = SoftApConfig.frequencyToBandLabel(freqMhz) ?: continue
+            val bwMhz = when (dumpsysBandwidthRegex.find(body)?.groupValues?.get(1)?.toIntOrNull()) {
+                1, 2 -> 20
+                3 -> 40
+                4, 5 -> 80
+                6 -> 160
+                11 -> 320
+                else -> null
+            }
+            result.add(
+                SoftApRadioInfo(
+                    iface = iface,
+                    frequencyMhz = freqMhz,
+                    channel = channel,
+                    bandwidthMhz = bwMhz,
+                    bandLabel = bandLabel
+                )
+            )
+        }
+        return result.distinctBy { it.iface to it.frequencyMhz }
+    }
+
     fun parseSoftApConfigJson(jsonText: String): SoftApConfig? = runCatching {
         val obj = JSONObject(jsonText.trim())
         val bandsArr = obj.optJSONArray("bands")
@@ -351,11 +448,26 @@ internal object HotspotClientParser {
                 }
             }
         }.ifEmpty { listOf(SoftApConfig.BAND_2GHZ) }
+        val channelsObj = obj.optJSONObject("channels")
+        val channels = buildMap {
+            if (channelsObj != null) {
+                val keys = channelsObj.keys()
+                while (keys.hasNext()) {
+                    val rawKey = keys.next()
+                    val band = rawKey.toIntOrNull() ?: continue
+                    val ch = channelsObj.optInt(rawKey, -1)
+                    if (band > 0 && ch >= 0) {
+                        put(band, ch)
+                    }
+                }
+            }
+        }
         SoftApConfig(
             ssid = obj.optString("ssid", ""),
             passphrase = obj.optString("passphrase", ""),
             securityType = obj.optInt("securityType", SoftApConfig.SECURITY_WPA2_PSK),
             bands = bands,
+            channels = channels,
             hiddenSsid = obj.optBoolean("hiddenSsid", false),
             autoShutdownEnabled = obj.optBoolean("autoShutdownEnabled", true),
             shutdownTimeoutMillis = obj.optLong("shutdownTimeoutMillis", -1L),
@@ -367,7 +479,13 @@ internal object HotspotClientParser {
         put("ssid", config.ssid)
         put("passphrase", if (config.securityType == SoftApConfig.SECURITY_OPEN) "" else config.passphrase)
         put("securityType", config.securityType)
-        put("bands", JSONArray(config.bands.distinct()))
+        val distinctBands = config.bands.distinct()
+        put("bands", JSONArray(distinctBands))
+        val channelsObj = JSONObject()
+        for (band in distinctBands) {
+            channelsObj.put(band.toString(), (config.channels[band] ?: SoftApConfig.CHANNEL_AUTO).coerceAtLeast(0))
+        }
+        put("channels", channelsObj)
         put("hiddenSsid", config.hiddenSsid)
         put("autoShutdownEnabled", config.autoShutdownEnabled)
         put("shutdownTimeoutMillis", config.shutdownTimeoutMillis)
@@ -381,6 +499,11 @@ internal object HotspotClientParser {
         val ssidBytes = config.ssid.toByteArray(Charsets.UTF_8).size
         if (ssidBytes !in 1..32) return "invalid_ssid_length"
         if (config.bands.isEmpty()) return "empty_bands"
+        for ((band, channel) in config.channels) {
+            if (!SoftApConfig.isValidChannelForBand(band, channel)) {
+                return "invalid_channel"
+            }
+        }
         if (config.securityType != SoftApConfig.SECURITY_OPEN) {
             val passLen = config.passphrase.length
             if (passLen !in 8..63) return "invalid_passphrase_length"

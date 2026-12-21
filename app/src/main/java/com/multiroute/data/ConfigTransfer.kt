@@ -350,13 +350,20 @@ object ConfigTransfer {
                     val ttlEnabled = hs.boolean("fixedTtlEnabled")
                     val ttlValue = hs.integer("fixedTtlValue").also { require(it in 1..255) }
                     val isolationEnabled = if (hs.has("clientIsolationEnabled")) hs.boolean("clientIsolationEnabled") else false
+                    val ipMode = if (hs.has("ipMode")) {
+                        com.multiroute.hotspot.HotspotIpMode.parseStrict(hs.string("ipMode"))
+                            ?: error("Invalid hotspot ipMode")
+                    } else {
+                        com.multiroute.hotspot.HotspotIpMode.DUAL_STACK
+                    }
                     hotspotSettings = HotspotSettings(
                         vpnShareTarget = vpnTarget,
                         vpnKillSwitchEnabled = vpnKillSwitchEnabled,
                         clientStatsEnabled = statsEnabled,
                         fixedTtlEnabled = ttlEnabled,
                         fixedTtlValue = ttlValue,
-                        clientIsolationEnabled = isolationEnabled
+                        clientIsolationEnabled = isolationEnabled,
+                        ipMode = ipMode
                     )
                 }
                 if (h.has("clientPolicies")) {

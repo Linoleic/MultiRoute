@@ -22,7 +22,8 @@ internal object HotspotPolicyStore {
                 clientStatsEnabled = obj.optBoolean("clientStatsEnabled", false),
                 fixedTtlEnabled = obj.optBoolean("fixedTtlEnabled", false),
                 fixedTtlValue = obj.optInt("fixedTtlValue", 64).coerceIn(1, 255),
-                clientIsolationEnabled = obj.optBoolean("clientIsolationEnabled", false)
+                clientIsolationEnabled = obj.optBoolean("clientIsolationEnabled", false),
+                ipMode = HotspotIpMode.fromWireName(if (obj.has("ipMode")) obj.optString("ipMode", "") else null)
             )
         }.getOrDefault(HotspotSettings())
     }
@@ -34,6 +35,7 @@ internal object HotspotPolicyStore {
         put("fixedTtlEnabled", settings.fixedTtlEnabled)
         put("fixedTtlValue", settings.fixedTtlValue.coerceIn(1, 255))
         put("clientIsolationEnabled", settings.clientIsolationEnabled)
+        put("ipMode", settings.ipMode.wireName)
     }.toString()
 
     fun loadSettings(context: Context): HotspotSettings {

@@ -172,6 +172,32 @@ class ConfigTransferTest {
     }
 
     @Test
+    fun hotspotIpModeRoundTripsDefaultsAndRejectsInvalidValues() {
+        fun hotspotDoc(settings: JSONObject) = document().put(
+            "hotspot",
+            JSONObject()
+                .put("upstream", "default")
+                .put("settings", settings)
+        )
+        fun baseSettings() = JSONObject()
+            .put("vpnShareTarget", "")
+            .put("clientStatsEnabled", false)
+            .put("fixedTtlEnabled", false)
+            .put("fixedTtlValue", 64)
+
+        val legacy = ConfigTransfer.parse(hotspotDoc(baseSettings()).toString())!!
+        assertEquals(com.multiroute.hotspot.HotspotIpMode.DUAL_STACK, legacy.hotspotSettings?.ipMode)
+
+        val v4Only = ConfigTransfer.parse(hotspotDoc(baseSettings().put("ipMode", "ipv4_only")).toString())!!
+        assertEquals(com.multiroute.hotspot.HotspotIpMode.IPV4_ONLY, v4Only.hotspotSettings?.ipMode)
+
+        val v6Only = ConfigTransfer.parse(hotspotDoc(baseSettings().put("ipMode", "ipv6_only")).toString())!!
+        assertEquals(com.multiroute.hotspot.HotspotIpMode.IPV6_ONLY, v6Only.hotspotSettings?.ipMode)
+
+        assertNull(ConfigTransfer.parse(hotspotDoc(baseSettings().put("ipMode", "ipv9_only")).toString()))
+    }
+
+    @Test
     fun deviceSpecificSchemeCannotCrossManufacturers() {
         assertTrue(ConfigTransfer.isSchemeCompatible("auto", "Xiaomi", "Google"))
         assertFalse(ConfigTransfer.isSchemeCompatible("xiaomi_slave", "Xiaomi", "Google"))

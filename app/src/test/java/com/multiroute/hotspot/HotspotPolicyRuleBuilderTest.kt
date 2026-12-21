@@ -29,7 +29,12 @@ class HotspotPolicyRuleBuilderTest {
         assertTrue(script.contains("MULTIROUTE_TETHER_FWD"))
         assertTrue(script.contains("MULTIROUTE_TETHER_NAT"))
         assertTrue(script.contains("-D INPUT -j MULTIROUTE_TETHER_DNS6"))
-        assertFalse(script.contains("/system/bin/tc filter del"))
+        assertTrue(script.contains("-D OUTPUT -j MULTIROUTE_TETHER_IPMODE_OUT"))
+        assertTrue(script.contains("-D INPUT -j MULTIROUTE_TETHER_IPMODE_IN"))
+        assertTrue(script.contains("-D FORWARD -j MULTIROUTE_TETHER_IPMODE_FWD"))
+        assertTrue(script.contains("/system/bin/tc filter del dev ap_br_wlan2 ingress pref 1200"))
+        assertTrue(script.contains("/system/bin/tc filter del dev ap_br_wlan2 egress pref 1200"))
+        assertFalse(script.contains("/system/bin/tc filter del dev ap_br_wlan2 ingress 2>/dev/null"))
         assertFalse(script.contains("rule add"))
     }
 
@@ -329,5 +334,96 @@ class HotspotPolicyRuleBuilderTest {
         assertTrue(combined.contains("lookup tun0 pref 14350;"))
         // Primary shared VPN (tun0) must not be duplicated in CIDR passthroughs
         assertFalse(combined.contains("to 10.0.0.0/8 lookup tun0 pref 14275;"))
+    }
+
+    @Test
+    fun dualStackVpnShareSuppressesRaRsOnlyWithoutPhysicalBypassClient() {
+        val noBypass = HotspotPolicyRuleBuilder.buildClientPolicyScript(
+            tetheredInterfaces = tethered,
+            blocks = emptyList(),
+            routes = emptyList(),
+            vpnShare = HotspotPolicyRuleBuilder.VpnShareSpec(vpnIface = "tun0", vpnDnsIpv4 = "198.18.0.2"),
+            ipMode = HotspotIpMode.DUAL_STACK
+        )
+        assertTrue(noBypass.contains("-A MULTIROUTE_TETHER_IPMODE_OUT -o ap_br_wlan2 -p icmpv6 --icmpv6-type router-advertisement -j DROP;"))
+        assertTrue(noBypass.contains("-A MULTIROUTE_TETHER_IPMODE_IN -i ap_br_wlan2 -p icmpv6 --icmpv6-type router-solicitation -j DROP;"))
+
+        val withBypass = HotspotPolicyRuleBuilder.buildClientPolicyScript(
+            tetheredInterfaces = tethered,
+            blocks = emptyList(),
+            routes = listOf(
+                HotspotPolicyRuleBuilder.ClientRouteSpec(
+                    mac = "aa:bb:cc:dd:ee:02",
+                    ipv4 = "192.168.183.20",
+                    downstreamIface = "ap_br_wlan2",
+                    targetIface = "wlan0",
+                    blockIpv6Leak = false,
+                    isVpnTarget = false
+                )
+            ),
+            vpnShare = HotspotPolicyRuleBuilder.VpnShareSpec(vpnIface = "tun0", vpnDnsIpv4 = "198.18.0.2"),
+            ipMode = HotspotIpMode.DUAL_STACK
+        )
+        assertFalse(withBypass.contains("-A MULTIROUTE_TETHER_IPMODE_OUT"))
+        assertFalse(withBypass.contains("-A MULTIROUTE_TETHER_IPMODE_IN"))
+    }
+
+    @Test
+    fun ipv4OnlySuppressesRaRsDns6AndIpv6Forward() {
+        val script = HotspotPolicyRuleBuilder.buildClientPolicyScript(
+            tetheredInterfaces = tethered,
+            blocks = emptyList(),
+            routes = emptyList(),
+            ipMode = HotspotIpMode.IPV4_ONLY
+        )
+        assertTrue(script.contains("/system/bin/tc filter del dev ap_br_wlan2 ingress 2>/dev/null || true;"))
+        assertTrue(script.contains("-A MULTIROUTE_TETHER_IPMODE_OUT -o ap_br_wlan2 -p icmpv6 --icmpv6-type router-advertisement -j DROP;"))
+        assertTrue(script.contains("-A MULTIROUTE_TETHER_IPMODE_IN -i ap_br_wlan2 -p icmpv6 --icmpv6-type router-solicitation -j DROP;"))
+        assertTrue(script.contains("-A MULTIROUTE_TETHER_IPMODE_IN -i ap_br_wlan2 -p udp --dport 53 -j REJECT --reject-with icmp6-port-unreachable;"))
+        assertTrue(script.contains("-A MULTIROUTE_TETHER_IPMODE_IN -i ap_br_wlan2 -p tcp --dport 853 -j REJECT --reject-with tcp-reset;"))
+        assertTrue(script.contains("-A MULTIROUTE_TETHER_IPMODE_FWD -i ap_br_wlan2 -j REJECT --reject-with icmp6-adm-prohibited;"))
+    }
+
+    @Test
+    fun ipv6OnlyBlocksDhcpv4AfterClearingBpfAndSkipsIpv4Policies() {
+        val script = HotspotPolicyRuleBuilder.buildClientPolicyScript(
+            tetheredInterfaces = tethered,
+            blocks = listOf(HotspotPolicyRuleBuilder.ClientBlockSpec("aa:bb:cc:dd:ee:01", "ap_br_wlan2")),
+            routes = listOf(
+                HotspotPolicyRuleBuilder.ClientRouteSpec(
+                    mac = "aa:bb:cc:dd:ee:02",
+                    ipv4 = "192.168.183.20",
+                    downstreamIface = "ap_br_wlan2",
+                    targetIface = "rmnet_data5"
+                )
+            ),
+            vpnShare = HotspotPolicyRuleBuilder.VpnShareSpec(vpnIface = "tun0", vpnDnsIpv4 = "198.18.0.2"),
+            fixedTtlValue = 64,
+            clientIsolationEnabled = true,
+            vpnKillSwitchActive = true,
+            vpnCidrPassthroughs = listOf(
+                HotspotPolicyRuleBuilder.VpnCidrPassthroughSpec(vpnIface = "tun2", prefixes = listOf("100.64.0.0/10"))
+            ),
+            ipMode = HotspotIpMode.IPV6_ONLY
+        )
+        val clearIdx = script.indexOf("/system/bin/tc filter del dev ap_br_wlan2 ingress 2>/dev/null || true;")
+        val addIngressIdx = script.indexOf("/system/bin/tc filter add dev ap_br_wlan2 ingress pref 1200 protocol ip u32 match ip protocol 17 0xff match ip dport 67 0xffff action drop")
+        val addEgressIdx = script.indexOf("/system/bin/tc filter add dev ap_br_wlan2 egress pref 1200 protocol ip u32 match ip protocol 17 0xff match ip sport 67 0xffff action drop")
+        assertTrue(clearIdx >= 0)
+        assertTrue(addIngressIdx > clearIdx)
+        assertTrue(addEgressIdx > clearIdx)
+        assertTrue(script.contains("/system/bin/tc qdisc add dev ap_br_wlan2 clsact 2>/dev/null || true;"))
+        assertTrue(script.contains("/system/bin/iptables -t filter -A MULTIROUTE_TETHER_IPMODE_IN -i ap_br_wlan2 -p udp --dport 67 -j DROP;"))
+        assertTrue(script.contains("/system/bin/iptables -t filter -A MULTIROUTE_TETHER_IPMODE_OUT -o ap_br_wlan2 -p udp --sport 67 -j DROP;"))
+        assertTrue(script.contains("/system/bin/iptables -t filter -A MULTIROUTE_TETHER_IPMODE_FWD -i ap_br_wlan2 -j REJECT --reject-with icmp-admin-prohibited;"))
+        // Incompatible IPv4 policies must be skipped
+        assertFalse(script.contains("lookup tun0 pref 14350"))
+        assertFalse(script.contains("lookup rmnet_data5 pref 14300"))
+        assertFalse(script.contains("lookup tun2 pref 14275"))
+        assertFalse(script.contains("-j TTL --ttl-set 64"))
+        assertFalse(script.contains("-I FORWARD 1 -j MULTIROUTE_TETHER_KILL"))
+        // MAC block and isolation remain active
+        assertTrue(script.contains("-A MULTIROUTE_TETHER_BLOCK -i ap_br_wlan2 -m mac --mac-source aa:bb:cc:dd:ee:01 -j DROP;"))
+        assertTrue(script.contains("-A MULTIROUTE_TETHER_ISO -i ap_br_wlan2 -o ap_br_wlan2 -j DROP;"))
     }
 }
