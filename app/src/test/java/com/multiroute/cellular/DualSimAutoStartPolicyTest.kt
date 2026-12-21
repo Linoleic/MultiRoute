@@ -24,11 +24,40 @@ class DualSimAutoStartPolicyTest {
     )
 
     @Test
-    fun sanitizePreferredModeFallsBackToRequestMode() {
+    fun sanitizePreferredModeFallsBackToAutoMode() {
         assertEquals(1, DualSimController.sanitizePreferredMode(1))
         assertEquals(2, DualSimController.sanitizePreferredMode(2))
-        assertEquals(2, DualSimController.sanitizePreferredMode(0))
-        assertEquals(2, DualSimController.sanitizePreferredMode(99))
+        assertEquals(3, DualSimController.sanitizePreferredMode(3))
+        assertEquals(3, DualSimController.sanitizePreferredMode(0))
+        assertEquals(3, DualSimController.sanitizePreferredMode(99))
+    }
+
+    @Test
+    fun autoModeFallbackAndEffectiveModeParsing() {
+        assertTrue(DualSimRetryPolicy.shouldFallbackFromRequestToCompat(autoMode = true, isRestricted = true, consecutiveFailures = 1))
+        assertFalse(DualSimRetryPolicy.shouldFallbackFromRequestToCompat(autoMode = true, isRestricted = true, consecutiveFailures = 0))
+        assertFalse(DualSimRetryPolicy.shouldFallbackFromRequestToCompat(autoMode = true, isRestricted = false, consecutiveFailures = 2))
+        assertFalse(DualSimRetryPolicy.shouldFallbackFromRequestToCompat(autoMode = false, isRestricted = true, consecutiveFailures = 2))
+
+        assertEquals(0, DualSimController.parseEffectiveMode("123:1", daemonPid = 123, configuredMode = 0))
+        assertEquals(1, DualSimController.parseEffectiveMode("123:2", daemonPid = 123, configuredMode = 1))
+        assertEquals(2, DualSimController.parseEffectiveMode("123:1", daemonPid = 123, configuredMode = 2))
+        assertEquals(1, DualSimController.parseEffectiveMode("123:1\n", daemonPid = 123, configuredMode = 3))
+        assertEquals(2, DualSimController.parseEffectiveMode("999:1\n", daemonPid = 123, configuredMode = 3))
+        assertEquals(2, DualSimController.parseEffectiveMode(null, daemonPid = 123, configuredMode = 3))
+    }
+
+    @Test
+    fun buildBootAutoStartScriptContainsUninstallCleanupAndMode() {
+        val script = DualSimController.buildBootAutoStartScript(mode = DualSimController.MODE_AUTO)
+        assertTrue(script.contains("#!/system/bin/sh"))
+        assertTrue(script.contains("03-multiroute-dualsim.sh"))
+        assertTrue(script.contains("last_dualsim_boot.log"))
+        assertTrue(script.contains("dualsim_effective_mode"))
+        assertTrue(script.contains("com.multiroute.cellular.DualSimDaemon 3"))
+        assertTrue(script.contains("pm path io.github.linoleic.multiroute"))
+        assertTrue(script.contains("setsid /system/bin/env CLASSPATH="))
+        assertFalse(script.contains("@@"))
     }
 
     @Test
@@ -105,6 +134,7 @@ class DualSimAutoStartPolicyTest {
 
         assertTrue(DualSimController.shouldRearmRunningDaemon(autoStartEnabled = true, currentMode = 2, subscriptions = offlineSims))
         assertTrue(DualSimController.shouldRearmRunningDaemon(autoStartEnabled = true, currentMode = 1, subscriptions = offlineSims))
+        assertTrue(DualSimController.shouldRearmRunningDaemon(autoStartEnabled = true, currentMode = 3, subscriptions = offlineSims))
         assertFalse(DualSimController.shouldRearmRunningDaemon(autoStartEnabled = true, currentMode = 2, subscriptions = onlineSims))
         assertFalse(DualSimController.shouldRearmRunningDaemon(autoStartEnabled = true, currentMode = 0, subscriptions = offlineSims))
         assertFalse(DualSimController.shouldRearmRunningDaemon(autoStartEnabled = false, currentMode = 2, subscriptions = offlineSims))
@@ -247,10 +277,9 @@ class DualSimAutoStartPolicyTest {
         assertFalse(gate.shouldTrigger(runningMode = 0, defaultSubId = 1, hasSecondarySim = true, hasSecondaryOnline = false))
         assertFalse(gate.shouldTrigger(runningMode = 2, defaultSubId = 1, hasSecondarySim = false, hasSecondaryOnline = false))
 
-        // First offline episode: triggers once, then blocked by 30s cooldown
-        assertTrue(gate.shouldTrigger(runningMode = 2, defaultSubId = 1, hasSecondarySim = true, hasSecondaryOnline = false))
-        assertFalse(gate.shouldTrigger(runningMode = 2, defaultSubId = 1, hasSecondarySim = true, hasSecondaryOnline = false))
-
+        // Auto mode (3) also triggers recovery
+        assertTrue(gate.shouldTrigger(runningMode = 3, defaultSubId = 1, hasSecondarySim = true, hasSecondaryOnline = false))
+        assertFalse(gate.shouldTrigger(runningMode = 3, defaultSubId = 1, hasSecondarySim = true, hasSecondaryOnline = false))
         clock += 30_000L
         assertTrue(gate.shouldTrigger(runningMode = 2, defaultSubId = 1, hasSecondarySim = true, hasSecondaryOnline = false))
 

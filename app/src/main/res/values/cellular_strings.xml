@@ -23,9 +23,12 @@
     <string name="cellular_enable">启用</string>
     <string name="cellular_disable">停用</string>
     <string name="cellular_advanced">激活方式</string>
-    <string name="cellular_method_note">请求方式不修改双卡属性。兼容方式会临时修改系统属性，并在正常停用时恢复。</string>
-    <string name="cellular_request_method">请求方式</string>
-    <string name="cellular_property_method">兼容方式</string>
+    <string name="cellular_method_note">自动模式先尝试无侵入的请求方式，仅按本地链路状态判断是否建链（零主动探测流量）；失败时自动回退兼容方式。</string>
+    <string name="cellular_auto_method">自动（推荐）</string>
+    <string name="cellular_auto_active_request">自动选择 · 当前生效：请求方式（模式 2）</string>
+    <string name="cellular_auto_active_compat">自动选择 · 当前生效：兼容方式（模式 1）</string>
+    <string name="cellular_request_method">请求方式（模式 2）</string>
+    <string name="cellular_property_method">兼容方式（模式 1）</string>
     <string name="cellular_auto_start_title">开机自动开启</string>
-    <string name="cellular_auto_start_summary">设备重启后自动启用副卡数据通道（默认关闭）</string>
+    <string name="cellular_auto_start_summary">重启后按开关自动拉起副卡承载；模块自身不发探测包，系统原生联网校验可能产生数 KB 流量（默认关闭）</string>
 </resources>

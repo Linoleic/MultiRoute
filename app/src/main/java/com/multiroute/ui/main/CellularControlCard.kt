@@ -242,10 +242,26 @@ fun CellularControlCard(uiState: MainUiState, viewModel: MainScreenViewModel, ob
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    if (controlState.mode == 3 && controlState.effectiveMode in 1..2) {
+                        Text(
+                            text = stringResource(
+                                if (controlState.effectiveMode == 1) R.string.cellular_auto_active_compat
+                                else R.string.cellular_auto_active_request
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        FilterChip(
+                            selected = controlState.preferredMode == 3,
+                            onClick = { viewModel.setCellularPreferredMode(3) },
+                            enabled = controlState.mode == 0 && !controlState.isBusy,
+                            label = { Text(stringResource(R.string.cellular_auto_method)) }
+                        )
                         FilterChip(
                             selected = controlState.preferredMode == 2,
                             onClick = { viewModel.setCellularPreferredMode(2) },

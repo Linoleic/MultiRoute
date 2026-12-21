@@ -770,7 +770,7 @@ internal class BootRestoreWatchdog(
                 // Explicit component: an implicit broadcast is dropped when the app is not running,
                 // which is exactly the boot-time case this exists for.
                 component = ComponentName(RESTORE_PACKAGE, RESTORE_RECEIVER_CLASS)
-                addFlags(FLAG_RECEIVER_INCLUDE_BACKGROUND)
+                addFlags(FLAG_RECEIVER_INCLUDE_BACKGROUND or Intent.FLAG_INCLUDE_STOPPED_PACKAGES)
                 putExtra("routes_only", routesOnly)
                 putExtra(EXTRA_RESTORE_REASON, reason)
             }
@@ -792,7 +792,7 @@ internal class BootRestoreWatchdog(
                 "am", "broadcast",
                 "-a", ACTION_RESTORE_RULES,
                 "-n", RESTORE_RECEIVER,
-                "-f", "0x01000000", // FLAG_RECEIVER_INCLUDE_BACKGROUND
+                "-f", "0x01000020", // FLAG_RECEIVER_INCLUDE_BACKGROUND | FLAG_INCLUDE_STOPPED_PACKAGES
                 "--ez", "routes_only", routesOnly.toString(),
                 "--es", EXTRA_RESTORE_REASON, reason
             )

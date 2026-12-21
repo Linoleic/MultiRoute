@@ -230,7 +230,7 @@ object ConfigTransfer {
                 values[RouteConfigProvider.KEY_FAILOVER_PROBE_URL] = url
             }
             if (s.has("secondaryCellularPreferredMode")) values[RouteConfigProvider.KEY_SECONDARY_CELLULAR_PREFERRED_MODE] =
-                s.integer("secondaryCellularPreferredMode").also { require(it in 1..2) }
+                s.integer("secondaryCellularPreferredMode").also { require(it in 1..3) }
             if (s.has("channelBackups")) {
                 val rawBackups = s.obj("channelBackups").strings()
                 require(rawBackups.all { (k, v) ->

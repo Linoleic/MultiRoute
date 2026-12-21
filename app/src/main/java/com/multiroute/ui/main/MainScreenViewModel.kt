@@ -179,6 +179,9 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
                 scenarioDelegate.refreshScenarioState()
                 envDelegate.loadTestServerConfig()
                 envDelegate.reloadCellularPreferences()
+                viewModelScope.launch {
+                    com.multiroute.cellular.DualSimController.syncBootAutoStartScript(getApplication())
+                }
                 envDelegate.refreshEnvironment()
                 hotspotController.refresh(includeConfig = false)
                 val app = getApplication<Application>()

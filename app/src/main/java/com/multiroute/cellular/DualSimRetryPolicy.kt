@@ -7,6 +7,7 @@ internal object DualSimRetryPolicy {
     const val REARM_TEARDOWN_SETTLE_MS = 1_200L
     const val UI_RECOVERY_COOLDOWN_MS = 30_000L
     const val MAX_UI_RECOVERY_ATTEMPTS = 2
+    const val AUTO_FALLBACK_FAILURE_THRESHOLD = 1
 
     enum class TopologyAction {
         NONE,
@@ -25,6 +26,12 @@ internal object DualSimRetryPolicy {
 
     fun shouldDelayRearmSubmission(forceRearm: Boolean, hadPreviousCallbacks: Boolean): Boolean =
         forceRearm && hadPreviousCallbacks
+
+    fun shouldFallbackFromRequestToCompat(
+        autoMode: Boolean,
+        isRestricted: Boolean,
+        consecutiveFailures: Int
+    ): Boolean = autoMode && isRestricted && consecutiveFailures >= AUTO_FALLBACK_FAILURE_THRESHOLD
 
     fun shouldReactToCarrierConfig(
         secondarySubId: Int,
@@ -92,7 +99,7 @@ internal class RunningDaemonRecoveryGate(
         hasSecondarySim: Boolean,
         hasSecondaryOnline: Boolean
     ): Boolean {
-        if (runningMode !in 1..2 || !hasSecondarySim || hasSecondaryOnline) {
+        if (runningMode !in 1..3 || !hasSecondarySim || hasSecondaryOnline) {
             attemptsInEpisode = 0
             lastAttemptAtMs = null
             lastObservedDefaultSubId = defaultSubId

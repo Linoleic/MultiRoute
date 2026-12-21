@@ -940,7 +940,7 @@ object RouteRuleBuilder {
                     |mkdir -p $logDir && chmod 700 $logDir
                     |if [ "${'$'}(getprop sys.boot_completed 2>/dev/null)" = "1" ] && /system/bin/pm path android >/dev/null 2>&1; then
                     |  if ! /system/bin/pm path io.github.linoleic.multiroute >/dev/null 2>&1; then$cleanupBlock
-                    |    rm -f /data/adb/service.d/00-multiroute-restore.sh /data/adb/service.d/01-multiroute-dualwifi.sh /data/adb/service.d/02-multiroute-adb.sh /data/system/multiroute_active /data/system/multiroute_rules_cache /data/system/multiroute_scenario_plans /data/system/multiroute_configured_route_interfaces "$logPath" /data/adb/multiroute/adb_boot_status /data/adb/multiroute/last_adb_boot.log 2>/dev/null
+                    |    rm -f /data/adb/service.d/00-multiroute-restore.sh /data/adb/service.d/01-multiroute-dualwifi.sh /data/adb/service.d/02-multiroute-adb.sh /data/adb/service.d/03-multiroute-dualsim.sh /data/system/multiroute_active /data/system/multiroute_rules_cache /data/system/multiroute_scenario_plans /data/system/multiroute_configured_route_interfaces "$logPath" /data/adb/multiroute/adb_boot_status /data/adb/multiroute/last_adb_boot.log /data/adb/multiroute/last_dualsim_boot.log /data/adb/multiroute/dualsim_effective_mode 2>/dev/null
                     |    exit 0
                     |  fi
                     |fi
@@ -961,7 +961,7 @@ mkdir -p @@LOG_DIR@@ && chmod 700 @@LOG_DIR@@
 cleanup_if_uninstalled() {
   if [ "@@(getprop sys.boot_completed 2>/dev/null)" = "1" ] && /system/bin/pm path android >/dev/null 2>&1; then
     if ! /system/bin/pm path io.github.linoleic.multiroute >/dev/null 2>&1; then@@CELLULAR_CLEANUP@@
-      rm -f /data/adb/service.d/00-multiroute-restore.sh /data/adb/service.d/01-multiroute-dualwifi.sh /data/adb/service.d/02-multiroute-adb.sh /data/system/multiroute_active /data/system/multiroute_rules_cache /data/system/multiroute_scenario_plans /data/system/multiroute_configured_route_interfaces "@@LOG_PATH@@" /data/adb/multiroute/adb_boot_status /data/adb/multiroute/last_adb_boot.log 2>/dev/null
+      rm -f /data/adb/service.d/00-multiroute-restore.sh /data/adb/service.d/01-multiroute-dualwifi.sh /data/adb/service.d/02-multiroute-adb.sh /data/adb/service.d/03-multiroute-dualsim.sh /data/system/multiroute_active /data/system/multiroute_rules_cache /data/system/multiroute_scenario_plans /data/system/multiroute_configured_route_interfaces "@@LOG_PATH@@" /data/adb/multiroute/adb_boot_status /data/adb/multiroute/last_adb_boot.log /data/adb/multiroute/last_dualsim_boot.log /data/adb/multiroute/dualsim_effective_mode 2>/dev/null
       exit 0
     fi
   fi
@@ -1007,7 +1007,7 @@ mkdir -p @@LOG_DIR@@ && chmod 700 @@LOG_DIR@@
 cleanup_if_uninstalled() {
   if [ "@@(getprop sys.boot_completed 2>/dev/null)" = "1" ] && /system/bin/pm path android >/dev/null 2>&1; then
     if ! /system/bin/pm path io.github.linoleic.multiroute >/dev/null 2>&1; then@@CELLULAR_CLEANUP@@
-      rm -f /data/adb/service.d/00-multiroute-restore.sh /data/adb/service.d/01-multiroute-dualwifi.sh /data/adb/service.d/02-multiroute-adb.sh /data/system/multiroute_active /data/system/multiroute_rules_cache /data/system/multiroute_scenario_plans /data/system/multiroute_configured_route_interfaces "@@LOG_PATH@@" /data/adb/multiroute/adb_boot_status /data/adb/multiroute/last_adb_boot.log 2>/dev/null
+      rm -f /data/adb/service.d/00-multiroute-restore.sh /data/adb/service.d/01-multiroute-dualwifi.sh /data/adb/service.d/02-multiroute-adb.sh /data/adb/service.d/03-multiroute-dualsim.sh /data/system/multiroute_active /data/system/multiroute_rules_cache /data/system/multiroute_scenario_plans /data/system/multiroute_configured_route_interfaces "@@LOG_PATH@@" /data/adb/multiroute/adb_boot_status /data/adb/multiroute/last_adb_boot.log /data/adb/multiroute/last_dualsim_boot.log /data/adb/multiroute/dualsim_effective_mode 2>/dev/null
       exit 0
     fi
   fi

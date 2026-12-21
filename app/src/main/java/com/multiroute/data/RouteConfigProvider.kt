@@ -405,12 +405,12 @@ class RouteConfigProvider : ContentProvider() {
 
         fun getSecondaryCellularPreferredMode(context: Context): Int {
             val sp = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
-            val saved = sp.getInt(KEY_SECONDARY_CELLULAR_PREFERRED_MODE, 2)
-            return if (saved in 1..2) saved else 2
+            val saved = sp.getInt(KEY_SECONDARY_CELLULAR_PREFERRED_MODE, 3)
+            return if (saved in 1..3) saved else 3
         }
 
         fun setSecondaryCellularPreferredMode(context: Context, mode: Int) {
-            if (mode !in 1..2) return
+            if (mode !in 1..3) return
             context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
                 .edit().putInt(KEY_SECONDARY_CELLULAR_PREFERRED_MODE, mode).apply()
         }

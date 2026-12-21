@@ -89,6 +89,17 @@ class BootRestoreWatchdogTest {
         }
     }
 
+    @Test
+    fun restoreBroadcastIncludesStoppedPackagesFlag() {
+        val sourceFile = listOf(
+            File("src/main/java/com/multiroute/hook/BootRestoreWatchdog.kt"),
+            File("app/src/main/java/com/multiroute/hook/BootRestoreWatchdog.kt")
+        ).first { it.isFile }
+        val source = sourceFile.readText()
+        assertTrue(source.contains("Intent.FLAG_INCLUDE_STOPPED_PACKAGES"))
+        assertTrue(source.contains("\"0x01000020\""))
+    }
+
     private fun extractCallArguments(source: String, prefix: String): List<String> {
         val calls = mutableListOf<String>()
         var searchFrom = 0

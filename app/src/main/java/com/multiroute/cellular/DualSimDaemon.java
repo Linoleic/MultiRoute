@@ -31,12 +31,46 @@ public final class DualSimDaemon {
     private static final int REPLY_OK = 1;
     private static final int REPLY_ALREADY_ONLINE = 2;
     static final String REARM_PREFIX = "MULTIROUTE_DUALSIM_REARM=";
+    static final String EFFECTIVE_MODE_PATH = "/data/adb/multiroute/dualsim_effective_mode";
+
+    private static void writeEffectiveMode(int mode) {
+        try {
+            java.io.File dir = new java.io.File("/data/adb/multiroute");
+            if (!dir.isDirectory()) {
+                //noinspection ResultOfMethodCallIgnored
+                dir.mkdirs();
+            }
+            java.io.File tmp = new java.io.File(dir, "dualsim_effective_mode.tmp");
+            java.io.File target = new java.io.File(EFFECTIVE_MODE_PATH);
+            String payload = android.os.Process.myPid() + ":" + mode + "\n";
+            try (java.io.FileOutputStream out = new java.io.FileOutputStream(tmp)) {
+                out.write(payload.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            }
+            //noinspection ResultOfMethodCallIgnored
+            tmp.setReadable(true, true);
+            //noinspection ResultOfMethodCallIgnored
+            tmp.renameTo(target);
+        } catch (Throwable t) {
+            android.util.Log.w("MultiRouteDualSim", "Failed to write effective mode", t);
+        }
+    }
+
+    private static void deleteEffectiveMode() {
+        try {
+            java.io.File target = new java.io.File(EFFECTIVE_MODE_PATH);
+            if (target.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                target.delete();
+            }
+        } catch (Throwable ignored) { }
+    }
 
     private static final class Session {
         final Context context;
         final ConnectivityManager cm;
-        final boolean restricted;
-        final Runnable prepareRequest;
+        final boolean autoMode;
+        boolean restricted;
+        final java.util.function.BooleanSupplier prepareCompatMode;
         final Handler handler = new Handler(Looper.getMainLooper());
         final java.util.ArrayList<ConnectivityManager.NetworkCallback> callbacks = new java.util.ArrayList<>();
         final java.util.Set<Network> availableNetworks = new java.util.HashSet<>();
@@ -44,6 +78,7 @@ public final class DualSimDaemon {
         int requestGeneration = 0;
         int refreshRetryAttempt = 0;
         int rearmAttempt = 0;
+        int autoMode2Failures = 0;
         boolean refreshRetryScheduled = false;
         boolean rearmScheduled = false;
         volatile boolean closed;
@@ -71,9 +106,17 @@ public final class DualSimDaemon {
                 }
             }
         };
-        Session(Context context, ConnectivityManager cm, boolean restricted, Runnable prepareRequest) {
-            this.context = context; this.cm = cm; this.restricted = restricted;
-            this.prepareRequest = prepareRequest;
+        Session(
+                Context context,
+                ConnectivityManager cm,
+                boolean autoMode,
+                boolean initialRestricted,
+                java.util.function.BooleanSupplier prepareCompatMode) {
+            this.context = context;
+            this.cm = cm;
+            this.autoMode = autoMode;
+            this.restricted = initialRestricted;
+            this.prepareCompatMode = prepareCompatMode;
             this.subscriptions = context.getSystemService(SubscriptionManager.class);
         }
         void close() {
@@ -127,9 +170,29 @@ public final class DualSimDaemon {
             if (closed || generation != requestGeneration || targetSub != secondary) return;
             availableNetworks.add(n);
             rearmAttempt = 0;
+            autoMode2Failures = 0;
             handler.removeCallbacks(rearmTask);
             handler.removeCallbacks(carrierConfigRearmTask);
             rearmScheduled = false;
+        }
+        private void tryFallbackToCompatIfNeeded(String reason) {
+            if (!autoMode || !restricted) return;
+            autoMode2Failures++;
+            if (!DualSimRetryPolicy.INSTANCE.shouldFallbackFromRequestToCompat(
+                    autoMode, restricted, autoMode2Failures)) {
+                return;
+            }
+            if (!prepareCompatMode.getAsBoolean()) {
+                android.util.Log.w("MultiRouteDualSim",
+                        "Auto mode fallback to compat (mode 1) could not set dualdata_status; continuing in request mode");
+                return;
+            }
+            restricted = false;
+            rearmAttempt = 0;
+            writeEffectiveMode(1);
+            android.util.Log.i("MultiRouteDualSim",
+                    "Auto mode falling back from request (mode 2) to compat (mode 1): " + reason);
+            refreshSubscriptions(true);
         }
         void onRequestLost(int generation, int targetSub, Network n) {
             if (closed || generation != requestGeneration || targetSub != secondary) return;
@@ -141,6 +204,10 @@ public final class DualSimDaemon {
         void onRequestUnavailable(int generation, int targetSub) {
             if (closed || generation != requestGeneration || targetSub != secondary) return;
             if (availableNetworks.isEmpty() && !hasSecondaryNetworkOnline(targetSub)) {
+                if (autoMode && restricted) {
+                    tryFallbackToCompatIfNeeded("request_unavailable");
+                    return;
+                }
                 scheduleRearmIfNeeded();
             }
         }
@@ -330,7 +397,9 @@ public final class DualSimDaemon {
                 if (closed || expectedGeneration != requestGeneration) return;
             }
             try {
-                prepareRequest.run();
+                if (!restricted) {
+                    prepareCompatMode.getAsBoolean();
+                }
                 // Submit independent requests immediately. A carrier may satisfy one or both
                 // with the same bearer; one rejected variant must not cancel the other.
                 boolean registered = false;
@@ -382,6 +451,11 @@ public final class DualSimDaemon {
             if (closed || secondary < 0) return;
             if (hasSecondaryNetworkOnline(secondary)) {
                 rearmAttempt = 0;
+                autoMode2Failures = 0;
+                return;
+            }
+            if (autoMode && restricted) {
+                tryFallbackToCompatIfNeeded("offline_check_timeout");
                 return;
             }
             rearmAttempt++;
@@ -459,9 +533,12 @@ public final class DualSimDaemon {
                 throw new IllegalStateException("Rearm not acknowledged: " + reply);
             }
         }
-        if (args.length != 1 || !(args[0].equals("1") || args[0].equals("2"))) {
-            throw new IllegalArgumentException("Expected mode 1 or 2");
+        if (args.length != 1 || !(args[0].equals("1") || args[0].equals("2") || args[0].equals("3"))) {
+            throw new IllegalArgumentException("Expected mode 1, 2 or 3");
         }
+        final int requestedMode = Integer.parseInt(args[0]);
+        final boolean autoMode = requestedMode == 3;
+        final boolean initialRestricted = requestedMode != 1;
         Looper.prepareMainLooper();
         CellularInventory.initializeTelephony();
         Class<?> activityThread = Class.forName("android.app.ActivityThread");
@@ -473,19 +550,29 @@ public final class DualSimDaemon {
         String key = "ril.multisim.dualdata_status";
         // Preserve an unset/empty value too; inventing "2" changes devices without this property.
         String original = (String) get.invoke(null, key, "");
-        boolean changed = args[0].equals("1") && !original.equals("1");
-        ConnectivityManager cm = context.getSystemService(ConnectivityManager.class);
-        Session session = new Session(context, cm, args[0].equals("2"), () -> {
-            if (args[0].equals("1")) {
-                try {
-                    if (!"1".equals(get.invoke(null, key, ""))) set.invoke(null, key, "1");
-                } catch (Exception e) { throw new IllegalStateException("Cannot enable dual data", e); }
+        final java.util.concurrent.atomic.AtomicBoolean compatPropertyApplied =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
+        java.util.function.BooleanSupplier prepareCompatMode = () -> {
+            try {
+                if (!"1".equals(get.invoke(null, key, ""))) {
+                    set.invoke(null, key, "1");
+                    compatPropertyApplied.set(true);
+                }
+                return true;
+            } catch (Exception e) {
+                android.util.Log.w("MultiRouteDualSim", "Cannot enable dual data property", e);
+                return false;
             }
-        });
+        };
+        ConnectivityManager cm = context.getSystemService(ConnectivityManager.class);
+        Session session = new Session(context, cm, autoMode, initialRestricted, prepareCompatMode);
         Runnable cleanup = () -> {
             session.close();
+            deleteEffectiveMode();
             try {
-                if (changed && "1".equals(get.invoke(null, key, ""))) set.invoke(null, key, original);
+                if (compatPropertyApplied.get() && "1".equals(get.invoke(null, key, ""))) {
+                    set.invoke(null, key, original);
+                }
             } catch (Exception e) { throw new IllegalStateException("Cannot restore dual data property", e); }
         };
         Runtime.getRuntime().addShutdownHook(new Thread(cleanup));
@@ -535,7 +622,14 @@ public final class DualSimDaemon {
             }, "MultiRouteDualSim-control");
             listener.setDaemon(true);
             listener.start();
-            if (changed) set.invoke(null, key, "1");
+            if (requestedMode == 1) {
+                if (!prepareCompatMode.getAsBoolean()) {
+                    throw new IllegalStateException("Cannot enable dual data");
+                }
+                writeEffectiveMode(1);
+            } else {
+                writeEffectiveMode(2);
+            }
             session.start();
             Looper.loop();
         } finally {

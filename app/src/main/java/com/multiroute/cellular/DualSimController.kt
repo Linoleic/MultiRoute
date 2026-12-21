@@ -13,15 +13,126 @@ import kotlinx.coroutines.withContext
 
 /** Manages our root secondary-SIM daemon, including optional auto-enable on boot. */
 object DualSimController {
+    const val MODE_STOPPED = 0
+    const val MODE_COMPAT = 1
+    const val MODE_REQUEST = 2
+    const val MODE_AUTO = 3
+    const val BOOT_SCRIPT_PATH = "/data/adb/service.d/03-multiroute-dualsim.sh"
+    const val BOOT_LOG_PATH = "/data/adb/multiroute/last_dualsim_boot.log"
+    const val EFFECTIVE_MODE_PATH = "/data/adb/multiroute/dualsim_effective_mode"
+
     private const val ENTRY = "com.multiroute.cellular.DualSimDaemon"
+    private const val APP_PACKAGE = "io.github.linoleic.multiroute"
+    private const val EFFECTIVE_MODE_MARKER = "__MR_EFFECTIVE_MODE__="
     private val mutex = Mutex()
     private val autoStartMutex = Mutex()
     private val uiRecoveryGate = RunningDaemonRecoveryGate(SystemClock::elapsedRealtime)
-    private val linePattern = Regex("^\\s*(\\d+)\\s+\\S*app_process(?:32|64)?\\s+/system/bin\\s+$ENTRY\\s+([12])\\s*$")
+    private val linePattern = Regex("^\\s*(\\d+)\\s+\\S*app_process(?:32|64)?\\s+/system/bin\\s+$ENTRY\\s+([123])\\s*$")
+
+    data class RunningStatus(val configuredMode: Int, val effectiveMode: Int)
 
     internal enum class RearmResult { REARMED, ALREADY_ONLINE, FAILED }
 
-    internal fun sanitizePreferredMode(mode: Int): Int = if (mode in 1..2) mode else 2
+    internal fun sanitizePreferredMode(mode: Int): Int = if (mode in 1..3) mode else MODE_AUTO
+
+    internal fun parseEffectiveMode(raw: String?, daemonPid: Int, configuredMode: Int): Int {
+        if (configuredMode == MODE_STOPPED) return MODE_STOPPED
+        if (configuredMode in 1..2) return configuredMode
+        val parts = raw?.trim()?.split(':')
+        if (parts != null && parts.size == 2) {
+            val pid = parts[0].toIntOrNull()
+            val eff = parts[1].toIntOrNull()
+            if (pid == daemonPid && eff != null && eff in 1..2) {
+                return eff
+            }
+        }
+        return MODE_REQUEST
+    }
+
+    fun buildBootAutoStartScript(mode: Int, logPath: String = BOOT_LOG_PATH): String {
+        val safeMode = sanitizePreferredMode(mode)
+        val logDir = logPath.substringBeforeLast('/', "/data/adb/multiroute")
+        val template = """
+#!/system/bin/sh
+# MultiRoute boot-time secondary SIM data daemon launcher
+# Generated automatically - do not edit by hand.
+mkdir -p @@LOG_DIR@@ && chmod 700 @@LOG_DIR@@
+
+log() {
+  echo "[@@(/system/bin/date '+%Y-%m-%d %H:%M:%S')] @@*" >> "@@LOG_PATH@@" && chmod 600 "@@LOG_PATH@@" 2>/dev/null
+}
+
+cleanup_if_uninstalled() {
+  if [ "@@(getprop sys.boot_completed 2>/dev/null)" = "1" ] && /system/bin/pm path android >/dev/null 2>&1; then
+    if ! /system/bin/pm path @@APP_PKG@@ >/dev/null 2>&1; then
+      rm -f @@BOOT_SCRIPT@@ @@LOG_PATH@@ @@EFF_PATH@@ 2>/dev/null
+      exit 0
+    fi
+  fi
+}
+
+cleanup_if_uninstalled
+
+_n=0
+while [ "@@_n" -lt 30 ]; do
+  cleanup_if_uninstalled
+  if [ "@@(getprop sys.boot_completed 2>/dev/null)" = "1" ] && /system/bin/pm path @@APP_PKG@@ >/dev/null 2>&1; then
+    break
+  fi
+  _n=@@((_n + 1))
+  sleep 3
+done
+
+cleanup_if_uninstalled
+
+if /system/bin/ps -A -o ARGS 2>/dev/null | /system/bin/grep -Eq "app_process(32|64)? /system/bin @@ENTRY@@ [123]( |$)"; then
+  log "DualSimDaemon already running; skipping boot launch"
+  exit 0
+fi
+
+_apk=@@(/system/bin/pm path @@APP_PKG@@ 2>/dev/null | /system/bin/head -n 1 | /system/bin/cut -d: -f2)
+if [ -z "@@_apk" ]; then
+  log "APK path unavailable; skipping DualSimDaemon boot launch"
+  exit 0
+fi
+
+log "launching DualSimDaemon mode=@@MODE@@"
+setsid /system/bin/env CLASSPATH="@@_apk" /system/bin/app_process /system/bin @@ENTRY@@ @@MODE@@ </dev/null >/dev/null 2>&1 &
+sleep 2
+if /system/bin/ps -A -o ARGS 2>/dev/null | /system/bin/grep -Eq "app_process(32|64)? /system/bin @@ENTRY@@ [123]( |$)"; then
+  log "DualSimDaemon mode=@@MODE@@ started"
+else
+  log "DualSimDaemon mode=@@MODE@@ failed to stay alive"
+fi
+exit 0
+"""
+        return template
+            .trimIndent()
+            .replace("@@LOG_DIR@@", logDir)
+            .replace("@@LOG_PATH@@", logPath)
+            .replace("@@BOOT_SCRIPT@@", BOOT_SCRIPT_PATH)
+            .replace("@@EFF_PATH@@", EFFECTIVE_MODE_PATH)
+            .replace("@@APP_PKG@@", APP_PACKAGE)
+            .replace("@@ENTRY@@", ENTRY)
+            .replace("@@MODE@@", safeMode.toString())
+            .replace("@@", "$")
+    }
+
+    suspend fun syncBootAutoStartScript(context: Context): Boolean = withContext(Dispatchers.IO) {
+        if (!SuHelper.isRootAvailable()) return@withContext false
+        if (!RouteConfigProvider.isSecondaryCellularAutoStartEnabled(context)) {
+            return@withContext SuHelper.executeCommand("rm -f $BOOT_SCRIPT_PATH", timeoutSeconds = 5)
+        }
+        val mode = sanitizePreferredMode(RouteConfigProvider.getSecondaryCellularPreferredMode(context))
+        val scriptContent = buildBootAutoStartScript(mode)
+        val cmd = "mkdir -p /data/adb/service.d /data/adb/multiroute && " +
+            "chmod 700 /data/adb/multiroute && " +
+            "cat << 'MCROUTE_DS_EOF' > $BOOT_SCRIPT_PATH\n" +
+            "$scriptContent\n" +
+            "MCROUTE_DS_EOF\n" +
+            "chmod 755 $BOOT_SCRIPT_PATH"
+        SuHelper.executeCommand(cmd, timeoutSeconds = 5)
+    }
 
     internal fun hasSecondaryNetwork(subscriptions: List<CellularSubscription>): Boolean =
         subscriptions.size == 2 &&
@@ -41,7 +152,7 @@ object DualSimController {
         currentMode: Int,
         subscriptions: List<CellularSubscription>
     ): Boolean = autoStartEnabled &&
-        currentMode in 1..2 &&
+        currentMode in 1..3 &&
         subscriptions.size == 2 &&
         subscriptions.singleOrNull { !it.isDefault }?.networks?.isEmpty() == true
 
@@ -57,6 +168,23 @@ object DualSimController {
         }
 
     suspend fun status(): Int = withContext(Dispatchers.IO) { processes().singleOrNull()?.second ?: 0 }
+
+    suspend fun detailedStatus(): RunningStatus = withContext(Dispatchers.IO) {
+        val output = SuHelper.executeShellWithOutput(
+            "ps -A -o PID,ARGS; echo -n '$EFFECTIVE_MODE_MARKER'; cat $EFFECTIVE_MODE_PATH 2>/dev/null || true",
+            timeoutSeconds = 5
+        )
+        val procs = output.mapNotNull { line ->
+            linePattern.matchEntire(line)?.let { it.groupValues[1].toInt() to it.groupValues[2].toInt() }
+        }
+        val running = procs.singleOrNull() ?: return@withContext RunningStatus(MODE_STOPPED, MODE_STOPPED)
+        val rawEff = output.firstOrNull { it.startsWith(EFFECTIVE_MODE_MARKER) }
+            ?.removePrefix(EFFECTIVE_MODE_MARKER)
+        RunningStatus(
+            configuredMode = running.second,
+            effectiveMode = parseEffectiveMode(rawEff, running.first, running.second)
+        )
+    }
 
     private suspend fun waitForSecondaryNetwork(
         context: Context,
@@ -84,7 +212,7 @@ object DualSimController {
             if (!SuHelper.isRootAvailable()) return@withLock false
 
             val currentMode = status()
-            if (currentMode in 1..2) {
+            if (currentMode in 1..3) {
                 CellularSubscriptions.invalidate()
                 val subs = CellularSubscriptions.read(context)
                 if (!shouldRearmRunningDaemon(autoStartEnabled = true, currentMode = currentMode, subscriptions = subs)) {
@@ -181,7 +309,7 @@ object DualSimController {
         selected: Int,
         forceRestart: Boolean = false
     ): Boolean {
-        require(selected in 0..2)
+        require(selected in 0..3)
         if (!SuHelper.isRootAvailable()) return false
         val running = processes()
         if (!forceRestart && running.size == 1 && running[0].second == selected) return true

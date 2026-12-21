@@ -39,11 +39,12 @@ internal fun resolveProxyGatewayAvailabilityNotice(
 
 data class CellularControlUiState(
     val mode: Int = 0,
+    val effectiveMode: Int = 0,
     val subscriptions: List<CellularSubscription> = emptyList(),
     val isBusy: Boolean = false,
     val hasFailed: Boolean = false,
     val detailsExpanded: Boolean = false,
-    val preferredMode: Int = 2,
+    val preferredMode: Int = 3,
     val autoStartOnBoot: Boolean = false,
     val isLoaded: Boolean = false,
     val inventoryError: String? = null

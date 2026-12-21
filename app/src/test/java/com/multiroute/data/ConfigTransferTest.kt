@@ -303,9 +303,19 @@ class ConfigTransferTest {
             settings[RouteConfigProvider.KEY_FAILOVER_PROBE_URL]
         )
 
-        val badMode = document().put(
+        val autoMode = document().put(
             "settings",
             JSONObject().put("secondaryCellularPreferredMode", 3)
+        )
+        val parsedAuto = ConfigTransfer.parse(autoMode.toString())!!
+        assertEquals(
+            3,
+            parsedAuto.rulesSettings.getValue(ConfigTransfer.Section.ROUTING)[RouteConfigProvider.KEY_SECONDARY_CELLULAR_PREFERRED_MODE]
+        )
+
+        val badMode = document().put(
+            "settings",
+            JSONObject().put("secondaryCellularPreferredMode", 4)
         )
         assertNull(ConfigTransfer.parse(badMode.toString()))
 

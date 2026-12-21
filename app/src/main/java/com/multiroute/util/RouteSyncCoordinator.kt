@@ -964,8 +964,18 @@ internal class RouteSyncCoordinator(
             }.values.flatten().toSet()
             val managedCellular = syncCellularPreferredUids(context, cellularUids)
             val cidrIfaces = vpnCidrTargets.map { it.interfaceName }.toSet()
-            val bootSaved = if (bootChannels.isEmpty() && cidrIfaces.isEmpty() && ipv6DisabledUids.isEmpty() && managedCellular.isEmpty()) {
-                shell.executeCommand("rm -f /data/adb/service.d/00-multiroute-restore.sh")
+            val bootSaved = if (bootChannels.isEmpty() && cidrIfaces.isEmpty() && ipv6DisabledUids.isEmpty()) {
+                if (managedCellular.isEmpty()) {
+                    shell.executeCommand("rm -f /data/adb/service.d/00-multiroute-restore.sh")
+                } else {
+                    // Only dynamic sim_*/vpn_* rules exist: emit a safe uninstall-cleanup stub
+                    // instead of a full `ip rule del` script that could race with live recovery.
+                    updateBootRestoreScript(
+                        "",
+                        emptyList(),
+                        managedCellularUids = managedCellular
+                    )
+                }
             } else {
                 updateBootRestoreScript(
                     bootScript,
