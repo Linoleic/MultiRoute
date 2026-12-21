@@ -96,8 +96,45 @@ class BootRestoreWatchdogTest {
             File("app/src/main/java/com/multiroute/hook/BootRestoreWatchdog.kt")
         ).first { it.isFile }
         val source = sourceFile.readText()
+        assertTrue(source.contains("RouteConfigProvider.METHOD_RESTORE_RULES"))
+        assertTrue(source.contains("Intent.FLAG_RECEIVER_FOREGROUND"))
         assertTrue(source.contains("Intent.FLAG_INCLUDE_STOPPED_PACKAGES"))
-        assertTrue(source.contains("\"0x01000020\""))
+        assertTrue(source.contains("\"0x11000020\""))
+    }
+
+    @Test
+    fun restoreDispatchCoalescerMergesOverlapsAndPrioritizesFullRestore() {
+        val coalescer = HookPolicyHelpers.RestoreDispatchCoalescer()
+
+        val first = coalescer.submit("link_changed", routesOnly = true)
+        assertEquals(
+            HookPolicyHelpers.RestoreDispatchCoalescer.RestoreRequest("link_changed", routesOnly = true),
+            first
+        )
+
+        // Overlapping requests queue behind the active run
+        assertEquals(null, coalescer.submit("link_changed", routesOnly = true))
+        assertEquals(null, coalescer.submit("boot", routesOnly = true))
+        // Upgrading boot from routesOnly=true to false must stick
+        assertEquals(null, coalescer.submit("boot", routesOnly = false))
+        assertEquals(null, coalescer.submit("boot", routesOnly = true))
+
+        // Next drained request prefers full restore (routesOnly=false)
+        assertEquals(
+            HookPolicyHelpers.RestoreDispatchCoalescer.RestoreRequest("boot", routesOnly = false),
+            coalescer.completeAndNext()
+        )
+        // Remaining link_changed runs once
+        assertEquals(
+            HookPolicyHelpers.RestoreDispatchCoalescer.RestoreRequest("link_changed", routesOnly = true),
+            coalescer.completeAndNext()
+        )
+        // Queue is empty; subsequent submit starts immediately again
+        assertEquals(null, coalescer.completeAndNext())
+        assertEquals(
+            HookPolicyHelpers.RestoreDispatchCoalescer.RestoreRequest("user_unlocked", routesOnly = false),
+            coalescer.submit("user_unlocked", routesOnly = false)
+        )
     }
 
     private fun extractCallArguments(source: String, prefix: String): List<String> {

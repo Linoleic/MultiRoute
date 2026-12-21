@@ -28,6 +28,8 @@ class RouteConfigProvider : ContentProvider() {
     companion object {
         const val AUTHORITY = "com.multiroute.provider"
         const val METHOD_RESYNC_VPN_ROUTES = "resyncVpnRoutes"
+        const val METHOD_RESTORE_RULES = "restoreRules"
+        const val EXTRA_ROUTES_ONLY = "routes_only"
         const val PREF_NAME = "multiroute_rules"
         const val METHOD_GET_ROUTE = "getRoute"
         const val METHOD_SET_ROUTE = "setRoute"
@@ -808,6 +810,26 @@ class RouteConfigProvider : ContentProvider() {
         val bundle = Bundle()
 
         when (method) {
+            METHOD_RESTORE_RULES -> {
+                if (Binder.getCallingUid() != android.os.Process.SYSTEM_UID) return null
+                val identity = Binder.clearCallingIdentity()
+                try {
+                    val routesOnly = extras?.getBoolean(EXTRA_ROUTES_ONLY, false) == true
+                    val reason = arg?.takeIf { it.isNotBlank() }
+                        ?: com.multiroute.receiver.BootCompletedReceiver.REASON_BOOT
+                    val ok = runBlocking {
+                        com.multiroute.receiver.BootRestoreRunner.execute(
+                            ctx.applicationContext,
+                            reason,
+                            routesOnly
+                        )
+                    }
+                    bundle.putBoolean("success", ok)
+                } finally {
+                    Binder.restoreCallingIdentity(identity)
+                }
+                return bundle
+            }
             METHOD_RESYNC_VPN_ROUTES -> {
                 if (Binder.getCallingUid() != android.os.Process.SYSTEM_UID) return null
                 val identity = Binder.clearCallingIdentity()

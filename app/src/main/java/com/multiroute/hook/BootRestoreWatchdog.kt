@@ -14,6 +14,7 @@ import android.net.Uri
 import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Process
@@ -117,6 +118,8 @@ internal class BootRestoreWatchdog(
     private val wifiAdbTracker = HookPolicyHelpers.WifiAdbTransitionTracker<Network>()
     private val linkStateTracker = HookPolicyHelpers.LinkStateFingerprintTracker<Network>()
     private val adbTriggerConfig = HookPolicyHelpers.AdbTriggerConfigStore()
+    private val restoreCoalescer = HookPolicyHelpers.RestoreDispatchCoalescer()
+    private val restoreWorker = Executors.newSingleThreadExecutor { Thread(it, "MultiRoute-RestoreSync") }
     private val callbackHandler: Handler by lazy {
         val thread = HandlerThread("MultiRoute-Watchdog").apply {
             isDaemon = true
@@ -758,9 +761,85 @@ internal class BootRestoreWatchdog(
      * device. The shell route is retained only as a fallback for platforms that permit it.
      */
     private fun dispatchRestoreBroadcast(routesOnly: Boolean = false, reason: String = REASON_BOOT) {
-        if (sendRestoreBroadcastInProcess(routesOnly, reason)) return
-        sendRestoreBroadcastViaShell(routesOnly, reason)
+        val first = restoreCoalescer.submit(reason, routesOnly) ?: return
+        restoreWorker.execute {
+            var current: HookPolicyHelpers.RestoreDispatchCoalescer.RestoreRequest? = first
+            while (current != null) {
+                val req = current
+                try {
+                    if (!dispatchRestoreViaProvider(req.routesOnly, req.reason)) {
+                        if (!sendRestoreBroadcastInProcess(req.routesOnly, req.reason)) {
+                            sendRestoreBroadcastViaShell(req.routesOnly, req.reason)
+                        }
+                    }
+                } finally {
+                    current = restoreCoalescer.completeAndNext()
+                }
+            }
+        }
     }
+
+    /**
+     * Primary wakeup path: Binder `ContentResolver.call()` directly into [RouteConfigProvider].
+     *
+     * Unlike background broadcasts, a synchronous Binder call from `system_server`:
+     * 1. wakes stopped packages without broadcast queue restrictions,
+     * 2. immediately thaws processes frozen by AOSP Cached App Freezer or OEM Greezer, and
+     * 3. holds an active provider reference until sync completes so the process is not re-frozen mid-sync.
+     */
+    private fun dispatchRestoreViaProvider(routesOnly: Boolean, reason: String): Boolean {
+        return try {
+            val context = SystemServerEnv.systemContext() ?: return false
+            val extras = Bundle().apply {
+                putBoolean(RouteConfigProvider.EXTRA_ROUTES_ONLY, routesOnly)
+            }
+            val result = context.contentResolver.call(
+                Uri.parse("content://" + RouteConfigProvider.AUTHORITY),
+                RouteConfigProvider.METHOD_RESTORE_RULES,
+                reason,
+                extras
+            )
+            val success = result?.getBoolean("success") == true
+            if (success) {
+                xposed.log(
+                    Log.INFO,
+                    HOOK_TAG,
+                    "[BootRestore] Restore completed via provider (reason=$reason, routesOnly=$routesOnly)."
+                )
+            } else {
+                xposed.log(
+                    Log.WARN,
+                    HOOK_TAG,
+                    "[BootRestore] Provider restore returned $success (reason=$reason); falling back to broadcast."
+                )
+            }
+            success
+        } catch (t: Throwable) {
+            xposed.log(Log.WARN, HOOK_TAG, "[BootRestore] Provider restore failed: ${t.message}")
+            false
+        }
+    }
+
+    private fun buildWakeBroadcastOptionsBundle(): Bundle? = runCatching {
+        val optionsClass = Class.forName("android.app.BroadcastOptions")
+        val options = optionsClass.getMethod("makeBasic").invoke(null) ?: return null
+        runCatching {
+            val allowlist = optionsClass.getMethod(
+                "setTemporaryAppAllowlist",
+                Long::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+                String::class.java
+            )
+            // TEMPORARY_ALLOW_LIST_TYPE_FOREGROUND_SERVICE_ALLOWED = 0, REASON_BOOT_COMPLETED = 300
+            allowlist.invoke(options, 15_000L, 0, 300, "MultiRoute restore")
+        }
+        runCatching {
+            // DEFERRAL_POLICY_NONE = 1
+            optionsClass.getMethod("setDeferralPolicy", Int::class.javaPrimitiveType).invoke(options, 1)
+        }
+        optionsClass.getMethod("toBundle").invoke(options) as? Bundle
+    }.getOrNull()
 
     /** Returns true when the broadcast was handed to ActivityManager in-process. */
     private fun sendRestoreBroadcastInProcess(routesOnly: Boolean, reason: String): Boolean {
@@ -770,11 +849,32 @@ internal class BootRestoreWatchdog(
                 // Explicit component: an implicit broadcast is dropped when the app is not running,
                 // which is exactly the boot-time case this exists for.
                 component = ComponentName(RESTORE_PACKAGE, RESTORE_RECEIVER_CLASS)
-                addFlags(FLAG_RECEIVER_INCLUDE_BACKGROUND or Intent.FLAG_INCLUDE_STOPPED_PACKAGES)
+                addFlags(
+                    Intent.FLAG_RECEIVER_FOREGROUND or
+                        FLAG_RECEIVER_INCLUDE_BACKGROUND or
+                        Intent.FLAG_INCLUDE_STOPPED_PACKAGES
+                )
                 putExtra("routes_only", routesOnly)
                 putExtra(EXTRA_RESTORE_REASON, reason)
             }
-            context.sendBroadcast(intent)
+            val options = buildWakeBroadcastOptionsBundle()
+            val sentWithOptions = if (options != null) {
+                runCatching {
+                    val sendMethod = Context::class.java.getMethod(
+                        "sendBroadcast",
+                        Intent::class.java,
+                        String::class.java,
+                        Bundle::class.java
+                    )
+                    sendMethod.invoke(context, intent, null, options)
+                    true
+                }.getOrDefault(false)
+            } else {
+                false
+            }
+            if (!sentWithOptions) {
+                context.sendBroadcast(intent)
+            }
             xposed.log(Log.INFO, HOOK_TAG, "[BootRestore] Restore broadcast sent in-process (reason=$reason).")
             true
         } catch (t: Throwable) {
@@ -792,7 +892,7 @@ internal class BootRestoreWatchdog(
                 "am", "broadcast",
                 "-a", ACTION_RESTORE_RULES,
                 "-n", RESTORE_RECEIVER,
-                "-f", "0x01000020", // FLAG_RECEIVER_INCLUDE_BACKGROUND | FLAG_INCLUDE_STOPPED_PACKAGES
+                "-f", "0x11000020", // FLAG_RECEIVER_FOREGROUND | FLAG_RECEIVER_INCLUDE_BACKGROUND | FLAG_INCLUDE_STOPPED_PACKAGES
                 "--ez", "routes_only", routesOnly.toString(),
                 "--es", EXTRA_RESTORE_REASON, reason
             )

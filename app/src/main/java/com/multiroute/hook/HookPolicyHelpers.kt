@@ -299,4 +299,38 @@ internal object HookPolicyHelpers {
             cancelPending()
         }
     }
+
+    /**
+     * Serializes and coalesces `system_server` restore requests so overlapping link/boot signals
+     * collapse cleanly without piling up parallel Binder calls or downgrading full restores.
+     */
+    class RestoreDispatchCoalescer {
+        data class RestoreRequest(val reason: String, val routesOnly: Boolean)
+
+        private var inFlight = false
+        private val pending = LinkedHashMap<String, Boolean>()
+
+        @Synchronized
+        fun submit(reason: String, routesOnly: Boolean): RestoreRequest? {
+            if (!inFlight) {
+                inFlight = true
+                return RestoreRequest(reason, routesOnly)
+            }
+            val existing = pending[reason]
+            pending[reason] = if (existing == null) routesOnly else (existing && routesOnly)
+            return null
+        }
+
+        @Synchronized
+        fun completeAndNext(): RestoreRequest? {
+            if (pending.isEmpty()) {
+                inFlight = false
+                return null
+            }
+            val nextEntry = pending.entries.firstOrNull { !it.value } ?: pending.entries.first()
+            pending.remove(nextEntry.key)
+            inFlight = true
+            return RestoreRequest(nextEntry.key, nextEntry.value)
+        }
+    }
 }
