@@ -369,6 +369,29 @@ class RootShellExecutorTest {
     }
 
     @Test
+    fun positionalDeletesAreNotReplayedAfterLosingTheExitStatus() {
+        val attempts = AtomicInteger()
+        val executor = RootShellExecutor(
+            processStarter = {
+                FakeShellProcess { cmd ->
+                    if (cmd == "edit") {
+                        attempts.incrementAndGet()
+                        ScriptReply(crashBeforeSentinel = true)
+                    } else ScriptReply()
+                }
+            },
+            logError = { _, _ -> }
+        )
+        try {
+            assertTrue(executor.executeCommand("init"))
+            assertFalse(executor.runCommand("edit", retryStaleSession = false).completedCleanly)
+            assertEquals(1, attempts.get())
+        } finally {
+            executor.closeAllIdle()
+        }
+    }
+
+    @Test
     fun globalMountNamespaceUsesDedicatedSuMPool() {
         val spawnedArgs = Collections.synchronizedList(mutableListOf<List<String>>())
         val executor = RootShellExecutor(

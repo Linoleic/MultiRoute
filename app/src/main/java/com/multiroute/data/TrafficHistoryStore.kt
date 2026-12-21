@@ -806,8 +806,22 @@ internal object TrafficHistoryCodec {
         return root.toString()
     }
 
-    fun decode(raw: String?): TrafficHistoryState {
+    /** Subtract only removed rows from the kernel baseline. Never subtract from daily totals. */
+    fun retireCounters(state: TrafficHistoryState, removed: com.multiroute.util.StatsCounters) {
+        for ((uid, counters) in removed) for ((iface, delta) in counters) {
+            val key = "$uid:$iface"
+            val old = state.lastAppCounters[key] ?: continue
+            val rx = (old.rxBytes - delta.rxBytes).coerceAtLeast(0)
+            val tx = (old.txBytes - delta.txBytes).coerceAtLeast(0)
+            val rp = (old.rxPackets - delta.rxPackets).coerceAtLeast(0)
+            val tp = (old.txPackets - delta.txPackets).coerceAtLeast(0)
+            state.lastAppCounters[key] = AppByteTotal(rx + tx, rp + tp, rx, tx, rp, tp)
+        }
+    }
+
+    fun decode(raw: String?, strict: Boolean = false): TrafficHistoryState {
         val state = TrafficHistoryState()
+        if (strict) require(!raw.isNullOrBlank())
         if (raw.isNullOrBlank()) return state
         return try {
             val root = JSONObject(raw)
@@ -901,7 +915,8 @@ internal object TrafficHistoryCodec {
                 }
             }
             state
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            if (strict) throw error
             TrafficHistoryState()
         }
     }
@@ -931,9 +946,10 @@ object TrafficHistoryStore {
     private fun storeFile(context: Context): File =
         File(context.noBackupFilesDir, FILE_NAME)
 
-    private fun loadStateLocked(context: Context): TrafficHistoryState {
+    private fun loadStateLocked(context: Context, strict: Boolean = false): TrafficHistoryState {
         val file = storeFile(context)
         if (!file.exists()) return TrafficHistoryState()
+        if (strict) return TrafficHistoryCodec.decode(file.readText(Charsets.UTF_8), strict = true)
         val raw = runCatching { file.readText(Charsets.UTF_8) }.getOrNull()
         return TrafficHistoryCodec.decode(raw)
     }
@@ -943,10 +959,7 @@ object TrafficHistoryStore {
         file.parentFile?.mkdirs()
         val tmp = File(file.parentFile, "$FILE_NAME.tmp")
         tmp.writeText(TrafficHistoryCodec.encode(state), Charsets.UTF_8)
-        if (!tmp.renameTo(file)) {
-            file.writeText(TrafficHistoryCodec.encode(state), Charsets.UTF_8)
-            tmp.delete()
-        }
+        check(tmp.renameTo(file)) { "Cannot replace traffic history" }
     }
 
     internal fun snapshotState(context: Context): TrafficHistoryState =
@@ -983,7 +996,7 @@ object TrafficHistoryStore {
         appMetaByUid: Map<Int, AppTrafficMeta> = emptyMap()
     ) {
         synchronized(lock) {
-            val state = loadStateLocked(context)
+            val state = loadStateLocked(context, strict = true)
             TrafficHistoryCodec.recordSnapshotBidirectional(
                 state = state,
                 procCounters = procCounters,
@@ -992,6 +1005,14 @@ object TrafficHistoryStore {
                 channelMetaByIface = channelMetaByIface,
                 appMetaByUid = appMetaByUid
             )
+            saveStateLocked(context, state)
+        }
+    }
+
+    internal fun retireCounters(context: Context, removed: com.multiroute.util.StatsCounters) {
+        synchronized(lock) {
+            val state = loadStateLocked(context, strict = true)
+            TrafficHistoryCodec.retireCounters(state, removed)
             saveStateLocked(context, state)
         }
     }

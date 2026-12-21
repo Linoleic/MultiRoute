@@ -11,12 +11,16 @@ import com.multiroute.cellular.CellularSubscriptions
 import com.multiroute.cellular.CellularTargets
 import com.multiroute.data.RouteConfigProvider
 import com.multiroute.data.ScenarioStore
+import com.multiroute.data.TrafficHistoryStore
+import com.multiroute.data.TrafficSnapshotCollector
+import com.multiroute.model.NetworkChannel
 import com.multiroute.hook.CellularDefaultNetworkPolicy
 import com.multiroute.model.CHANNEL_DEFAULT
 import com.multiroute.model.ScenarioObservation
 import com.multiroute.model.ScenarioResolution
 import com.multiroute.model.ScenarioTrigger
 import com.multiroute.tile.TileRefreshHelper
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -52,18 +56,6 @@ internal class RouteSyncCoordinator(
     private val supportsRestore6 by lazy { shell.executeCommand(DnsFirewall.probe(ipv6 = true)) }
     private val _activeFailoverMap = MutableStateFlow<Map<String, String>>(emptyMap())
     val activeFailoverMap: StateFlow<Map<String, String>> = _activeFailoverMap.asStateFlow()
-    private data class StatsSyncSignature(
-        val uids: List<Int>,
-        val ifaces: List<String>,
-        val bidirectional: Boolean,
-        val lanBypassUids: List<Int>,
-        val expectedIfaceByUid: Map<Int, String>,
-        val lanBypassExtraPrefixes: List<String>,
-        val vpnPassthroughCidrs: List<Pair<Int, List<String>>>,
-        val uidSlots: Map<Int, Int>
-    )
-
-    private var lastStatsSignature: StatsSyncSignature? = null
     private val statsSlotAllocator = StatsSlotAllocator()
     @Volatile
     private var cachedIpv6Capabilities: Ipv6KernelCapabilities? = null
@@ -787,7 +779,7 @@ internal class RouteSyncCoordinator(
                 timeoutSeconds = RULE_SCRIPT_TIMEOUT_SECONDS
             )
             timings.mark("apply")
-            syncStatsAccounting(context, emptyList(), emptyList())
+            syncStatsAccounting(context, runtimeChannels, ipv6Caps, emptyList(), emptyList())
             timings.mark("stats")
             val vpnPkgRoutes = if (hasAnyConfiguredTargets) {
                 collectVpnPackageRoutes(rawEffectiveRules, emptyMap(), vpnChannels)
@@ -956,9 +948,6 @@ internal class RouteSyncCoordinator(
                 .filterKeys { RouteRuleBuilder.isValidInterfaceName(it) && it !in vpnChannels.keys && !RouteRuleBuilder.isTunnelInterface(it) }
                 .values
                 .flatten()
-            val expectedIfaceByUid = activeChannelMap
-                .flatMap { (iface, uids) -> uids.map { it to iface } }
-                .toMap()
             val physicalExtraV6Prefixes = connectedPrefixes
                 .filterKeys { it !in vpnChannels.keys && !RouteRuleBuilder.isTunnelInterface(it) }
                 .values
@@ -973,10 +962,11 @@ internal class RouteSyncCoordinator(
             val accountingIfaces = runtimeChannels.filterNot { it.isHotspot }.map { it.interfaceName } + activeChannelMap.keys
             syncStatsAccounting(
                 context = context,
+                channels = runtimeChannels,
+                ipv6 = ipv6Caps,
                 routedUids = routedUids,
                 accountingInterfaces = accountingIfaces,
                 lanBypassUids = physicalRoutedUids,
-                expectedIfaceByUid = expectedIfaceByUid,
                 lanBypassExtraPrefixes = physicalExtraV6Prefixes,
                 vpnPassthroughCidrs = vpnPassthroughList
             )
@@ -1059,97 +1049,76 @@ internal class RouteSyncCoordinator(
         return shell.executeCommand(script, timeoutSeconds = timeoutSeconds)
     }
 
-    private fun syncStatsAccounting(
+    private suspend fun syncStatsAccounting(
         context: Context,
+        channels: List<NetworkChannel>,
+        ipv6: Ipv6KernelCapabilities,
         routedUids: Collection<Int>,
         accountingInterfaces: Collection<String>,
         lanBypassUids: Collection<Int> = emptyList(),
-        expectedIfaceByUid: Map<Int, String> = emptyMap(),
         lanBypassExtraPrefixes: Collection<String> = emptyList(),
         vpnPassthroughCidrs: List<Pair<Int, List<String>>> = emptyList()
     ) {
-        val safeUids = routedUids.filter(RouteRuleBuilder::isValidUid).distinct().sorted()
-        val safeIfaces = accountingInterfaces
-            .filter { RouteRuleBuilder.isValidInterfaceName(it) && it != "lo" }
-            .distinct()
-            .sorted()
-            .take(12)
-        val safeLanBypassUids = lanBypassUids.filter(RouteRuleBuilder::isValidUid).distinct().sorted()
-        val safeExpectedMap = expectedIfaceByUid
-            .filterKeys(RouteRuleBuilder::isValidUid)
-            .toSortedMap()
-        val safeLanExtra = lanBypassExtraPrefixes
-            .filter { RouteRuleBuilder.isValidPrefix(it) && !RouteRuleBuilder.isLinkLocalIpv6Prefix(it) }
-            .distinct()
-            .sorted()
-        val safeVpnCidrs = vpnPassthroughCidrs.mapNotNull { (ownerUid, prefixes) ->
-            val valid = prefixes.filter(RouteRuleBuilder::isValidPrefix).distinct().sorted()
-            if (valid.isEmpty()) null else ownerUid to valid
-        }.sortedBy { it.first }
-
-        if (safeUids.isEmpty()) {
-            com.multiroute.data.TrafficSnapshotCollector.captureAppStatsBeforeFlushSync(context)
-            val cmd = RouteRuleBuilder.buildStatsAccountingCommands(emptyList(), emptyList()).joinToString(" ")
-            shell.executeCommand(cmd, timeoutSeconds = 5)
-            statsSlotAllocator.clear()
-            lastStatsSignature = null
-            return
-        }
-
-        val bidirectional = probeConnmarkSupport()
-        val uidSlots = if (bidirectional) statsSlotAllocator.assign(safeUids) else emptyMap()
-        val signature = StatsSyncSignature(
-            uids = safeUids,
-            ifaces = safeIfaces,
-            bidirectional = bidirectional,
-            lanBypassUids = safeLanBypassUids,
-            expectedIfaceByUid = safeExpectedMap,
-            lanBypassExtraPrefixes = safeLanExtra,
-            vpnPassthroughCidrs = safeVpnCidrs,
-            uidSlots = uidSlots
-        )
-        if (signature == lastStatsSignature) {
-            val v4Present = shell.executeCommand(
-                "${RouteRuleBuilder.IPTABLES_BIN} -t mangle -C POSTROUTING -j ${RouteRuleBuilder.STATS_MANGLE_CHAIN} 2>/dev/null",
-                timeoutSeconds = 2
+        try {
+            val bidirectional = routedUids.isNotEmpty() && probeConnmarkSupport()
+            val slots = if (bidirectional) statsSlotAllocator.assign(routedUids) else emptyMap()
+            fun commands(rx: Boolean) = RouteRuleBuilder.buildStatsAccountingCommands(
+                routedUids, accountingInterfaces, rx, lanBypassUids.toSet(),
+                lanBypassExtraPrefixes, vpnPassthroughCidrs, slots
             )
-            val inPresent = !bidirectional || shell.executeCommand(
-                "${RouteRuleBuilder.IPTABLES_BIN} -t mangle -C INPUT -j ${RouteRuleBuilder.STATS_IN_MANGLE_CHAIN} 2>/dev/null",
-                timeoutSeconds = 2
-            )
-            if (v4Present && inPresent) return
-        }
-
-        com.multiroute.data.TrafficSnapshotCollector.captureAppStatsBeforeFlushSync(context)
-        val cmd = RouteRuleBuilder.buildStatsAccountingCommands(
-            routedUids = safeUids,
-            accountingInterfaces = safeIfaces,
-            enableBidirectional = bidirectional,
-            lanBypassUids = safeLanBypassUids.toSet(),
-            lanBypassExtraPrefixes = safeLanExtra,
-            vpnPassthroughCidrs = safeVpnCidrs,
-            uidSlots = uidSlots
-        ).joinToString(" ")
-        if (shell.executeCommand(cmd, timeoutSeconds = RULE_SCRIPT_TIMEOUT_SECONDS)) {
-            lastStatsSignature = signature
-        } else if (bidirectional) {
-            Log.w(TAG, "Bidirectional CONNMARK stats sync failed; falling back to outbound-only stats")
-            cachedConnmarkSupport = false
-            val fallbackCmd = RouteRuleBuilder.buildStatsAccountingCommands(
-                routedUids = safeUids,
-                accountingInterfaces = safeIfaces,
-                enableBidirectional = false,
-                lanBypassUids = safeLanBypassUids.toSet(),
-                lanBypassExtraPrefixes = safeLanExtra,
-                vpnPassthroughCidrs = safeVpnCidrs
-            ).joinToString(" ")
-            if (shell.executeCommand(fallbackCmd, timeoutSeconds = RULE_SCRIPT_TIMEOUT_SECONDS)) {
-                lastStatsSignature = signature.copy(bidirectional = false)
-            } else {
-                Log.w(TAG, "Failed to sync MULTIROUTE_STATS accounting chain")
+            val families = buildMap {
+                put(RouteRuleBuilder.IPTABLES_BIN, supportsRestore4)
+                if (ipv6.ip6tablesMangle) put(RouteRuleBuilder.IP6TABLES_BIN, supportsRestore6)
             }
-        } else {
-            Log.w(TAG, "Failed to sync MULTIROUTE_STATS accounting chain")
+            TrafficSnapshotCollector.withAccountingLock {
+                val snapshots = families.mapValues { (binary, restore) ->
+                    val result = shell.runCommand(StatsFirewall.read(binary, restore), sensitive = true)
+                    check(result.completedCleanly && result.exitCode == 0) { "Stats inventory failed" }
+                    result.output
+                }
+                fun plans(rx: Boolean): List<StatsUpdate> {
+                    val desired = commands(rx)
+                    return snapshots.map { (binary, lines) -> StatsFirewall.plan(binary, lines, desired) }
+                }
+                var updates = plans(bidirectional)
+                if (updates.all { it.edits.isEmpty() }) {
+                    if (routedUids.isEmpty()) statsSlotAllocator.clear()
+                    Log.d(TAG, "Stats rules unchanged; reused live counters")
+                    return@withAccountingLock
+                }
+                // Check CONNMARK support before either address family changes. Never replay
+                // positional edits after an ambiguous write or downgrade on a lock timeout.
+                if (bidirectional && updates.any { update ->
+                        update.edits.any { " -j CONNMARK " in it } && families.getValue(update.binary) &&
+                            !shell.executeCommand(update.script(restore = true, test = true))
+                    }) {
+                    if (updates.any { it.counters.isNotEmpty() }) {
+                        Log.w(TAG, "Stats dry run failed; retaining existing accounting")
+                        return@withAccountingLock
+                    }
+                    updates = plans(false)
+                }
+                if (updates.any { it.removed.isNotEmpty() }) {
+                    TrafficSnapshotCollector.checkpointAppStats(
+                        context, StatsFirewall.sum(updates.map { it.counters }), channels
+                    )
+                }
+                for (update in updates) {
+                    if (update.edits.isEmpty()) continue
+                    val result = shell.runCommand(
+                        update.script(families.getValue(update.binary)),
+                        timeoutSeconds = RULE_SCRIPT_TIMEOUT_SECONDS,
+                        retryStaleSession = false
+                    )
+                    check(result.completedCleanly && result.exitCode == 0) { "Stats update failed" }
+                    if (update.removed.isNotEmpty()) TrafficHistoryStore.retireCounters(context, update.removed)
+                }
+                if (routedUids.isEmpty()) statsSlotAllocator.clear()
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Log.w(TAG, "Stats reconciliation incomplete; will recheck next sync (${error.javaClass.simpleName})")
         }
     }
 

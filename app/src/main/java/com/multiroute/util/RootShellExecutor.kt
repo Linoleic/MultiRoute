@@ -139,7 +139,8 @@ internal class RootShellExecutor(
         cmd: String,
         timeoutSeconds: Long = 5,
         globalMountNamespace: Boolean = false,
-        sensitive: Boolean = false
+        sensitive: Boolean = false,
+        retryStaleSession: Boolean = true
     ): ShellExecResult {
         if (cmd.isBlank()) {
             return ShellExecResult(exitCode = 0, output = emptyList(), completedCleanly = true)
@@ -155,7 +156,7 @@ internal class RootShellExecutor(
         }
 
         var result = session.execute(cmd, effectiveTimeout)
-        if (!result.completedCleanly && !result.timedOut && borrowedFromPool) {
+        if (retryStaleSession && !result.completedCleanly && !result.timedOut && borrowedFromPool) {
             // Stale idle session might have been killed externally (e.g. root daemon restart); retry once cleanly.
             session.close()
             session = openSession(globalMountNamespace, label)

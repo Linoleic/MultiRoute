@@ -76,53 +76,27 @@ object TrafficSnapshotCollector {
         }
     }
 
-    /**
-     * Synchronous best-effort capture called inside `RouteSyncCoordinator` right before
-     * flushing or deleting `MULTIROUTE_STATS`, preserving accumulated per-app counters.
-     */
-    fun captureAppStatsBeforeFlushSync(context: Context) {
-        runCatching {
-            val hasChain = SuHelper.executeCommand(
-                "${RouteRuleBuilder.IPTABLES_BIN} -t mangle -S ${RouteRuleBuilder.STATS_MANGLE_CHAIN} >/dev/null 2>&1",
-                timeoutSeconds = 2
-            )
-            if (!hasChain) return
-            val statsLines = SuHelper.executeShellWithOutput(
-                RouteRuleBuilder.buildStatsReadCommand(),
-                timeoutSeconds = 3
-            )
-            val appCounters = AppTrafficStatsParser.parseBidirectionalChainOutput(statsLines)
-            if (appCounters.isEmpty()) return
-            val bootCount = runCatching {
-                Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
-            }.getOrDefault(-1)
-            val vpnMetaByIface = runCatching {
-                kotlinx.coroutines.runBlocking { NetworkUtils.getActiveChannels(context) }
-                    .filter { it.isVpn && !it.isHotspot }
-                    .associate { ch ->
-                        val label = if (VpnTargets.isVpn(ch.id)) {
-                            NetworkUtils.savedTargetLabel(context, ch.id)
-                        } else {
-                            NetworkUtils.channelLabel(context, ch)
-                        }
-                        ch.interfaceName to ChannelTrafficMeta(
-                            key = ch.id,
-                            interfaceName = ch.interfaceName,
-                            label = label,
-                            transportType = ch.transportType
-                        )
-                    }
-            }.getOrDefault(emptyMap())
-            val appMeta = resolveAppMetaFromRules(context, appCounters.keys)
-            TrafficHistoryStore.recordSnapshotBidirectional(
-                context = context,
-                procCounters = emptyMap(),
-                appCounters = appCounters,
-                bootCount = bootCount,
-                channelMetaByIface = vpnMetaByIface,
-                appMetaByUid = appMeta
-            )
+    /** Serialize kernel reads, history writes and edits with scheduled samples and manual resets. */
+    internal suspend fun <T> withAccountingLock(block: () -> T): T = captureMutex.withLock { block() }
+
+    internal fun checkpointAppStats(
+        context: Context,
+        appCounters: com.multiroute.util.StatsCounters,
+        channels: List<NetworkChannel>
+    ) {
+        val vpnMeta = channels.filter { it.isVpn && !it.isHotspot }.associate { ch ->
+            val label = if (VpnTargets.isVpn(ch.id)) NetworkUtils.savedTargetLabel(context, ch.id)
+                else NetworkUtils.channelLabel(context, ch)
+            ch.interfaceName to ChannelTrafficMeta(ch.id, ch.interfaceName, label, ch.transportType)
         }
+        TrafficHistoryStore.recordSnapshotBidirectional(
+            context = context,
+            procCounters = emptyMap(),
+            appCounters = appCounters,
+            bootCount = Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1),
+            channelMetaByIface = vpnMeta,
+            appMetaByUid = resolveAppMetaFromRules(context, appCounters.keys)
+        )
     }
 
     suspend fun clearAllHistory(context: Context) = withContext(Dispatchers.IO) {
