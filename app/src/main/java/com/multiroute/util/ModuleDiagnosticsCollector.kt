@@ -755,6 +755,64 @@ internal class ModuleDiagnosticsCollector(
         }
         sb.appendLine()
 
+        // 8.5 副卡守护进程与开机自启日志
+        try {
+            val autoStart = RouteConfigProvider.isSecondaryCellularAutoStartEnabled(context)
+            val preferredMode = RouteConfigProvider.getSecondaryCellularPreferredMode(context)
+            val dsBootScript = com.multiroute.cellular.DualSimController.BOOT_SCRIPT_PATH
+            val dsBootLog = com.multiroute.cellular.DualSimController.BOOT_LOG_PATH
+            val dsEffPath = com.multiroute.cellular.DualSimController.EFFECTIVE_MODE_PATH
+            val dsLines = shell.executeShellWithOutput(
+                "echo __MR_DS_SCRIPT__; if [ -f $dsBootScript ]; then echo present; else echo absent; fi; " +
+                    "echo __MR_DS_PROP__; getprop ril.multisim.dualdata_status 2>/dev/null; " +
+                    "echo __MR_DS_PS__; /system/bin/ps -A -o PID,ARGS 2>/dev/null | grep DualSimDaemon | grep -v grep; " +
+                    "echo __MR_DS_EFF__; /system/bin/cat $dsEffPath 2>/dev/null; " +
+                    "echo __MR_DS_LOG__; /system/bin/tail -n 12 $dsBootLog 2>/dev/null",
+                timeoutSeconds = 3
+            )
+            fun section(marker: String, nextMarkers: List<String>): List<String> {
+                val idx = dsLines.indexOfFirst { it.trim() == marker }
+                if (idx < 0) return emptyList()
+                val end = nextMarkers.mapNotNull { m ->
+                    val i = dsLines.indexOfFirst { it.trim() == m }
+                    if (i > idx) i else null
+                }.minOrNull() ?: dsLines.size
+                return dsLines.subList(idx + 1, end).map { it.trim() }.filter { it.isNotEmpty() }
+            }
+            val scriptState = section("__MR_DS_SCRIPT__", listOf("__MR_DS_PROP__", "__MR_DS_PS__", "__MR_DS_EFF__", "__MR_DS_LOG__"))
+                .firstOrNull() ?: "unknown"
+            val dualDataProp = section("__MR_DS_PROP__", listOf("__MR_DS_PS__", "__MR_DS_EFF__", "__MR_DS_LOG__"))
+                .firstOrNull().orEmpty()
+            val psLines = section("__MR_DS_PS__", listOf("__MR_DS_EFF__", "__MR_DS_LOG__"))
+            val effRaw = section("__MR_DS_EFF__", listOf("__MR_DS_LOG__")).firstOrNull()
+            val logLines = section("__MR_DS_LOG__", emptyList())
+
+            val procRegex = Regex("^(\\d+)\\s+\\S*app_process(?:32|64)?\\s+/system/bin\\s+com\\.multiroute\\.cellular\\.DualSimDaemon\\s+([123])$")
+            val matchedProc = psLines.firstNotNullOfOrNull { procRegex.matchEntire(it) }
+            val daemonSummary = if (matchedProc != null) {
+                val pid = matchedProc.groupValues[1].toInt()
+                val cfgMode = matchedProc.groupValues[2].toInt()
+                val effMode = com.multiroute.cellular.DualSimController.parseEffectiveMode(effRaw, pid, cfgMode)
+                "running(pid=$pid, configuredMode=$cfgMode, effectiveMode=$effMode)"
+            } else {
+                "stopped"
+            }
+
+            sb.appendLine("=== Secondary SIM Daemon & Boot Log ===")
+            sb.appendLine(
+                "• autoStartOnBoot=$autoStart preferredMode=$preferredMode " +
+                    "bootScript=$scriptState dualdata_status=${dualDataProp.ifEmpty { "(empty)" }}"
+            )
+            sb.appendLine("• daemon=$daemonSummary effectiveFile=${effRaw ?: "(absent)"}")
+            if (logLines.isEmpty()) {
+                sb.appendLine("• bootLog: (empty)")
+            } else {
+                logLines.forEach { sb.appendLine("  $it") }
+            }
+            sb.appendLine()
+        } catch (_: Exception) {
+        }
+
         val adbLogs = com.multiroute.adb.WirelessAdbController.readLogTail(context, maxLines = 25)
         if (adbLogs.isNotEmpty()) {
             sb.appendLine("=== Wireless ADB Automation Log ===")

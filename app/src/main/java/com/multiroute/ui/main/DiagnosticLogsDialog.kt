@@ -314,6 +314,7 @@ fun DiagnosticLogsDialog(
                                     val timestamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
                                     exportLauncher.launch("MultiRoute-diag-$timestamp.txt")
                                 },
+                                enabled = !isLoading,
                                 shape = RoundedCornerShape(10.dp),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                             ) {
@@ -323,6 +324,7 @@ fun DiagnosticLogsDialog(
                             }
                             OutlinedButton(
                                 onClick = onShare,
+                                enabled = !isLoading,
                                 shape = RoundedCornerShape(10.dp),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                             ) {
@@ -332,6 +334,7 @@ fun DiagnosticLogsDialog(
                             }
                             Button(
                                 onClick = { onCopy(activeLogs) },
+                                enabled = !isLoading,
                                 shape = RoundedCornerShape(10.dp),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                             ) {

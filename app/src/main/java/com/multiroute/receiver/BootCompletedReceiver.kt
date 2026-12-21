@@ -122,22 +122,22 @@ class BootCompletedReceiver : BroadcastReceiver() {
                 }
 
                 val runLinkResync: suspend () -> Unit = {
+                    val success = SuHelper.syncAllRouteRules(appContext)
+                    Log.i(TAG, "Link-changed route resync completed. Result: $success")
+                    TileRefreshHelper.requestRoutingTileUpdate(appContext)
                     if (com.multiroute.data.RouteConfigProvider.isSecondaryCellularAutoStartEnabled(appContext)) {
                         runCatching {
                             DualSimController.autoStartIfEnabled(
                                 appContext,
                                 maxAttempts = 1,
                                 retryDelayMs = 0L,
-                                waitForNetworkPolls = 1,
-                                waitPollDelayMs = 1500L
+                                waitForNetworkPolls = 0,
+                                waitPollDelayMs = 0L
                             )
                         }.onFailure {
                             Log.w(TAG, "Link-changed secondary cellular recovery failed: ${it.message}")
                         }
                     }
-                    val success = SuHelper.syncAllRouteRules(appContext)
-                    Log.i(TAG, "Link-changed route resync completed. Result: $success")
-                    TileRefreshHelper.requestRoutingTileUpdate(appContext)
                 }
 
                 if (reason == REASON_LINK_CHANGED) {
@@ -167,10 +167,10 @@ class BootCompletedReceiver : BroadcastReceiver() {
                                     DualSimController.syncBootAutoStartScript(appContext)
                                     DualSimController.autoStartIfEnabled(
                                         appContext,
-                                        maxAttempts = 3,
-                                        retryDelayMs = 1500L,
-                                        waitForNetworkPolls = 3,
-                                        waitPollDelayMs = 1500L
+                                        maxAttempts = 1,
+                                        retryDelayMs = 0L,
+                                        waitForNetworkPolls = 0,
+                                        waitPollDelayMs = 0L
                                     )
                                 }.onFailure {
                                     Log.w(TAG, "Secondary cellular boot auto-start failed: ${it.message}", it)

@@ -97,7 +97,13 @@ if [ -z "@@_apk" ]; then
 fi
 
 log "launching DualSimDaemon mode=@@MODE@@"
-setsid /system/bin/env CLASSPATH="@@_apk" /system/bin/app_process /system/bin @@ENTRY@@ @@MODE@@ </dev/null >/dev/null 2>&1 &
+if [ -x /system/bin/setsid ]; then
+  /system/bin/setsid /system/bin/env CLASSPATH="@@_apk" /system/bin/app_process /system/bin @@ENTRY@@ @@MODE@@ </dev/null >/dev/null 2>&1 &
+elif command -v setsid >/dev/null 2>&1; then
+  setsid /system/bin/env CLASSPATH="@@_apk" /system/bin/app_process /system/bin @@ENTRY@@ @@MODE@@ </dev/null >/dev/null 2>&1 &
+else
+  /system/bin/nohup /system/bin/env CLASSPATH="@@_apk" /system/bin/app_process /system/bin @@ENTRY@@ @@MODE@@ </dev/null >/dev/null 2>&1 &
+fi
 sleep 2
 if /system/bin/ps -A -o ARGS 2>/dev/null | /system/bin/grep -Eq "app_process(32|64)? /system/bin @@ENTRY@@ [123]( |$)"; then
   log "DualSimDaemon mode=@@MODE@@ started"
@@ -219,7 +225,7 @@ exit 0
                     return@withLock false
                 }
                 val rearmed = rearm(context)
-                if (rearmed) {
+                if (rearmed && waitForNetworkPolls > 0) {
                     waitForSecondaryNetwork(context, maxPolls = waitForNetworkPolls, pollDelayMs = waitPollDelayMs)
                 }
                 return@withLock rearmed
@@ -235,7 +241,7 @@ exit 0
                         return@withLock false
                     }
                     val rearmed = rearm(context)
-                    if (rearmed) {
+                    if (rearmed && waitForNetworkPolls > 0) {
                         waitForSecondaryNetwork(context, maxPolls = waitForNetworkPolls, pollDelayMs = waitPollDelayMs)
                     }
                     return@withLock rearmed
@@ -244,7 +250,7 @@ exit 0
                 val subs = CellularSubscriptions.read(context)
                 if (shouldAutoStart(autoStartEnabled = true, currentMode = 0, subscriptions = subs)) {
                     val started = select(context, preferredMode)
-                    if (started) {
+                    if (started && waitForNetworkPolls > 0) {
                         waitForSecondaryNetwork(context, maxPolls = waitForNetworkPolls, pollDelayMs = waitPollDelayMs)
                     }
                     return@withLock started

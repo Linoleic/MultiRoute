@@ -71,6 +71,7 @@ public final class DualSimDaemon {
         final boolean autoMode;
         boolean restricted;
         final java.util.function.BooleanSupplier prepareCompatMode;
+        final Runnable restoreCompatMode;
         final Handler handler = new Handler(Looper.getMainLooper());
         final java.util.ArrayList<ConnectivityManager.NetworkCallback> callbacks = new java.util.ArrayList<>();
         final java.util.Set<Network> availableNetworks = new java.util.HashSet<>();
@@ -78,7 +79,8 @@ public final class DualSimDaemon {
         int requestGeneration = 0;
         int refreshRetryAttempt = 0;
         int rearmAttempt = 0;
-        int autoMode2Failures = 0;
+        int autoModeFailures = 0;
+        boolean mode2EverSucceeded = false;
         boolean refreshRetryScheduled = false;
         boolean rearmScheduled = false;
         volatile boolean closed;
@@ -111,12 +113,14 @@ public final class DualSimDaemon {
                 ConnectivityManager cm,
                 boolean autoMode,
                 boolean initialRestricted,
-                java.util.function.BooleanSupplier prepareCompatMode) {
+                java.util.function.BooleanSupplier prepareCompatMode,
+                Runnable restoreCompatMode) {
             this.context = context;
             this.cm = cm;
             this.autoMode = autoMode;
             this.restricted = initialRestricted;
             this.prepareCompatMode = prepareCompatMode;
+            this.restoreCompatMode = restoreCompatMode;
             this.subscriptions = context.getSystemService(SubscriptionManager.class);
         }
         void close() {
@@ -170,29 +174,48 @@ public final class DualSimDaemon {
             if (closed || generation != requestGeneration || targetSub != secondary) return;
             availableNetworks.add(n);
             rearmAttempt = 0;
-            autoMode2Failures = 0;
+            autoModeFailures = 0;
+            if (restricted) {
+                mode2EverSucceeded = true;
+            }
             handler.removeCallbacks(rearmTask);
             handler.removeCallbacks(carrierConfigRearmTask);
             rearmScheduled = false;
         }
-        private void tryFallbackToCompatIfNeeded(String reason) {
-            if (!autoMode || !restricted) return;
-            autoMode2Failures++;
-            if (!DualSimRetryPolicy.INSTANCE.shouldFallbackFromRequestToCompat(
-                    autoMode, restricted, autoMode2Failures)) {
-                return;
+        private boolean handleAutoModeFailure(String reason) {
+            if (!autoMode) return false;
+            autoModeFailures++;
+            DualSimRetryPolicy.AutoModeTransition transition =
+                    DualSimRetryPolicy.INSTANCE.nextAutoModeTransition(
+                            autoMode, restricted, autoModeFailures, mode2EverSucceeded);
+            if (transition == DualSimRetryPolicy.AutoModeTransition.SWITCH_TO_COMPAT) {
+                if (!prepareCompatMode.getAsBoolean()) {
+                    android.util.Log.w("MultiRouteDualSim",
+                            "Auto mode fallback to compat (mode 1) could not set dualdata_status; continuing in request mode");
+                    autoModeFailures = 0;
+                    return false;
+                }
+                restricted = false;
+                autoModeFailures = 0;
+                rearmAttempt = 0;
+                writeEffectiveMode(1);
+                android.util.Log.i("MultiRouteDualSim",
+                        "Auto mode switching from request (mode 2) to compat (mode 1): " + reason);
+                refreshSubscriptions(true);
+                return true;
             }
-            if (!prepareCompatMode.getAsBoolean()) {
-                android.util.Log.w("MultiRouteDualSim",
-                        "Auto mode fallback to compat (mode 1) could not set dualdata_status; continuing in request mode");
-                return;
+            if (transition == DualSimRetryPolicy.AutoModeTransition.SWITCH_TO_REQUEST) {
+                restoreCompatMode.run();
+                restricted = true;
+                autoModeFailures = 0;
+                rearmAttempt = 0;
+                writeEffectiveMode(2);
+                android.util.Log.i("MultiRouteDualSim",
+                        "Auto mode reverting from compat (mode 1) to request (mode 2): " + reason);
+                refreshSubscriptions(true);
+                return true;
             }
-            restricted = false;
-            rearmAttempt = 0;
-            writeEffectiveMode(1);
-            android.util.Log.i("MultiRouteDualSim",
-                    "Auto mode falling back from request (mode 2) to compat (mode 1): " + reason);
-            refreshSubscriptions(true);
+            return false;
         }
         void onRequestLost(int generation, int targetSub, Network n) {
             if (closed || generation != requestGeneration || targetSub != secondary) return;
@@ -204,8 +227,7 @@ public final class DualSimDaemon {
         void onRequestUnavailable(int generation, int targetSub) {
             if (closed || generation != requestGeneration || targetSub != secondary) return;
             if (availableNetworks.isEmpty() && !hasSecondaryNetworkOnline(targetSub)) {
-                if (autoMode && restricted) {
-                    tryFallbackToCompatIfNeeded("request_unavailable");
+                if (handleAutoModeFailure("request_unavailable")) {
                     return;
                 }
                 scheduleRearmIfNeeded();
@@ -451,11 +473,13 @@ public final class DualSimDaemon {
             if (closed || secondary < 0) return;
             if (hasSecondaryNetworkOnline(secondary)) {
                 rearmAttempt = 0;
-                autoMode2Failures = 0;
+                autoModeFailures = 0;
+                if (restricted) {
+                    mode2EverSucceeded = true;
+                }
                 return;
             }
-            if (autoMode && restricted) {
-                tryFallbackToCompatIfNeeded("offline_check_timeout");
+            if (handleAutoModeFailure("offline_check_timeout")) {
                 return;
             }
             rearmAttempt++;
@@ -489,6 +513,14 @@ public final class DualSimDaemon {
             if (secondary >= 0 && !callbacks.isEmpty() && hasSecondaryNetworkOnline(secondary)) {
                 rearmAttempt = 0;
                 return false;
+            }
+            if (autoMode && !restricted) {
+                restoreCompatMode.run();
+                restricted = true;
+                autoModeFailures = 0;
+                writeEffectiveMode(2);
+                android.util.Log.i("MultiRouteDualSim",
+                        "Control rearm reverting auto mode from compat (mode 1) to request (mode 2)");
             }
             android.util.Log.i("MultiRouteDualSim",
                     "Control rearm requested (primary=" + primary + ", secondary=" + secondary + ")");
@@ -564,8 +596,17 @@ public final class DualSimDaemon {
                 return false;
             }
         };
+        Runnable restoreCompatMode = () -> {
+            try {
+                if (compatPropertyApplied.compareAndSet(true, false) && "1".equals(get.invoke(null, key, ""))) {
+                    set.invoke(null, key, original);
+                }
+            } catch (Exception e) {
+                android.util.Log.w("MultiRouteDualSim", "Cannot restore dual data property", e);
+            }
+        };
         ConnectivityManager cm = context.getSystemService(ConnectivityManager.class);
-        Session session = new Session(context, cm, autoMode, initialRestricted, prepareCompatMode);
+        Session session = new Session(context, cm, autoMode, initialRestricted, prepareCompatMode, restoreCompatMode);
         Runnable cleanup = () -> {
             session.close();
             deleteEffectiveMode();

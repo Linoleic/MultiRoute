@@ -7,7 +7,15 @@ internal object DualSimRetryPolicy {
     const val REARM_TEARDOWN_SETTLE_MS = 1_200L
     const val UI_RECOVERY_COOLDOWN_MS = 30_000L
     const val MAX_UI_RECOVERY_ATTEMPTS = 2
-    const val AUTO_FALLBACK_FAILURE_THRESHOLD = 1
+    const val AUTO_FALLBACK_FAILURE_THRESHOLD = 2
+    const val AUTO_FALLBACK_AFTER_SUCCESS_THRESHOLD = 3
+    const val AUTO_COMPAT_REVERT_FAILURE_THRESHOLD = 1
+
+    enum class AutoModeTransition {
+        NONE,
+        SWITCH_TO_COMPAT,
+        SWITCH_TO_REQUEST
+    }
 
     enum class TopologyAction {
         NONE,
@@ -27,11 +35,32 @@ internal object DualSimRetryPolicy {
     fun shouldDelayRearmSubmission(forceRearm: Boolean, hadPreviousCallbacks: Boolean): Boolean =
         forceRearm && hadPreviousCallbacks
 
+    fun nextAutoModeTransition(
+        autoMode: Boolean,
+        isRestricted: Boolean,
+        consecutiveModeFailures: Int,
+        mode2EverSucceeded: Boolean = false
+    ): AutoModeTransition {
+        if (!autoMode) return AutoModeTransition.NONE
+        return if (isRestricted) {
+            val threshold = if (mode2EverSucceeded) {
+                AUTO_FALLBACK_AFTER_SUCCESS_THRESHOLD
+            } else {
+                AUTO_FALLBACK_FAILURE_THRESHOLD
+            }
+            if (consecutiveModeFailures >= threshold) AutoModeTransition.SWITCH_TO_COMPAT
+            else AutoModeTransition.NONE
+        } else {
+            if (consecutiveModeFailures >= AUTO_COMPAT_REVERT_FAILURE_THRESHOLD) AutoModeTransition.SWITCH_TO_REQUEST
+            else AutoModeTransition.NONE
+        }
+    }
+
     fun shouldFallbackFromRequestToCompat(
         autoMode: Boolean,
         isRestricted: Boolean,
         consecutiveFailures: Int
-    ): Boolean = autoMode && isRestricted && consecutiveFailures >= AUTO_FALLBACK_FAILURE_THRESHOLD
+    ): Boolean = nextAutoModeTransition(autoMode, isRestricted, consecutiveFailures) == AutoModeTransition.SWITCH_TO_COMPAT
 
     fun shouldReactToCarrierConfig(
         secondarySubId: Int,

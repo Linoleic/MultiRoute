@@ -935,37 +935,89 @@ object RouteRuleBuilder {
         waitAttempts: Int = 36,
         waitIntervalSeconds: Int = 5,
         vpnInterfaces: Set<String> = emptySet(),
-        managedCellularUids: Collection<Int> = emptySet()
+        managedCellularUids: Collection<Int> = emptySet(),
+        clearCellularOnBootUids: Collection<Int> = emptySet()
     ): String {
         val safeIfaces = interfaces.filter { isValidInterfaceName(it) }.distinct().sorted()
         val logDir = logPath.substringBeforeLast('/', "/data/adb/multiroute")
         val uninstallCellularCleanup = buildUninstallCellularCleanupSnippet(managedCellularUids, indent = "    ")
         val uninstallCellularCleanupIndented = buildUninstallCellularCleanupSnippet(managedCellularUids, indent = "      ")
+        val staleCellularCleanup = buildBootStaleCellularCleanupSnippet(clearCellularOnBootUids, logPath, indent = "")
 
         // Without any channel there is usually nothing to restore, and an empty `for` list would be a
-        // shell syntax error - emit a no-op script unless channel-independent rules (e.g. IPv6 disable) exist.
+        // shell syntax error - emit a no-op script unless channel-independent rules (e.g. IPv6 disable)
+        // or stale dynamic cellular UIDs to clear on boot exist.
         if (safeIfaces.isEmpty()) {
             val trimmedApply = applyScript.trim()
             if (trimmedApply.isEmpty()) {
                 val cleanupBlock = if (uninstallCellularCleanup.isNotEmpty()) "\n$uninstallCellularCleanup" else ""
-                return """
-                    |#!/system/bin/sh
-                    |# MultiRoute boot-time policy routing recovery
-                    |# Generated automatically - do not edit by hand.
-                    |mkdir -p $logDir && chmod 700 $logDir
-                    |if [ "${'$'}(getprop sys.boot_completed 2>/dev/null)" = "1" ] && /system/bin/pm path android >/dev/null 2>&1; then
-                    |  if ! /system/bin/pm path io.github.linoleic.multiroute >/dev/null 2>&1; then$cleanupBlock
-                    |    rm -f /data/adb/service.d/00-multiroute-restore.sh /data/adb/service.d/01-multiroute-dualwifi.sh /data/adb/service.d/02-multiroute-adb.sh /data/adb/service.d/03-multiroute-dualsim.sh /data/system/multiroute_active /data/system/multiroute_rules_cache /data/system/multiroute_scenario_plans /data/system/multiroute_configured_route_interfaces "$logPath" /data/adb/multiroute/adb_boot_status /data/adb/multiroute/last_adb_boot.log /data/adb/multiroute/last_dualsim_boot.log /data/adb/multiroute/dualsim_effective_mode 2>/dev/null
-                    |    exit 0
-                    |  fi
-                    |fi
-                    |echo "[${'$'}(date '+%Y-%m-%d %H:%M:%S')] no channels configured; nothing to restore" >> "$logPath" && chmod 600 "$logPath" 2>/dev/null
-                    |exit 0
-                    """.trimMargin()
+                if (staleCellularCleanup.isEmpty()) {
+                    return """
+                        |#!/system/bin/sh
+                        |# MultiRoute boot-time policy routing recovery
+                        |# Generated automatically - do not edit by hand.
+                        |mkdir -p $logDir && chmod 700 $logDir
+                        |if [ "${'$'}(getprop sys.boot_completed 2>/dev/null)" = "1" ] && /system/bin/pm path android >/dev/null 2>&1; then
+                        |  if ! /system/bin/pm path io.github.linoleic.multiroute >/dev/null 2>&1; then$cleanupBlock
+                        |    rm -f /data/adb/service.d/00-multiroute-restore.sh /data/adb/service.d/01-multiroute-dualwifi.sh /data/adb/service.d/02-multiroute-adb.sh /data/adb/service.d/03-multiroute-dualsim.sh /data/system/multiroute_active /data/system/multiroute_rules_cache /data/system/multiroute_scenario_plans /data/system/multiroute_configured_route_interfaces "$logPath" /data/adb/multiroute/adb_boot_status /data/adb/multiroute/last_adb_boot.log /data/adb/multiroute/last_dualsim_boot.log /data/adb/multiroute/dualsim_effective_mode 2>/dev/null
+                        |    exit 0
+                        |  fi
+                        |fi
+                        |echo "[${'$'}(date '+%Y-%m-%d %H:%M:%S')] no channels configured; nothing to restore" >> "$logPath" && chmod 600 "$logPath" 2>/dev/null
+                        |exit 0
+                        """.trimMargin()
+                }
+                val stalePlaceholder = staleCellularCleanup.replace("$", "@@")
+                val cleanupPlaceholder = if (uninstallCellularCleanupIndented.isNotEmpty()) {
+                    "\n${uninstallCellularCleanupIndented.replace("$", "@@")}"
+                } else ""
+                val staleOnlyTemplate = """
+#!/system/bin/sh
+# MultiRoute boot-time policy routing recovery
+# Generated automatically - do not edit by hand.
+mkdir -p @@LOG_DIR@@ && chmod 700 @@LOG_DIR@@
+
+cleanup_if_uninstalled() {
+  if [ "@@(getprop sys.boot_completed 2>/dev/null)" = "1" ] && /system/bin/pm path android >/dev/null 2>&1; then
+    if ! /system/bin/pm path io.github.linoleic.multiroute >/dev/null 2>&1; then@@CELLULAR_CLEANUP@@
+      rm -f /data/adb/service.d/00-multiroute-restore.sh /data/adb/service.d/01-multiroute-dualwifi.sh /data/adb/service.d/02-multiroute-adb.sh /data/adb/service.d/03-multiroute-dualsim.sh /data/system/multiroute_active /data/system/multiroute_rules_cache /data/system/multiroute_scenario_plans /data/system/multiroute_configured_route_interfaces "@@LOG_PATH@@" /data/adb/multiroute/adb_boot_status /data/adb/multiroute/last_adb_boot.log /data/adb/multiroute/last_dualsim_boot.log /data/adb/multiroute/dualsim_effective_mode 2>/dev/null
+      exit 0
+    fi
+  fi
+}
+
+log() {
+  echo "[@@(/system/bin/date '+%Y-%m-%d %H:%M:%S')] @@*" >> "@@LOG_PATH@@" && chmod 600 "@@LOG_PATH@@" 2>/dev/null
+}
+
+_mr_wait=0
+while [ "@@_mr_wait" -lt 15 ]; do
+  cleanup_if_uninstalled
+  if [ "@@(getprop sys.boot_completed 2>/dev/null)" = "1" ]; then
+    break
+  fi
+  _mr_wait=@@((_mr_wait + 1))
+  sleep 2
+done
+cleanup_if_uninstalled
+@@STALE_CELLULAR_CLEANUP@@
+log "no channels configured; nothing to restore"
+exit 0
+"""
+                return staleOnlyTemplate
+                    .trimIndent()
+                    .replace("@@CELLULAR_CLEANUP@@", cleanupPlaceholder)
+                    .replace("@@STALE_CELLULAR_CLEANUP@@", stalePlaceholder)
+                    .replace("@@LOG_DIR@@", logDir)
+                    .replace("@@LOG_PATH@@", logPath)
+                    .replace("@@", "$")
             }
             val indentedIndependent = trimmedApply.lines().joinToString("\n") { "  $it" }
             val cleanupPlaceholder = if (uninstallCellularCleanupIndented.isNotEmpty()) {
                 "\n${uninstallCellularCleanupIndented.replace("$", "@@")}"
+            } else ""
+            val stalePlaceholder = if (staleCellularCleanup.isNotEmpty()) {
+                "\n${staleCellularCleanup.replace("$", "@@")}\n"
             } else ""
             val independentTemplate = """
 #!/system/bin/sh
@@ -986,7 +1038,7 @@ cleanup_if_uninstalled
 
 log() {
   echo "[@@(/system/bin/date '+%Y-%m-%d %H:%M:%S')] @@*" >> "@@LOG_PATH@@" && chmod 600 "@@LOG_PATH@@" 2>/dev/null
-}
+}@@STALE_CELLULAR_CLEANUP@@
 
 apply_rules() {
 @@BODY@@
@@ -1000,6 +1052,7 @@ exit 0
             return independentTemplate
                 .trimIndent()
                 .replace("@@CELLULAR_CLEANUP@@", cleanupPlaceholder)
+                .replace("@@STALE_CELLULAR_CLEANUP@@", stalePlaceholder)
                 .replace("@@BODY@@", indentedIndependent)
                 .replace("@@LOG_DIR@@", logDir)
                 .replace("@@LOG_PATH@@", logPath)
@@ -1010,6 +1063,9 @@ exit 0
         val indentedBody = body.lines().joinToString("\n") { "  $it" }
         val cleanupPlaceholder = if (uninstallCellularCleanupIndented.isNotEmpty()) {
             "\n${uninstallCellularCleanupIndented.replace("$", "@@")}"
+        } else ""
+        val stalePlaceholder = if (staleCellularCleanup.isNotEmpty()) {
+            "\n${staleCellularCleanup.replace("$", "@@")}\n"
         } else ""
 
         val template = """
@@ -1035,7 +1091,7 @@ cleanup_if_uninstalled
 # Absolute paths to the platform tools are therefore mandatory here.
 log() {
   echo "[@@(/system/bin/date '+%Y-%m-%d %H:%M:%S')] @@*" >> "@@LOG_PATH@@" && chmod 600 "@@LOG_PATH@@" 2>/dev/null
-}
+}@@STALE_CELLULAR_CLEANUP@@
 
 # VPN channels can have split routes instead of a default route.
 is_ready() {
@@ -1091,6 +1147,7 @@ exit 0
         return template
             .trimIndent()
             .replace("@@CELLULAR_CLEANUP@@", cleanupPlaceholder)
+            .replace("@@STALE_CELLULAR_CLEANUP@@", stalePlaceholder)
             .replace("@@BODY@@", indentedBody)
             .replace("@@READY_CASES@@", safeIfaces.joinToString("\n") { iface ->
                 "    $iface) ${buildRouteReadinessProbe(iface, iface in vpnInterfaces)} ;;"
@@ -1234,6 +1291,30 @@ exit 0
             "$SETTINGS_BIN delete secure $MOBILE_DATA_PREFERRED_UIDS_KEY"
         } else {
             "$SETTINGS_BIN put secure $MOBILE_DATA_PREFERRED_UIDS_KEY '$text'"
+        }
+    }
+
+    /**
+     * Builds a POSIX `/system/bin/sh` snippet executed on boot before the app has published a fresh
+     * `#boot:<boot_count>` rule snapshot. Removes only stale dynamic [staleUids] from
+     * `Settings.Secure.mobile_data_preferred_uids` so Wi-Fi LAN access is never blocked by leftover
+     * SIM preferences from the previous boot.
+     */
+    fun buildBootStaleCellularCleanupSnippet(
+        staleUids: Collection<Int>,
+        logPath: String = BOOT_LOG_PATH,
+        indent: String = ""
+    ): String {
+        val managed = buildUidList(staleUids)
+        if (managed.isEmpty()) return ""
+        val removal = buildUninstallCellularCleanupSnippet(staleUids, indent = "$indent  ")
+        return buildString {
+            appendLine("${indent}_mr_boot=\$($SETTINGS_BIN get global boot_count 2>/dev/null)")
+            appendLine("${indent}_mr_cache_boot=\$(/system/bin/head -n 1 $RULE_CACHE_PATH 2>/dev/null)")
+            appendLine("${indent}if [ -n \"\$_mr_boot\" ] && [ \"\$_mr_boot\" != \"null\" ] && [ \"\$_mr_cache_boot\" != \"#boot:\$_mr_boot\" ]; then")
+            appendLine(removal)
+            appendLine("${indent}  echo \"[\$(/system/bin/date '+%Y-%m-%d %H:%M:%S')] cleared stale dynamic cellular preferred UIDs\" >> \"$logPath\" && chmod 600 \"$logPath\" 2>/dev/null")
+            append("${indent}fi")
         }
     }
 

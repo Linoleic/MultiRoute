@@ -220,6 +220,11 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         val bgSnapshotEnabled = RouteConfigProvider.isTrafficBackgroundSnapshotEnabled(application)
         _uiState.update { it.copy(env = it.env.copy(isTrafficBackgroundSnapshotEnabled = bgSnapshotEnabled)) }
         TrafficSnapshotScheduler.syncSchedule(application)
+        if (RouteConfigProvider.isSecondaryCellularAutoStartEnabled(application)) {
+            viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                com.multiroute.cellular.DualSimController.syncBootAutoStartScript(application)
+            }
+        }
     }
 
     fun refreshInstalledApps() = appRoutingDelegate.loadInstalledApps()

@@ -541,6 +541,44 @@ class RouteRuleBuilderTest {
     }
 
     @Test
+    fun testBootRestoreScriptClearsStaleDynamicCellularUidsBeforeFirstSync() {
+        val stale = setOf(10148, 10168)
+
+        val stub = RouteRuleBuilder.buildBootRestoreScript(
+            "",
+            emptyList(),
+            managedCellularUids = stale,
+            clearCellularOnBootUids = stale
+        )
+        assertTrue(stub.contains("_mr_boot=\$(/system/bin/settings get global boot_count 2>/dev/null)"))
+        assertTrue(stub.contains("\"\$_mr_cache_boot\" != \"#boot:\$_mr_boot\""))
+        assertTrue(stub.contains("case \";10148;10168;\" in"))
+        assertTrue(stub.contains("cleared stale dynamic cellular preferred UIDs"))
+        assertTrue(stub.contains("no channels configured; nothing to restore"))
+        assertFalse(stub.contains("@@"))
+
+        val withChannels = RouteRuleBuilder.buildBootRestoreScript(
+            "/system/bin/ip rule add uidrange 10251-10251 lookup wlan1 pref 14500;",
+            listOf("wlan1"),
+            managedCellularUids = stale,
+            clearCellularOnBootUids = stale
+        )
+        assertTrue(withChannels.contains("\"\$_mr_cache_boot\" != \"#boot:\$_mr_boot\""))
+        assertTrue(withChannels.contains("case \";10148;10168;\" in"))
+        assertFalse(withChannels.contains("@@"))
+
+        val independent = RouteRuleBuilder.buildBootRestoreScript(
+            "/system/bin/ip -6 rule add unreachable uidrange 10251-10251 pref 12850;",
+            emptyList(),
+            managedCellularUids = stale,
+            clearCellularOnBootUids = stale
+        )
+        assertTrue(independent.contains("\"\$_mr_cache_boot\" != \"#boot:\$_mr_boot\""))
+        assertTrue(independent.contains("case \";10148;10168;\" in"))
+        assertFalse(independent.contains("@@"))
+    }
+
+    @Test
     fun testParseKernelUidRules() {
         val parsed = RouteRuleBuilder.parseKernelUidRules(
             listOf(

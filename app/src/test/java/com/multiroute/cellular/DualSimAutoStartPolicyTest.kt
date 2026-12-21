@@ -34,8 +34,49 @@ class DualSimAutoStartPolicyTest {
 
     @Test
     fun autoModeFallbackAndEffectiveModeParsing() {
-        assertTrue(DualSimRetryPolicy.shouldFallbackFromRequestToCompat(autoMode = true, isRestricted = true, consecutiveFailures = 1))
-        assertFalse(DualSimRetryPolicy.shouldFallbackFromRequestToCompat(autoMode = true, isRestricted = true, consecutiveFailures = 0))
+        // Mode 2 -> Mode 1 requires 2 consecutive failures initially (gives roaming/eSIM ~25s)
+        assertEquals(
+            DualSimRetryPolicy.AutoModeTransition.NONE,
+            DualSimRetryPolicy.nextAutoModeTransition(autoMode = true, isRestricted = true, consecutiveModeFailures = 1)
+        )
+        assertEquals(
+            DualSimRetryPolicy.AutoModeTransition.SWITCH_TO_COMPAT,
+            DualSimRetryPolicy.nextAutoModeTransition(autoMode = true, isRestricted = true, consecutiveModeFailures = 2)
+        )
+        // Once Mode 2 succeeded in this daemon lifetime, tolerate 3 failures before trying compat
+        assertEquals(
+            DualSimRetryPolicy.AutoModeTransition.NONE,
+            DualSimRetryPolicy.nextAutoModeTransition(
+                autoMode = true, isRestricted = true, consecutiveModeFailures = 2, mode2EverSucceeded = true
+            )
+        )
+        assertEquals(
+            DualSimRetryPolicy.AutoModeTransition.SWITCH_TO_COMPAT,
+            DualSimRetryPolicy.nextAutoModeTransition(
+                autoMode = true, isRestricted = true, consecutiveModeFailures = 3, mode2EverSucceeded = true
+            )
+        )
+        // Compat (Mode 1) failure reverts back to Request (Mode 2) immediately so it never locks in Mode 1
+        assertEquals(
+            DualSimRetryPolicy.AutoModeTransition.NONE,
+            DualSimRetryPolicy.nextAutoModeTransition(autoMode = true, isRestricted = false, consecutiveModeFailures = 0)
+        )
+        assertEquals(
+            DualSimRetryPolicy.AutoModeTransition.SWITCH_TO_REQUEST,
+            DualSimRetryPolicy.nextAutoModeTransition(autoMode = true, isRestricted = false, consecutiveModeFailures = 1)
+        )
+        // Disabled in non-auto mode
+        assertEquals(
+            DualSimRetryPolicy.AutoModeTransition.NONE,
+            DualSimRetryPolicy.nextAutoModeTransition(autoMode = false, isRestricted = true, consecutiveModeFailures = 5)
+        )
+        assertEquals(
+            DualSimRetryPolicy.AutoModeTransition.NONE,
+            DualSimRetryPolicy.nextAutoModeTransition(autoMode = false, isRestricted = false, consecutiveModeFailures = 5)
+        )
+
+        assertFalse(DualSimRetryPolicy.shouldFallbackFromRequestToCompat(autoMode = true, isRestricted = true, consecutiveFailures = 1))
+        assertTrue(DualSimRetryPolicy.shouldFallbackFromRequestToCompat(autoMode = true, isRestricted = true, consecutiveFailures = 2))
         assertFalse(DualSimRetryPolicy.shouldFallbackFromRequestToCompat(autoMode = true, isRestricted = false, consecutiveFailures = 2))
         assertFalse(DualSimRetryPolicy.shouldFallbackFromRequestToCompat(autoMode = false, isRestricted = true, consecutiveFailures = 2))
 
@@ -56,7 +97,8 @@ class DualSimAutoStartPolicyTest {
         assertTrue(script.contains("dualsim_effective_mode"))
         assertTrue(script.contains("com.multiroute.cellular.DualSimDaemon 3"))
         assertTrue(script.contains("pm path io.github.linoleic.multiroute"))
-        assertTrue(script.contains("setsid /system/bin/env CLASSPATH="))
+        assertTrue(script.contains("/system/bin/setsid /system/bin/env CLASSPATH="))
+        assertTrue(script.contains("/system/bin/nohup /system/bin/env CLASSPATH="))
         assertFalse(script.contains("@@"))
     }
 

@@ -312,14 +312,16 @@ internal class RouteSyncCoordinator(
         applyScript: String,
         interfaces: Collection<String>,
         vpnInterfaces: Set<String> = emptySet(),
-        managedCellularUids: Collection<Int> = emptySet()
+        managedCellularUids: Collection<Int> = emptySet(),
+        clearCellularOnBootUids: Collection<Int> = emptySet()
     ): Boolean {
         return try {
             val scriptContent = RouteRuleBuilder.buildBootRestoreScript(
                 applyScript,
                 interfaces,
                 vpnInterfaces = vpnInterfaces,
-                managedCellularUids = managedCellularUids
+                managedCellularUids = managedCellularUids,
+                clearCellularOnBootUids = clearCellularOnBootUids
             )
 
             val cmd = "mkdir -p /data/adb/service.d /data/adb/multiroute && " +
@@ -794,13 +796,15 @@ internal class RouteSyncCoordinator(
                     cleanupScript(false),
                     cidrIfaces,
                     cidrIfaces,
-                    managedCellularUids = remainingManagedCellular
+                    managedCellularUids = remainingManagedCellular,
+                    clearCellularOnBootUids = remainingManagedCellular
                 )
             } else if (remainingManagedCellular.isNotEmpty()) {
                 updateBootRestoreScript(
                     "",
                     emptyList(),
-                    managedCellularUids = remainingManagedCellular
+                    managedCellularUids = remainingManagedCellular,
+                    clearCellularOnBootUids = remainingManagedCellular
                 )
             } else {
                 shell.executeCommand("rm -f /data/adb/service.d/00-multiroute-restore.sh")
@@ -991,6 +995,10 @@ internal class RouteSyncCoordinator(
                 CellularDefaultNetworkPolicy.isCellular(it)
             }.values.flatten().toSet()
             val managedCellular = syncCellularPreferredUids(context, cellularUids)
+            val bootStaticCellularUids = bootChannels.filterKeys {
+                CellularDefaultNetworkPolicy.isCellular(it)
+            }.values.flatten().toSet()
+            val dynamicManagedCellular = managedCellular - bootStaticCellularUids
             val cidrIfaces = vpnCidrTargets.map { it.interfaceName }.toSet()
             val bootSaved = if (bootChannels.isEmpty() && cidrIfaces.isEmpty() && ipv6DisabledUids.isEmpty()) {
                 if (managedCellular.isEmpty()) {
@@ -1001,7 +1009,8 @@ internal class RouteSyncCoordinator(
                     updateBootRestoreScript(
                         "",
                         emptyList(),
-                        managedCellularUids = managedCellular
+                        managedCellularUids = managedCellular,
+                        clearCellularOnBootUids = dynamicManagedCellular
                     )
                 }
             } else {
@@ -1009,7 +1018,8 @@ internal class RouteSyncCoordinator(
                     bootScript,
                     bootChannels.keys + cidrIfaces,
                     splitVpnInterfaces + cidrIfaces,
-                    managedCellularUids = managedCellular
+                    managedCellularUids = managedCellular,
+                    clearCellularOnBootUids = dynamicManagedCellular
                 )
             }
             timings.mark("boot")

@@ -812,7 +812,22 @@ class RouteConfigProvider : ContentProvider() {
                 if (Binder.getCallingUid() != android.os.Process.SYSTEM_UID) return null
                 val identity = Binder.clearCallingIdentity()
                 try {
-                    bundle.putBoolean("success", runBlocking { SuHelper.syncAllRouteRules(ctx.applicationContext) })
+                    val appCtx = ctx.applicationContext
+                    val ok = runBlocking { SuHelper.syncAllRouteRules(appCtx) }
+                    if (isSecondaryCellularAutoStartEnabled(appCtx)) {
+                        runCatching {
+                            runBlocking {
+                                com.multiroute.cellular.DualSimController.autoStartIfEnabled(
+                                    appCtx,
+                                    maxAttempts = 1,
+                                    retryDelayMs = 0L,
+                                    waitForNetworkPolls = 0,
+                                    waitPollDelayMs = 0L
+                                )
+                            }
+                        }
+                    }
+                    bundle.putBoolean("success", ok)
                 } finally {
                     Binder.restoreCallingIdentity(identity)
                 }
