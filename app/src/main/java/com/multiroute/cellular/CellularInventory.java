@@ -221,5 +221,9 @@ public final class CellularInventory {
             result.put(item);
         }
         System.out.println("MULTIROUTE_SIM=" + result);
+        // This one-shot app_process has no more work. Returning through Android runtime
+        // teardown can keep the caller's shell blocked long after the inventory is ready.
+        System.out.flush();
+        System.exit(0);
     }
 }

@@ -269,7 +269,11 @@ internal object HotspotPolicyReconciler {
         ok
     }
 
-    suspend fun reconcileFromBackground(context: Context, force: Boolean = false): Boolean {
+    suspend fun reconcileFromBackground(
+        context: Context,
+        force: Boolean = false,
+        routeChannels: List<NetworkChannel>? = null
+    ): Boolean {
         val appContext = context.applicationContext
         val policies = HotspotPolicyStore.loadPolicies(appContext)
         val settings = HotspotPolicyStore.loadSettings(appContext)
@@ -334,7 +338,13 @@ internal object HotspotPolicyReconciler {
                     emptyList()
                 }
 
-                val channels = runCatching { NetworkUtils.getActiveChannels(appContext) }.getOrDefault(emptyList())
+                // If tethering is live, validate the upstream against current links after taking
+                // the hotspot lock. Inactive cleanup needs no second network inventory.
+                val channels = if (tetheredInterfaces.isEmpty() && routeChannels != null) {
+                    routeChannels
+                } else {
+                    runCatching { NetworkUtils.getActiveChannels(appContext) }.getOrDefault(emptyList())
+                }
                 val vpnCidrPassthroughs = resolveVpnCidrPassthroughSpecs(appContext, channels)
                 val policyRes = reconcilePolicies(
                     tetheredInterfaces = tetheredInterfaces,

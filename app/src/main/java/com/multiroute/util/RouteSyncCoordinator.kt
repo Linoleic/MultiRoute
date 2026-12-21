@@ -17,7 +17,6 @@ import com.multiroute.model.ScenarioObservation
 import com.multiroute.model.ScenarioResolution
 import com.multiroute.model.ScenarioTrigger
 import com.multiroute.tile.TileRefreshHelper
-import com.multiroute.wifi.DualWifiManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -25,8 +24,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
@@ -49,7 +46,7 @@ internal class RouteSyncCoordinator(
      * overlapping runs would interleave and can leave a partial rule set (seen on device right after a
      * soft reboot: one rule present, the second one only a minute later).
      */
-    private val syncMutex = Mutex()
+    private val syncGate = RouteSyncGate()
     private val supportsIpBatch by lazy { shell.executeCommand(IpRuleBatch.probe) }
     private val supportsRestore4 by lazy { shell.executeCommand(DnsFirewall.probe(ipv6 = false)) }
     private val supportsRestore6 by lazy { shell.executeCommand(DnsFirewall.probe(ipv6 = true)) }
@@ -102,7 +99,7 @@ internal class RouteSyncCoordinator(
         }
     }
 
-    suspend fun <T> withRouteConfigLock(block: suspend () -> T): T = syncMutex.withLock { block() }
+    suspend fun <T> withRouteConfigLock(block: suspend () -> T): T = syncGate.withConfigLock(block)
 
     /**
      * Checks default routes for physical channels and unicast routes for identified VPNs.
@@ -397,7 +394,8 @@ internal class RouteSyncCoordinator(
     suspend fun resolveScenarioProfile(
         context: Context,
         base: Map<Int, String>,
-        profiles: List<com.multiroute.model.ScenarioProfile> = ScenarioStore.load(context)
+        profiles: List<com.multiroute.model.ScenarioProfile> = ScenarioStore.load(context),
+        snapshot: List<com.multiroute.model.NetworkChannel>? = null
     ): ScenarioResolution {
         val routingPaused = ScenarioStore.isRoutingPaused(context)
         if (routingPaused) {
@@ -408,7 +406,7 @@ internal class RouteSyncCoordinator(
             return ScenarioResolution(effectiveRules = base)
         }
 
-        val channels = runCatching { NetworkUtils.getActiveChannels(context) }.getOrDefault(emptyList())
+        val channels = snapshot ?: runCatching { NetworkUtils.getActiveChannels(context) }.getOrDefault(emptyList())
         var observation = ScenarioObservation.fromChannels(channels)
 
         if (shouldQueryRootWifiSsids(profiles, observation)) {
@@ -620,28 +618,39 @@ internal class RouteSyncCoordinator(
         return false
     }
 
-    suspend fun syncAllRouteRules(context: Context): Boolean = withContext(Dispatchers.IO) {
-        syncMutex.withLock { syncAllRouteRulesInternal(context) }
+    suspend fun syncAllRouteRules(context: Context): Boolean {
+        val timings = RouteSyncTimings()
+        val result = withContext(Dispatchers.IO) {
+            syncGate.sync {
+                timings.mark("queue")
+                syncAllRouteRulesInternal(context, timings)
+            }
+        }
+        Log.i(TAG, timings.summary(result))
+        return result
     }
 
-    private suspend fun syncAllRouteRulesInternal(context: Context): Boolean {
+    private suspend fun syncAllRouteRulesInternal(context: Context, timings: RouteSyncTimings): Boolean {
         val syncStartNs = System.nanoTime()
         // A reconnect may arrive within the display cache TTL. Resolve SIM targets from fresh topology.
         CellularSubscriptions.invalidate()
         val keepAliveValue = if (RouteConfigProvider.isKeepSlaveWifiScreenOff(context)) "1" else "0"
         shell.executeCommand("setprop persist.multiroute.keep_slave_wifi $keepAliveValue")
 
-        val runtimeChannels = NetworkUtils.getActiveChannels(context)
+        val snapshot = NetworkUtils.channelSnapshot(context, forRouting = true)
+        val runtimeChannels = snapshot.channels
+        timings.mark("channels")
         migrateLegacyVpnTargets(context, runtimeChannels)
         val baseUidRules = reconcileAndGetBaseUidRules(context)
         val profiles = ScenarioStore.load(context)
         val backupMap = RouteConfigProvider.getChannelBackupMap(context)
         val configuredInterfaces = collectConfiguredRouteInterfaces(context, baseUidRules, profiles, backupMap)
         writeConfiguredRouteInterfaces(configuredInterfaces)
-        val scenario = resolveScenarioProfile(context, baseUidRules, profiles)
+        val scenario = resolveScenarioProfile(context, baseUidRules, profiles, runtimeChannels)
         if (ScenarioStore.isRoutingPaused(context)) {
             DiagnosticEventLog.record("RouteSync", "Sync skipped: global routing paused")
         }
+        timings.mark("config")
         val vpnChannels = runtimeChannels.filter { it.isVpn }.associateBy { it.interfaceName }
         val vpnCidrTargets = resolveVpnCidrPassthroughTargets(context, runtimeChannels, vpnChannels)
         if (vpnCidrTargets.isNotEmpty()) {
@@ -688,7 +697,8 @@ internal class RouteSyncCoordinator(
         )
 
         val channelToUidsMap = mutableMapOf<String, MutableList<Int>>()
-        val hotspotInfo = runCatching { DualWifiManager.checkHotspotState(context) }.getOrNull()
+        val hotspotInfo = snapshot.hotspot
+        timings.mark("targets")
         val vpnOwnerPackages = mutableMapOf<Int, List<String>>()
 
         val allVpnOwnerUids = vpnChannels.values
@@ -770,11 +780,15 @@ internal class RouteSyncCoordinator(
                 restoreDns4 = live && restore4,
                 restoreDns6 = live && restore6
             )
+            val cleanup = cleanupScript(true)
+            timings.mark("ready")
             val success = shell.executeCommand(
-                cleanupScript(true),
+                cleanup,
                 timeoutSeconds = RULE_SCRIPT_TIMEOUT_SECONDS
             )
+            timings.mark("apply")
             syncStatsAccounting(context, emptyList(), emptyList())
+            timings.mark("stats")
             val vpnPkgRoutes = if (hasAnyConfiguredTargets) {
                 collectVpnPackageRoutes(rawEffectiveRules, emptyMap(), vpnChannels)
             } else {
@@ -800,8 +814,9 @@ internal class RouteSyncCoordinator(
                 shell.executeCommand("rm -f /data/adb/service.d/00-multiroute-restore.sh")
             }
             notifyRouteRulesChanged(context)
+            timings.mark("cache")
             runCatching {
-                com.multiroute.hotspot.HotspotPolicyReconciler.reconcileFromBackground(context, force = false)
+                com.multiroute.hotspot.HotspotPolicyReconciler.reconcileFromBackground(context, routeChannels = runtimeChannels)
             }.onFailure {
                 Log.w(TAG, "Background hotspot policy reconcile failed: ${it.message}")
             }
@@ -872,6 +887,7 @@ internal class RouteSyncCoordinator(
 
         val activeChannelMap = failoverResolution.activeChannelMap
 
+        timings.mark("ready")
         // 3. Collect connected local subnet prefixes & resolvers for active channels
         val connectedPrefixes = getConnectedSubnetPrefixes(context, activeChannelMap.keys - vpnChannels.keys)
         val channelResolvers = if (RouteConfigProvider.isDnsFollowsChannel(context)) {
@@ -906,6 +922,7 @@ internal class RouteSyncCoordinator(
             restoreDns4 = restore4,
             restoreDns6 = restore6
         )
+        timings.mark("dns")
         val scriptStartNs = System.nanoTime()
         // A failed batch may have installed only part of the primary rules. Replaying from
         // the start would remove the guards protecting those UIDs.
@@ -914,6 +931,7 @@ internal class RouteSyncCoordinator(
         } else {
             executeRuleScriptWithRetry(script)
         }
+        timings.mark("apply")
         val endNs = System.nanoTime()
         val elapsedMs = (endNs - syncStartNs) / 1_000_000
         val scriptMs = (endNs - scriptStartNs) / 1_000_000
@@ -963,6 +981,7 @@ internal class RouteSyncCoordinator(
                 vpnPassthroughCidrs = vpnPassthroughList
             )
 
+            timings.mark("stats")
             val dynamicUids = scenario.effectiveRules.filterValues {
                 CellularTargets.isSim(it) || VpnTargets.isVpn(it)
             }.keys
@@ -1003,6 +1022,7 @@ internal class RouteSyncCoordinator(
                     managedCellularUids = managedCellular
                 )
             }
+            timings.mark("boot")
             val vpnPkgRoutes = collectVpnPackageRoutes(rawEffectiveRules, activeChannelMap, vpnChannels)
             if (activeChannelMap.isEmpty()) {
                 if (!updateRuleCache(context, emptyMap(), vpnPackageRoutes = vpnPkgRoutes)) return false
@@ -1011,8 +1031,9 @@ internal class RouteSyncCoordinator(
                 if (!updateRuleCache(context, activeChannelMap, dynamicUids, vpnPkgRoutes)) return false
             }
             notifyRouteRulesChanged(context)
+            timings.mark("cache")
             runCatching {
-                com.multiroute.hotspot.HotspotPolicyReconciler.reconcileFromBackground(context, force = false)
+                com.multiroute.hotspot.HotspotPolicyReconciler.reconcileFromBackground(context, routeChannels = runtimeChannels)
             }.onFailure {
                 Log.w(TAG, "Background hotspot policy reconcile failed: ${it.message}")
             }

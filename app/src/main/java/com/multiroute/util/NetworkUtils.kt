@@ -326,14 +326,23 @@ object NetworkUtils {
      * Dynamically discovers all active network channels present on the device
      * (WLAN0, WLAN1, Cellular 5G/4G, Ethernet, USB tethering, VPN, etc.).
      */
-    @Suppress("DEPRECATION") // Take a synchronous snapshot of all visible links, including non-default links.
-    suspend fun getActiveChannels(context: Context): List<NetworkChannel> = withContext(Dispatchers.IO) {
+    suspend fun getActiveChannels(context: Context): List<NetworkChannel> =
+        channelSnapshot(context, forRouting = false).channels
+
+    internal data class ChannelSnapshot(
+        val channels: List<NetworkChannel>,
+        val hotspot: com.multiroute.wifi.HotspotInfo?
+    )
+
+    @Suppress("DEPRECATION") // Include non-default links.
+    internal suspend fun channelSnapshot(context: Context, forRouting: Boolean): ChannelSnapshot = withContext(Dispatchers.IO) {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        val activeDefault = cm.activeNetwork
-        val subscriptions = CellularSubscriptions.read(context, useLastConfirmed = true)
+        val inventory = async { CellularSubscriptions.read(context, useLastConfirmed = true) }
         val result = mutableListOf<NetworkChannel>()
         val wifiDetails = getConnectedWifiDetails()
         val hotspotInfo = runCatching { com.multiroute.wifi.DualWifiManager.checkHotspotState(context) }.getOrNull()
+        val subscriptions = inventory.await()
+        val activeDefault = cm.activeNetwork
 
         for (network in cm.allNetworks) {
             val caps = cm.getNetworkCapabilities(network) ?: continue
@@ -514,7 +523,7 @@ object NetworkUtils {
 
         // Fill missing Wi-Fi frequencies from the shell dump, but only when needed: `dumpsys` costs a
         // process spawn, and the platform usually reports the frequency itself.
-        if (result.any { it.transportType == "WLAN" && it.frequencyMhz <= 0 }) {
+        if (!forRouting && result.any { it.transportType == "WLAN" && it.frequencyMhz <= 0 }) {
             val fromShell = getWifiFrequencies()
             for (i in result.indices) {
                 val ch = result[i]
@@ -551,7 +560,7 @@ object NetworkUtils {
             } else {
                 null
             } ?: vpnMap[ch.interfaceName]?.ownerPackage ?: continue
-            val label = runCatching {
+            val label = if (forRouting) null else runCatching {
                 pm.getApplicationLabel(pm.getApplicationInfo(ownerPkg, 0)).toString().trim()
             }.getOrNull()?.takeIf { it.isNotEmpty() }
             result[i] = if (label != null) {
@@ -582,7 +591,7 @@ object NetworkUtils {
             syntheticHotspotChannel(context, info)
         }
 
-        sortChannels(synced)
+        ChannelSnapshot(sortChannels(synced), hotspotInfo)
     }
 
     internal fun sortChannels(channels: List<NetworkChannel>): List<NetworkChannel> =
