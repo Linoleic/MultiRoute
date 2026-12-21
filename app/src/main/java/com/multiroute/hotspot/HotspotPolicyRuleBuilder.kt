@@ -559,11 +559,11 @@ internal object HotspotPolicyRuleBuilder {
                 commands.add("$TC_BIN qdisc add dev $iface clsact 2>/dev/null || true;")
                 commands.add(
                     "$TC_BIN filter add dev $iface ingress pref $TC_DHCP_FILTER_PREF protocol ip u32 " +
-                        "match ip protocol 17 0xff match ip dport 67 0xffff action drop 2>/dev/null || true;"
+                        "match ip protocol 17 0xff match ip dport 67 0xffff police rate 1bps burst 1 drop 2>/dev/null || true;"
                 )
                 commands.add(
                     "$TC_BIN filter add dev $iface egress pref $TC_DHCP_FILTER_PREF protocol ip u32 " +
-                        "match ip protocol 17 0xff match ip sport 67 0xffff action drop 2>/dev/null || true;"
+                        "match ip protocol 17 0xff match ip sport 67 0xffff police rate 1bps burst 1 drop 2>/dev/null || true;"
                 )
             }
             commands.add("${RouteRuleBuilder.IPTABLES_BIN} -t filter -N $IPMODE_INPUT_CHAIN 2>/dev/null || true;")

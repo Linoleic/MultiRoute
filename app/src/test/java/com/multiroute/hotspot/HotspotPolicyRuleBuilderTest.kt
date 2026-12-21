@@ -407,8 +407,8 @@ class HotspotPolicyRuleBuilderTest {
             ipMode = HotspotIpMode.IPV6_ONLY
         )
         val clearIdx = script.indexOf("/system/bin/tc filter del dev ap_br_wlan2 ingress 2>/dev/null || true;")
-        val addIngressIdx = script.indexOf("/system/bin/tc filter add dev ap_br_wlan2 ingress pref 1200 protocol ip u32 match ip protocol 17 0xff match ip dport 67 0xffff action drop")
-        val addEgressIdx = script.indexOf("/system/bin/tc filter add dev ap_br_wlan2 egress pref 1200 protocol ip u32 match ip protocol 17 0xff match ip sport 67 0xffff action drop")
+        val addIngressIdx = script.indexOf("/system/bin/tc filter add dev ap_br_wlan2 ingress pref 1200 protocol ip u32 match ip protocol 17 0xff match ip dport 67 0xffff police rate 1bps burst 1 drop")
+        val addEgressIdx = script.indexOf("/system/bin/tc filter add dev ap_br_wlan2 egress pref 1200 protocol ip u32 match ip protocol 17 0xff match ip sport 67 0xffff police rate 1bps burst 1 drop")
         assertTrue(clearIdx >= 0)
         assertTrue(addIngressIdx > clearIdx)
         assertTrue(addEgressIdx > clearIdx)
