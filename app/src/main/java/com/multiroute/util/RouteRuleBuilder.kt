@@ -347,7 +347,9 @@ object RouteRuleBuilder {
         ipv6DnsBlockPref: Int = IPV6_DNS_BLOCK_PREF,
         offlineBlockedUids: Set<Int> = emptySet(),
         strictFailClosedUids: Set<Int> = emptySet(),
-        useIpBatch: Boolean = false
+        useIpBatch: Boolean = false,
+        restoreDns4: Boolean = false,
+        restoreDns6: Boolean = false
     ): String {
         val uidCmds = buildUidRoutingCommands(channelToUidsMap, pref, vpnInterfaces, strictFailClosedUids)
         val routedUids = channelToUidsMap.filterKeys(::isValidInterfaceName).values.flatten().toSet()
@@ -362,7 +364,7 @@ object RouteRuleBuilder {
         fun install(rules: List<String>) {
             commands += if (useIpBatch) IpRuleBatch.install(rules) else rules
         }
-        if (useIpBatch) commands += "set -o pipefail || exit 1;"
+        if (useIpBatch || restoreDns4 || restoreDns6) commands += "set -o pipefail || exit 1;"
         cleanup(listOf(transientPref))
         if (hasPrimaryRules) {
             // Make-before-break: install transient guard rules at [pref - 1] before deleting [pref]
@@ -397,10 +399,10 @@ object RouteRuleBuilder {
         if (hasPrimaryRules) {
             cleanup(listOf(transientPref))
         }
-        // DNS and SLA commands interleave netfilter and ip operations. Preserve their original order.
+        // DNS marks must be routed before the corresponding netfilter rules are activated.
         val uidResolvers = resolveUidResolvers(channelToUidsMap, channelResolvers, dnsExcludedUids)
         val uidInterfaces = channelToUidsMap.flatMap { (iface, uids) -> uids.map { it to iface } }.toMap()
-        commands.addAll(buildDnsRedirectCommands(uidResolvers, uidInterfaces, dnsMarkPref))
+        commands.addAll(buildDnsRedirectCommands(uidResolvers, uidInterfaces, dnsMarkPref, restoreDns4))
         val uidIpv6Resolvers = resolveUidIpv6Resolvers(
             channelToUidsMap = channelToUidsMap,
             channelResolvers = channelResolvers,
@@ -414,7 +416,8 @@ object RouteRuleBuilder {
                 uidInterfaces = uidInterfaces,
                 capabilities = ipv6Capabilities,
                 dnsMarkPref = dnsMarkPref,
-                dnsBlockPref = ipv6DnsBlockPref
+                dnsBlockPref = ipv6DnsBlockPref,
+                useRestore = restoreDns6
             )
         )
         commands.addAll(buildSlaGuardCommands(vpnInterfaces))
@@ -640,28 +643,29 @@ object RouteRuleBuilder {
         uidInterfaces: Map<Int, String> = emptyMap(),
         capabilities: Ipv6KernelCapabilities = Ipv6KernelCapabilities.DEFAULT_ASSUMED,
         dnsMarkPref: Int = DNS_MARK_PREF,
-        dnsBlockPref: Int = IPV6_DNS_BLOCK_PREF
+        dnsBlockPref: Int = IPV6_DNS_BLOCK_PREF,
+        useRestore: Boolean = false
     ): List<String> {
-        val commands = mutableListOf<String>()
+        val firewall = DnsFirewall(useRestore, capabilities)
 
         // Capability-gated cleanup so unsupported tables are never touched.
         if (capabilities.ip6tablesNat) {
-            commands.add("while $IP6TABLES_BIN -t nat -D OUTPUT -j $DNS6_NAT_CHAIN 2>/dev/null; do :; done;")
-            commands.add("$IP6TABLES_BIN -t nat -F $DNS6_NAT_CHAIN 2>/dev/null || true;")
-            commands.add("$IP6TABLES_BIN -t nat -X $DNS6_NAT_CHAIN 2>/dev/null || true;")
-            commands.add("while $IP6TABLES_BIN -t nat -D POSTROUTING -j $DNS6_SNAT_CHAIN 2>/dev/null; do :; done;")
-            commands.add("$IP6TABLES_BIN -t nat -F $DNS6_SNAT_CHAIN 2>/dev/null || true;")
-            commands.add("$IP6TABLES_BIN -t nat -X $DNS6_SNAT_CHAIN 2>/dev/null || true;")
+            firewall.legacy("while $IP6TABLES_BIN -t nat -D OUTPUT -j $DNS6_NAT_CHAIN 2>/dev/null; do :; done;")
+            firewall.legacy("$IP6TABLES_BIN -t nat -F $DNS6_NAT_CHAIN 2>/dev/null || true;")
+            firewall.legacy("$IP6TABLES_BIN -t nat -X $DNS6_NAT_CHAIN 2>/dev/null || true;")
+            firewall.legacy("while $IP6TABLES_BIN -t nat -D POSTROUTING -j $DNS6_SNAT_CHAIN 2>/dev/null; do :; done;")
+            firewall.legacy("$IP6TABLES_BIN -t nat -F $DNS6_SNAT_CHAIN 2>/dev/null || true;")
+            firewall.legacy("$IP6TABLES_BIN -t nat -X $DNS6_SNAT_CHAIN 2>/dev/null || true;")
         }
         if (capabilities.ip6tablesMangle) {
-            commands.add("while $IP6TABLES_BIN -t mangle -D OUTPUT -j $DNS6_MANGLE_CHAIN 2>/dev/null; do :; done;")
-            commands.add("$IP6TABLES_BIN -t mangle -F $DNS6_MANGLE_CHAIN 2>/dev/null || true;")
-            commands.add("$IP6TABLES_BIN -t mangle -X $DNS6_MANGLE_CHAIN 2>/dev/null || true;")
+            firewall.legacy("while $IP6TABLES_BIN -t mangle -D OUTPUT -j $DNS6_MANGLE_CHAIN 2>/dev/null; do :; done;")
+            firewall.legacy("$IP6TABLES_BIN -t mangle -F $DNS6_MANGLE_CHAIN 2>/dev/null || true;")
+            firewall.legacy("$IP6TABLES_BIN -t mangle -X $DNS6_MANGLE_CHAIN 2>/dev/null || true;")
         }
         if (capabilities.ip6tablesFilter) {
-            commands.add("while $IP6TABLES_BIN -t filter -D OUTPUT -j $DNS6_FILTER_CHAIN 2>/dev/null; do :; done;")
-            commands.add("$IP6TABLES_BIN -t filter -F $DNS6_FILTER_CHAIN 2>/dev/null || true;")
-            commands.add("$IP6TABLES_BIN -t filter -X $DNS6_FILTER_CHAIN 2>/dev/null || true;")
+            firewall.legacy("while $IP6TABLES_BIN -t filter -D OUTPUT -j $DNS6_FILTER_CHAIN 2>/dev/null; do :; done;")
+            firewall.legacy("$IP6TABLES_BIN -t filter -F $DNS6_FILTER_CHAIN 2>/dev/null || true;")
+            firewall.legacy("$IP6TABLES_BIN -t filter -X $DNS6_FILTER_CHAIN 2>/dev/null || true;")
         }
 
         val usableL1 = if (capabilities.canIpv6DnsDnat) {
@@ -675,9 +679,9 @@ object RouteRuleBuilder {
         }
 
         if (usableL1.isNotEmpty()) {
-            commands.add("$IP6TABLES_BIN -t nat -N $DNS6_NAT_CHAIN 2>/dev/null || true;")
-            commands.add("$IP6TABLES_BIN -t nat -F $DNS6_NAT_CHAIN;")
-            commands.add(
+            firewall.legacy("$IP6TABLES_BIN -t nat -N $DNS6_NAT_CHAIN 2>/dev/null || true;")
+            firewall.legacy("$IP6TABLES_BIN -t nat -F $DNS6_NAT_CHAIN;")
+            firewall.legacy(
                 "$IP6TABLES_BIN -t nat -C OUTPUT -j $DNS6_NAT_CHAIN 2>/dev/null || " +
                     "$IP6TABLES_BIN -t nat -A OUTPUT -j $DNS6_NAT_CHAIN;"
             )
@@ -692,20 +696,21 @@ object RouteRuleBuilder {
             }.toMap()
 
             if (ifaceMarks.isNotEmpty()) {
-                commands.add("$IP6TABLES_BIN -t mangle -N $DNS6_MANGLE_CHAIN 2>/dev/null || true;")
-                commands.add("$IP6TABLES_BIN -t mangle -F $DNS6_MANGLE_CHAIN;")
-                commands.add("$IP6TABLES_BIN -t mangle -I OUTPUT 1 -j $DNS6_MANGLE_CHAIN;")
-                commands.add("$IP6TABLES_BIN -t nat -N $DNS6_SNAT_CHAIN 2>/dev/null || true;")
-                commands.add("$IP6TABLES_BIN -t nat -F $DNS6_SNAT_CHAIN;")
-                commands.add(
+                firewall.legacy("$IP6TABLES_BIN -t mangle -N $DNS6_MANGLE_CHAIN 2>/dev/null || true;")
+                firewall.legacy("$IP6TABLES_BIN -t mangle -F $DNS6_MANGLE_CHAIN;")
+                firewall.legacy("$IP6TABLES_BIN -t mangle -I OUTPUT 1 -j $DNS6_MANGLE_CHAIN;")
+                firewall.legacy("$IP6TABLES_BIN -t nat -N $DNS6_SNAT_CHAIN 2>/dev/null || true;")
+                firewall.legacy("$IP6TABLES_BIN -t nat -F $DNS6_SNAT_CHAIN;")
+                firewall.legacy(
                     "$IP6TABLES_BIN -t nat -C POSTROUTING -j $DNS6_SNAT_CHAIN 2>/dev/null || " +
                         "$IP6TABLES_BIN -t nat -A POSTROUTING -j $DNS6_SNAT_CHAIN;"
                 )
-                commands.add(
-                    "$IP6TABLES_BIN -t nat -A $DNS6_SNAT_CHAIN -m mark ! --mark 0x0/$DNS_FWMARK_MASK -j MASQUERADE;"
+                firewall.append(
+                    "nat", DNS6_SNAT_CHAIN,
+                    "-m mark ! --mark 0x0/$DNS_FWMARK_MASK -j MASQUERADE"
                 )
                 for ((iface, markHex) in ifaceMarks) {
-                    commands.add("$IP_BIN -6 rule add fwmark $markHex/$DNS_FWMARK_MASK lookup $iface pref $dnsMarkPref;")
+                    firewall.policy("$IP_BIN -6 rule add fwmark $markHex/$DNS_FWMARK_MASK lookup $iface pref $dnsMarkPref;")
                 }
             }
 
@@ -713,14 +718,16 @@ object RouteRuleBuilder {
                 val markHex = uidInterfaces[uid]?.let { ifaceMarks[it] }
                 for (proto in listOf("udp", "tcp")) {
                     if (markHex != null) {
-                        commands.add(
-                            "$IP6TABLES_BIN -t mangle -A $DNS6_MANGLE_CHAIN -m owner --uid-owner $uid " +
-                                "! -d ::1/128 -p $proto --dport 53 -j MARK --set-xmark $markHex/$DNS_FWMARK_MASK;"
+                        firewall.append(
+                            "mangle", DNS6_MANGLE_CHAIN,
+                            "-m owner --uid-owner $uid " +
+                                "! -d ::1/128 -p $proto --dport 53 -j MARK --set-xmark $markHex/$DNS_FWMARK_MASK"
                         )
                     }
-                    commands.add(
-                        "$IP6TABLES_BIN -t nat -A $DNS6_NAT_CHAIN -m owner --uid-owner $uid " +
-                            "! -d ::1/128 -p $proto --dport 53 -j DNAT --to-destination [$resolver]:53;"
+                    firewall.append(
+                        "nat", DNS6_NAT_CHAIN,
+                        "-m owner --uid-owner $uid " +
+                            "! -d ::1/128 -p $proto --dport 53 -j DNAT --to-destination [$resolver]:53"
                     )
                 }
             }
@@ -733,35 +740,37 @@ object RouteRuleBuilder {
 
         if (fallbackUids.isNotEmpty()) {
             if (capabilities.ip6tablesFilter) {
-                commands.add("$IP6TABLES_BIN -t filter -N $DNS6_FILTER_CHAIN 2>/dev/null || true;")
-                commands.add("$IP6TABLES_BIN -t filter -F $DNS6_FILTER_CHAIN;")
-                commands.add(
+                firewall.legacy("$IP6TABLES_BIN -t filter -N $DNS6_FILTER_CHAIN 2>/dev/null || true;")
+                firewall.legacy("$IP6TABLES_BIN -t filter -F $DNS6_FILTER_CHAIN;")
+                firewall.legacy(
                     "$IP6TABLES_BIN -t filter -C OUTPUT -j $DNS6_FILTER_CHAIN 2>/dev/null || " +
                         "$IP6TABLES_BIN -t filter -A OUTPUT -j $DNS6_FILTER_CHAIN;"
                 )
                 for (uid in fallbackUids) {
-                    commands.add(
-                        "$IP6TABLES_BIN -t filter -A $DNS6_FILTER_CHAIN -m owner --uid-owner $uid " +
-                            "! -d ::1/128 -p udp --dport 53 -j REJECT --reject-with icmp6-port-unreachable;"
+                    firewall.append(
+                        "filter", DNS6_FILTER_CHAIN,
+                        "-m owner --uid-owner $uid " +
+                            "! -d ::1/128 -p udp --dport 53 -j REJECT --reject-with icmp6-port-unreachable"
                     )
-                    commands.add(
-                        "$IP6TABLES_BIN -t filter -A $DNS6_FILTER_CHAIN -m owner --uid-owner $uid " +
-                            "! -d ::1/128 -p tcp --dport 53 -j REJECT --reject-with tcp-reset;"
+                    firewall.append(
+                        "filter", DNS6_FILTER_CHAIN,
+                        "-m owner --uid-owner $uid " +
+                            "! -d ::1/128 -p tcp --dport 53 -j REJECT --reject-with tcp-reset"
                     )
                 }
             } else if (capabilities.ip6Rule && capabilities.ip6RuleDport) {
                 for (uid in fallbackUids) {
-                    commands.add(
+                    firewall.policy(
                         "$IP_BIN -6 rule add uidrange $uid-$uid ipproto udp dport 53 unreachable pref $dnsBlockPref;"
                     )
-                    commands.add(
+                    firewall.policy(
                         "$IP_BIN -6 rule add uidrange $uid-$uid ipproto tcp dport 53 unreachable pref $dnsBlockPref;"
                     )
                 }
             }
         }
 
-        return commands
+        return firewall.build()
     }
 
     /**
@@ -777,30 +786,31 @@ object RouteRuleBuilder {
     fun buildDnsRedirectCommands(
         uidResolvers: Map<Int, List<String>>,
         uidInterfaces: Map<Int, String> = emptyMap(),
-        dnsMarkPref: Int = DNS_MARK_PREF
+        dnsMarkPref: Int = DNS_MARK_PREF,
+        useRestore: Boolean = false
     ): List<String> {
         // Every command ends with `;`: the whole sync script is joined with spaces, so a missing separator
         // makes the shell treat the next command as an argument of this one (that silently produced an
         // empty chain containing nothing but the flush).
-        val commands = mutableListOf<String>()
-        commands.add("$IPTABLES_BIN -t nat -N $DNS_NAT_CHAIN 2>/dev/null || true;")
-        commands.add("$IPTABLES_BIN -t nat -F $DNS_NAT_CHAIN;")
-        commands.add("$IPTABLES_BIN -t mangle -N $DNS_MANGLE_CHAIN 2>/dev/null || true;")
-        commands.add("$IPTABLES_BIN -t mangle -F $DNS_MANGLE_CHAIN;")
-        commands.add("$IPTABLES_BIN -t nat -N $DNS_SNAT_CHAIN 2>/dev/null || true;")
-        commands.add("$IPTABLES_BIN -t nat -F $DNS_SNAT_CHAIN;")
+        val firewall = DnsFirewall(useRestore)
+        firewall.legacy("$IPTABLES_BIN -t nat -N $DNS_NAT_CHAIN 2>/dev/null || true;")
+        firewall.legacy("$IPTABLES_BIN -t nat -F $DNS_NAT_CHAIN;")
+        firewall.legacy("$IPTABLES_BIN -t mangle -N $DNS_MANGLE_CHAIN 2>/dev/null || true;")
+        firewall.legacy("$IPTABLES_BIN -t mangle -F $DNS_MANGLE_CHAIN;")
+        firewall.legacy("$IPTABLES_BIN -t nat -N $DNS_SNAT_CHAIN 2>/dev/null || true;")
+        firewall.legacy("$IPTABLES_BIN -t nat -F $DNS_SNAT_CHAIN;")
 
         val usable = uidResolvers.filterKeys { isValidUid(it) }
             .mapValues { (_, resolvers) -> resolvers.firstOrNull { isValidPrefix("$it/32") } }
             .filterValues { it != null }
 
         if (usable.isEmpty()) {
-            commands.add("$IPTABLES_BIN -t nat -D OUTPUT -j $DNS_NAT_CHAIN 2>/dev/null || true;")
-            commands.add("$IPTABLES_BIN -t mangle -D OUTPUT -j $DNS_MANGLE_CHAIN 2>/dev/null || true;")
-            commands.add("$IPTABLES_BIN -t nat -D POSTROUTING -j $DNS_SNAT_CHAIN 2>/dev/null || true;")
-            return commands
+            firewall.legacy("$IPTABLES_BIN -t nat -D OUTPUT -j $DNS_NAT_CHAIN 2>/dev/null || true;")
+            firewall.legacy("$IPTABLES_BIN -t mangle -D OUTPUT -j $DNS_MANGLE_CHAIN 2>/dev/null || true;")
+            firewall.legacy("$IPTABLES_BIN -t nat -D POSTROUTING -j $DNS_SNAT_CHAIN 2>/dev/null || true;")
+            return firewall.build()
         }
-        commands.add(
+        firewall.legacy(
             "$IPTABLES_BIN -t nat -C OUTPUT -j $DNS_NAT_CHAIN 2>/dev/null || " +
                     "$IPTABLES_BIN -t nat -A OUTPUT -j $DNS_NAT_CHAIN;"
         )
@@ -815,39 +825,42 @@ object RouteRuleBuilder {
         }.toMap()
 
         if (ifaceMarks.isNotEmpty()) {
-            commands.add("while $IPTABLES_BIN -t mangle -D OUTPUT -j $DNS_MANGLE_CHAIN 2>/dev/null; do :; done;")
-            commands.add("$IPTABLES_BIN -t mangle -I OUTPUT 1 -j $DNS_MANGLE_CHAIN;")
-            commands.add(
+            firewall.legacy("while $IPTABLES_BIN -t mangle -D OUTPUT -j $DNS_MANGLE_CHAIN 2>/dev/null; do :; done;")
+            firewall.legacy("$IPTABLES_BIN -t mangle -I OUTPUT 1 -j $DNS_MANGLE_CHAIN;")
+            firewall.legacy(
                 "$IPTABLES_BIN -t nat -C POSTROUTING -j $DNS_SNAT_CHAIN 2>/dev/null || " +
                         "$IPTABLES_BIN -t nat -A POSTROUTING -j $DNS_SNAT_CHAIN;"
             )
-            commands.add(
-                "$IPTABLES_BIN -t nat -A $DNS_SNAT_CHAIN -m mark ! --mark 0x0/$DNS_FWMARK_MASK -j MASQUERADE;"
+            firewall.append(
+                "nat", DNS_SNAT_CHAIN,
+                "-m mark ! --mark 0x0/$DNS_FWMARK_MASK -j MASQUERADE"
             )
             for ((iface, markHex) in ifaceMarks) {
-                commands.add("$IP_BIN rule add fwmark $markHex/$DNS_FWMARK_MASK lookup $iface pref $dnsMarkPref;")
+                firewall.policy("$IP_BIN rule add fwmark $markHex/$DNS_FWMARK_MASK lookup $iface pref $dnsMarkPref;")
             }
         } else {
-            commands.add("$IPTABLES_BIN -t mangle -D OUTPUT -j $DNS_MANGLE_CHAIN 2>/dev/null || true;")
-            commands.add("$IPTABLES_BIN -t nat -D POSTROUTING -j $DNS_SNAT_CHAIN 2>/dev/null || true;")
+            firewall.legacy("$IPTABLES_BIN -t mangle -D OUTPUT -j $DNS_MANGLE_CHAIN 2>/dev/null || true;")
+            firewall.legacy("$IPTABLES_BIN -t nat -D POSTROUTING -j $DNS_SNAT_CHAIN 2>/dev/null || true;")
         }
 
         for ((uid, resolver) in usable.toSortedMap()) {
             val markHex = uidInterfaces[uid]?.let { ifaceMarks[it] }
             for (proto in listOf("udp", "tcp")) {
                 if (markHex != null) {
-                    commands.add(
-                        "$IPTABLES_BIN -t mangle -A $DNS_MANGLE_CHAIN -m owner --uid-owner $uid " +
-                                "-p $proto --dport 53 -j MARK --set-xmark $markHex/$DNS_FWMARK_MASK;"
+                    firewall.append(
+                        "mangle", DNS_MANGLE_CHAIN,
+                        "-m owner --uid-owner $uid " +
+                                "-p $proto --dport 53 -j MARK --set-xmark $markHex/$DNS_FWMARK_MASK"
                     )
                 }
-                commands.add(
-                    "$IPTABLES_BIN -t nat -A $DNS_NAT_CHAIN -m owner --uid-owner $uid " +
-                            "-p $proto --dport 53 -j DNAT --to-destination $resolver:53;"
+                firewall.append(
+                    "nat", DNS_NAT_CHAIN,
+                    "-m owner --uid-owner $uid " +
+                            "-p $proto --dport 53 -j DNAT --to-destination $resolver:53"
                 )
             }
         }
-        return commands
+        return firewall.build()
     }
 
     /**
