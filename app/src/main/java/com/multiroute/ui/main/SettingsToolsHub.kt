@@ -500,6 +500,9 @@ private fun PreferenceOverview(
     }
 }
 
+internal fun shouldRefreshTransparentProxyForPreferencePage(page: PreferencePage): Boolean =
+    page == PreferencePage.PROXY_UPSTREAM
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun PreferenceDetail(
@@ -508,6 +511,11 @@ private fun PreferenceDetail(
     wifiScroll: androidx.compose.foundation.lazy.LazyListState,
     sharedWifiViewModel: com.multiroute.ui.wifi.DualWifiViewModel?
 ) {
+    LaunchedEffect(page) {
+        if (shouldRefreshTransparentProxyForPreferencePage(page)) {
+            viewModel.refreshTransparentProxyDiagnostics()
+        }
+    }
     val wifiViewModel = if (page == PreferencePage.DUAL_WIFI) sharedWifiViewModel else null
     val wifiState = wifiViewModel?.uiState?.collectAsState()?.value
     Column(Modifier.widthIn(max = 760.dp).fillMaxSize()) {

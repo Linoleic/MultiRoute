@@ -235,4 +235,21 @@ class PhysicalVpnBypassWarningTest {
             ).proxyGatewayAvailabilityNotice(hasSavedMappings = false)
         )
     }
+
+    @Test
+    fun transparentProxyAutoRefreshTargetsChannelsAndToolsPages() {
+        assertFalse(shouldRefreshTransparentProxyOnResume(0))
+        assertTrue(shouldRefreshTransparentProxyOnResume(1))
+        assertFalse(shouldRefreshTransparentProxyOnResume(2))
+        assertTrue(shouldRefreshTransparentProxyOnResume(3))
+        assertFalse(shouldRefreshTransparentProxyOnResume(4))
+
+        for (page in PreferencePage.entries) {
+            assertEquals(
+                "Unexpected auto-refresh policy for $page",
+                page == PreferencePage.PROXY_UPSTREAM,
+                shouldRefreshTransparentProxyForPreferencePage(page)
+            )
+        }
+    }
 }

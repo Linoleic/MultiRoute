@@ -78,6 +78,9 @@ internal fun scenarioButtonMaxWidthDp(maxWidthDp: Float): Float = when {
     else -> 180f
 }
 
+internal fun shouldRefreshTransparentProxyOnResume(selectedTab: Int): Boolean =
+    selectedTab == 1 || selectedTab == 3
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun MainScreen(
@@ -88,7 +91,9 @@ fun MainScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.refreshInstalledApps()
-        if (viewModel.selectedTab.value == 1) viewModel.refreshTransparentProxyDiagnostics()
+        if (shouldRefreshTransparentProxyOnResume(viewModel.selectedTab.value)) {
+            viewModel.refreshTransparentProxyDiagnostics()
+        }
     }
     var showDiagnostics by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var showChannelTests by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
