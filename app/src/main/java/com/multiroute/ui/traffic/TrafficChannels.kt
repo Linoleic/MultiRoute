@@ -48,7 +48,8 @@ import com.multiroute.util.VpnTargets
 internal fun ChannelsSubView(
     dashboard: TrafficDashboardSnapshot,
     simQuotas: Map<String, SimTrafficQuota>,
-    onOpenChannel: (String) -> Unit
+    onOpenChannel: (String) -> Unit,
+    layoutSpec: TrafficLayoutSpec = resolveTrafficLayoutSpec(400f)
 ) {
     AnimatedContent(
         targetState = dashboard.range to dashboard.customRange,
@@ -73,49 +74,61 @@ internal fun ChannelsSubView(
         },
         label = "channels_range"
     ) { _ ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-        // Section 1: Physical Channels
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = MaterialTheme.shapes.large,
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+        val physicalCard: @Composable (Modifier, Boolean) -> Unit = { cardModifier, useTwoCols ->
+            Card(
+                modifier = cardModifier,
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
             ) {
-                Text(
-                    text = stringResource(R.string.traffic_physical_channels_section),
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.primary
-                )
-                if (dashboard.physicalChannels.isEmpty()) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     Text(
-                        text = stringResource(R.string.traffic_no_channel_data),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.outline
+                        text = stringResource(R.string.traffic_physical_channels_section),
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.primary
                     )
-                } else {
-                    dashboard.physicalChannels.forEachIndexed { idx, ch ->
-                        if (idx > 0) {
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                    if (dashboard.physicalChannels.isEmpty()) {
+                        Text(
+                            text = stringResource(R.string.traffic_no_channel_data),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.outline
+                        )
+                    } else if (useTwoCols) {
+                        dashboard.physicalChannels.chunked(2).forEachIndexed { rowIdx, pair ->
+                            if (rowIdx > 0) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                pair.forEach { ch ->
+                                    Box(Modifier.weight(1f)) {
+                                        ChannelUsageRow(channel = ch, simQuotas = simQuotas, onClick = { onOpenChannel(ch.key) })
+                                    }
+                                }
+                                if (pair.size == 1) {
+                                    Spacer(Modifier.weight(1f))
+                                }
+                            }
                         }
-                        ChannelUsageRow(channel = ch, simQuotas = simQuotas, onClick = { onOpenChannel(ch.key) })
+                    } else {
+                        dashboard.physicalChannels.forEachIndexed { idx, ch ->
+                            if (idx > 0) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                            }
+                            ChannelUsageRow(channel = ch, simQuotas = simQuotas, onClick = { onOpenChannel(ch.key) })
+                        }
                     }
                 }
             }
         }
-
-        // Section 2: VPN Tunnels & Hotspot
-        if (dashboard.virtualChannels.isNotEmpty()) {
+        val virtualCard: @Composable (Modifier) -> Unit = { cardModifier ->
             Card(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = cardModifier,
                 shape = MaterialTheme.shapes.large,
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
             ) {
@@ -144,6 +157,30 @@ internal fun ChannelsSubView(
                 }
             }
         }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            if (layoutSpec.isWide && dashboard.virtualChannels.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    physicalCard(Modifier.weight(1f), false)
+                    virtualCard(Modifier.weight(1f))
+                }
+            } else {
+                val useTwoCols = layoutSpec.isWide && dashboard.virtualChannels.isEmpty() && dashboard.physicalChannels.size >= 2
+                physicalCard(Modifier.fillMaxWidth(), useTwoCols)
+                if (dashboard.virtualChannels.isNotEmpty()) {
+                    virtualCard(Modifier.fillMaxWidth())
+                }
+            }
         }
     }
 }
@@ -308,12 +345,14 @@ internal fun LiveTrafficChannelsView(
     bidirectionalSnapshot: LiveBidirectionalSnapshot = LiveBidirectionalSnapshot(),
     isPaused: Boolean = false,
     animatePulse: Boolean = !isPaused,
-    onOpenChannelDetail: (NetworkChannel) -> Unit = {}
+    onOpenChannelDetail: (NetworkChannel) -> Unit = {},
+    layoutSpec: TrafficLayoutSpec = resolveTrafficLayoutSpec(400f)
 ) {
     val context = LocalContext.current
     val (rxColor, txColor) = rememberTrafficSemanticColors()
     val physical = remember(channels) { channels.filter { !it.isVpn && !it.isHotspot } }
     val virtual = remember(channels) { channels.filter { it.isVpn || it.isHotspot } }
+    val chartHeight = if (layoutSpec.isWide) 88.dp else 76.dp
 
     Column(
         modifier = Modifier
@@ -322,22 +361,46 @@ internal fun LiveTrafficChannelsView(
             .padding(bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        LiveChannelsSectionCard(
-            title = stringResource(R.string.traffic_physical_channels_section),
-            channels = physical,
-            channelTraffic = channelTraffic,
-            bidirectionalSnapshot = bidirectionalSnapshot,
-            rxColor = rxColor,
-            txColor = txColor,
-            isPaused = isPaused,
-            animatePulse = animatePulse,
-            context = context,
-            onOpenChannelDetail = onOpenChannelDetail
-        )
-        if (virtual.isNotEmpty()) {
+        if (layoutSpec.isWide && virtual.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.Top
+            ) {
+                LiveChannelsSectionCard(
+                    title = stringResource(R.string.traffic_physical_channels_section),
+                    channels = physical,
+                    channelTraffic = channelTraffic,
+                    bidirectionalSnapshot = bidirectionalSnapshot,
+                    rxColor = rxColor,
+                    txColor = txColor,
+                    isPaused = isPaused,
+                    animatePulse = animatePulse,
+                    context = context,
+                    onOpenChannelDetail = onOpenChannelDetail,
+                    chartHeight = chartHeight,
+                    modifier = Modifier.weight(1f)
+                )
+                LiveChannelsSectionCard(
+                    title = stringResource(R.string.traffic_virtual_channels_section),
+                    channels = virtual,
+                    channelTraffic = channelTraffic,
+                    bidirectionalSnapshot = bidirectionalSnapshot,
+                    rxColor = rxColor,
+                    txColor = txColor,
+                    isPaused = isPaused,
+                    animatePulse = animatePulse,
+                    context = context,
+                    onOpenChannelDetail = onOpenChannelDetail,
+                    chartHeight = chartHeight,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        } else {
+            val useTwoCols = layoutSpec.isWide && virtual.isEmpty() && physical.size >= 2
             LiveChannelsSectionCard(
-                title = stringResource(R.string.traffic_virtual_channels_section),
-                channels = virtual,
+                title = stringResource(R.string.traffic_physical_channels_section),
+                channels = physical,
                 channelTraffic = channelTraffic,
                 bidirectionalSnapshot = bidirectionalSnapshot,
                 rxColor = rxColor,
@@ -345,8 +408,25 @@ internal fun LiveTrafficChannelsView(
                 isPaused = isPaused,
                 animatePulse = animatePulse,
                 context = context,
-                onOpenChannelDetail = onOpenChannelDetail
+                onOpenChannelDetail = onOpenChannelDetail,
+                chartHeight = chartHeight,
+                twoColumns = useTwoCols
             )
+            if (virtual.isNotEmpty()) {
+                LiveChannelsSectionCard(
+                    title = stringResource(R.string.traffic_virtual_channels_section),
+                    channels = virtual,
+                    channelTraffic = channelTraffic,
+                    bidirectionalSnapshot = bidirectionalSnapshot,
+                    rxColor = rxColor,
+                    txColor = txColor,
+                    isPaused = isPaused,
+                    animatePulse = animatePulse,
+                    context = context,
+                    onOpenChannelDetail = onOpenChannelDetail,
+                    chartHeight = chartHeight
+                )
+            }
         }
     }
 }
@@ -363,10 +443,13 @@ private fun LiveChannelsSectionCard(
     isPaused: Boolean,
     animatePulse: Boolean,
     context: android.content.Context,
-    onOpenChannelDetail: (NetworkChannel) -> Unit
+    onOpenChannelDetail: (NetworkChannel) -> Unit,
+    chartHeight: androidx.compose.ui.unit.Dp = 76.dp,
+    twoColumns: Boolean = false,
+    modifier: Modifier = Modifier
 ) {
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
     ) {
@@ -386,10 +469,7 @@ private fun LiveChannelsSectionCard(
                     color = MaterialTheme.colorScheme.outline
                 )
             } else {
-                channels.forEachIndexed { idx, ch ->
-                    if (idx > 0) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-                    }
+                val renderChannel: @Composable (NetworkChannel) -> Unit = { ch ->
                     val label = remember(ch.id, ch.interfaceName) {
                         if (VpnTargets.isVpn(ch.id)) NetworkUtils.savedTargetLabel(context, ch.id)
                         else NetworkUtils.channelLabel(context, ch)
@@ -454,11 +534,39 @@ private fun LiveChannelsSectionCard(
                             history = st?.history.orEmpty(),
                             rxColor = rxColor,
                             txColor = txColor,
-                            height = 76.dp,
+                            height = chartHeight,
                             showXAxis = false,
                             isPaused = isPaused,
                             animatePulse = animatePulse
                         )
+                    }
+                }
+                if (twoColumns) {
+                    channels.chunked(2).forEachIndexed { rowIdx, pair ->
+                        if (rowIdx > 0) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            pair.forEach { ch ->
+                                Box(Modifier.weight(1f)) {
+                                    renderChannel(ch)
+                                }
+                            }
+                            if (pair.size == 1) {
+                                Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                } else {
+                    channels.forEachIndexed { idx, ch ->
+                        if (idx > 0) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                        }
+                        renderChannel(ch)
                     }
                 }
             }

@@ -67,18 +67,12 @@ internal fun OverviewSubView(
     installedByUid: Map<Int, com.multiroute.model.AppItem>,
     onOpenChannel: (String) -> Unit,
     onOpenApp: (String) -> Unit,
-    onSwitchView: (TrafficSubView) -> Unit
+    onSwitchView: (TrafficSubView) -> Unit,
+    layoutSpec: TrafficLayoutSpec = resolveTrafficLayoutSpec(400f)
 ) {
     var selectedTrendIdx by remember(dashboard.overallTrend) { mutableStateOf<Int?>(null) }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(bottom = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        // 1. Unified Hero card: totals + dashed-grid trend chart
+    val heroCard: @Composable () -> Unit = {
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = MaterialTheme.shapes.large,
@@ -182,13 +176,14 @@ internal fun OverviewSubView(
                         selectedIdx = selectedTrendIdx,
                         onSelectIdx = { selectedTrendIdx = it },
                         showInlineHeaderReadout = false,
-                        chartHeight = 124.dp
+                        chartHeight = if (layoutSpec.isWide) 148.dp else 124.dp
                     )
                 }
             }
         }
+    }
 
-        // 3. Top physical channels preview
+    val channelsCard: @Composable () -> Unit = {
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = MaterialTheme.shapes.large,
@@ -208,7 +203,7 @@ internal fun OverviewSubView(
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.primary
                     )
-                    if (dashboard.physicalChannels.size + dashboard.virtualChannels.size > 3) {
+                    if (dashboard.physicalChannels.size + dashboard.virtualChannels.size > layoutSpec.overviewTopChannelsLimit) {
                         Text(
                             text = stringResource(R.string.traffic_view_all),
                             style = MaterialTheme.typography.labelLarge,
@@ -220,7 +215,8 @@ internal fun OverviewSubView(
                         )
                     }
                 }
-                val topChannels = (dashboard.physicalChannels + dashboard.virtualChannels).take(3)
+                val topChannels = (dashboard.physicalChannels + dashboard.virtualChannels)
+                    .take(layoutSpec.overviewTopChannelsLimit)
                 if (topChannels.isEmpty()) {
                     Text(
                         text = stringResource(R.string.traffic_no_channel_data),
@@ -237,8 +233,9 @@ internal fun OverviewSubView(
                 }
             }
         }
+    }
 
-        // 4. Top apps preview
+    val appsCard: @Composable () -> Unit = {
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = MaterialTheme.shapes.large,
@@ -258,7 +255,7 @@ internal fun OverviewSubView(
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.primary
                     )
-                    if (dashboard.apps.size > 5) {
+                    if (dashboard.apps.size > layoutSpec.overviewTopAppsLimit) {
                         Text(
                             text = stringResource(R.string.traffic_view_all),
                             style = MaterialTheme.typography.labelLarge,
@@ -270,7 +267,7 @@ internal fun OverviewSubView(
                         )
                     }
                 }
-                val topApps = dashboard.apps.take(5)
+                val topApps = dashboard.apps.take(layoutSpec.overviewTopAppsLimit)
                 if (topApps.isEmpty()) {
                     Text(
                         text = stringResource(R.string.traffic_no_app_data),
@@ -293,6 +290,46 @@ internal fun OverviewSubView(
             }
         }
     }
+
+    if (layoutSpec.isWide) {
+        Row(
+            modifier = Modifier.fillMaxSize(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1.18f)
+                    .fillMaxHeight()
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                heroCard()
+                channelsCard()
+            }
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = 20.dp)
+            ) {
+                appsCard()
+            }
+        }
+    } else {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            heroCard()
+            channelsCard()
+            appsCard()
+        }
+    }
 }
 
 
@@ -312,7 +349,8 @@ internal fun LiveTrafficOverviewView(
     onSwitchToProcesses: () -> Unit,
     onOpenChannelDetail: (NetworkChannel) -> Unit = {},
     onOpenEscapeSheet: () -> Unit = {},
-    onInspectProcess: (LiveProcessTrafficEntry) -> Unit
+    onInspectProcess: (LiveProcessTrafficEntry) -> Unit,
+    layoutSpec: TrafficLayoutSpec = resolveTrafficLayoutSpec(400f)
 ) {
     val context = LocalContext.current
     val (rxColor, txColor) = rememberTrafficSemanticColors()
@@ -335,7 +373,9 @@ internal fun LiveTrafficOverviewView(
                 .thenBy { it.interfaceName }
         )
     }
-    val topChannels = remember(orderedChannels) { orderedChannels.take(4) }
+    val topChannels = remember(orderedChannels, layoutSpec.overviewLiveChannelsLimit) {
+        orderedChannels.take(layoutSpec.overviewLiveChannelsLimit)
+    }
 
     val sourceProcesses = remember(bidirectionalSnapshot.fusedProcesses, processSnapshot.processes) {
         bidirectionalSnapshot.fusedProcesses.ifEmpty { processSnapshot.processes }
@@ -357,7 +397,9 @@ internal fun LiveTrafficOverviewView(
     SideEffect {
         prevProcessOrder = topProcs.map { it.stableKey() }
     }
-    val topProcessesPreview = remember(topProcs) { topProcs.take(5) }
+    val topProcessesPreview = remember(topProcs, layoutSpec.overviewTopAppsLimit) {
+        topProcs.take(layoutSpec.overviewTopAppsLimit)
+    }
 
     val cardColor = MaterialTheme.colorScheme.surfaceContainerLow
     val statusDotColor by animateColorAsState(
@@ -366,14 +408,7 @@ internal fun LiveTrafficOverviewView(
         label = "live_status_dot"
     )
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(bottom = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        // 0. Route-escape alert banner (only visible when anomalies exist)
+    val escapeBanner: @Composable () -> Unit = {
         val escapingApps = bidirectionalSnapshot.escapingApps
         AnimatedVisibility(
             visible = escapingApps.isNotEmpty(),
@@ -433,8 +468,9 @@ internal fun LiveTrafficOverviewView(
                 }
             }
         }
+    }
 
-        // 1. Live Hero Card (60s rolling area chart)
+    val liveHeroCard: @Composable () -> Unit = {
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = MaterialTheme.shapes.large,
@@ -524,7 +560,7 @@ internal fun LiveTrafficOverviewView(
                     history = physicalSpeedHistory,
                     rxColor = rxColor,
                     txColor = txColor,
-                    height = 128.dp,
+                    height = if (layoutSpec.isWide) 148.dp else 128.dp,
                     isPaused = isPaused,
                     animatePulse = animatePulse,
                     topLeftLabel = if (peakCombined > 0L) {
@@ -538,8 +574,9 @@ internal fun LiveTrafficOverviewView(
                 )
             }
         }
+    }
 
-        // 2. Live active channels preview (intact Card to prevent LazyColumn item tearing)
+    val liveChannelsCard: @Composable () -> Unit = {
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = MaterialTheme.shapes.large,
@@ -559,7 +596,7 @@ internal fun LiveTrafficOverviewView(
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.primary
                     )
-                    if (channels.size > 3) {
+                    if (channels.size > layoutSpec.overviewLiveChannelsLimit) {
                         Text(
                             text = stringResource(R.string.traffic_view_all),
                             style = MaterialTheme.typography.labelLarge,
@@ -631,8 +668,9 @@ internal fun LiveTrafficOverviewView(
                 }
             }
         }
+    }
 
-        // 3. Top active processes preview (intact Card)
+    val liveProcessesCard: @Composable () -> Unit = {
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = MaterialTheme.shapes.large,
@@ -691,6 +729,55 @@ internal fun LiveTrafficOverviewView(
                     }
                 }
             }
+        }
+    }
+
+    if (layoutSpec.isWide) {
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            escapeBanner()
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1.18f)
+                        .fillMaxHeight()
+                        .verticalScroll(rememberScrollState())
+                        .padding(bottom = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    liveHeroCard()
+                    liveChannelsCard()
+                }
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .verticalScroll(rememberScrollState())
+                        .padding(bottom = 20.dp)
+                ) {
+                    liveProcessesCard()
+                }
+            }
+        }
+    } else {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            escapeBanner()
+            liveHeroCard()
+            liveChannelsCard()
+            liveProcessesCard()
         }
     }
 }

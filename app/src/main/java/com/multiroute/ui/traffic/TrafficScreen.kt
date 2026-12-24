@@ -69,6 +69,32 @@ internal enum class TrafficSubView {
     APPS
 }
 
+internal data class TrafficLayoutSpec(
+    val isWide: Boolean,
+    val gridColumns: Int,
+    val showInlineSearch: Boolean,
+    val overviewTopAppsLimit: Int,
+    val overviewTopChannelsLimit: Int,
+    val overviewLiveChannelsLimit: Int
+)
+
+internal fun resolveTrafficLayoutSpec(availableWidthDp: Float): TrafficLayoutSpec {
+    val isWide = availableWidthDp >= 760f
+    val cols = when {
+        availableWidthDp >= 1200f -> 3
+        isWide -> 2
+        else -> 1
+    }
+    return TrafficLayoutSpec(
+        isWide = isWide,
+        gridColumns = cols,
+        showInlineSearch = isWide,
+        overviewTopAppsLimit = if (isWide) 10 else 5,
+        overviewTopChannelsLimit = if (isWide) 6 else 3,
+        overviewLiveChannelsLimit = if (isWide) 6 else 4
+    )
+}
+
 
 @Composable
 internal fun TrafficStatsActionsMenu(
@@ -309,13 +335,14 @@ internal fun TrafficStatsTab(
             .toMap()
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter
     ) {
+        val layoutSpec = remember(maxWidth) { resolveTrafficLayoutSpec(maxWidth.value) }
         Column(
             modifier = Modifier
-                .widthIn(max = 820.dp)
+                .widthIn(max = if (layoutSpec.isWide) 1440.dp else 820.dp)
                 .fillMaxSize()
                 .padding(horizontal = RoutingDimensions.contentPadding),
             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -353,47 +380,118 @@ internal fun TrafficStatsTab(
                 animationSpec = tween(180),
                 label = "calendar_btn_tint"
             )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                AnimatedTimeRangeBar(
-                    options = timeOptions,
-                    selectedIndex = selectedRangeIndex,
-                    onSelect = { idx ->
-                        val target = timeOptions[idx].first
-                        if (target == null) {
-                            isRealtimeMode = true
-                        } else {
-                            isRealtimeMode = false
-                            viewModel.setTrafficTimeRange(target)
-                        }
-                    },
-                    modifier = Modifier.weight(1f)
-                )
-                Surface(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable {
-                            calendarHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            showDateRangePicker = true
-                        },
-                    shape = RoundedCornerShape(12.dp),
-                    color = calendarBg
+            val timeRangeRow: @Composable (Modifier) -> Unit = { rowModifier ->
+                Row(
+                    modifier = rowModifier,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_symbol_date_range),
-                            contentDescription = stringResource(R.string.traffic_custom_range_cd),
-                            modifier = Modifier.size(18.dp),
-                            tint = calendarTint
+                    AnimatedTimeRangeBar(
+                        options = timeOptions,
+                        selectedIndex = selectedRangeIndex,
+                        onSelect = { idx ->
+                            val target = timeOptions[idx].first
+                            if (target == null) {
+                                isRealtimeMode = true
+                            } else {
+                                isRealtimeMode = false
+                                viewModel.setTrafficTimeRange(target)
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                    Surface(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                calendarHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                showDateRangePicker = true
+                            },
+                        shape = RoundedCornerShape(12.dp),
+                        color = calendarBg
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_symbol_date_range),
+                                contentDescription = stringResource(R.string.traffic_custom_range_cd),
+                                modifier = Modifier.size(18.dp),
+                                tint = calendarTint
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 3-segment view switcher: Overview | Channels | (Apps or Processes)
+            val toggleColors = ToggleButtonDefaults.colors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                checkedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                checkedContentColor = MaterialTheme.colorScheme.onPrimaryContainer
+            )
+            val thirdLabelRes = if (isRealtimeMode) R.string.traffic_tab_processes else R.string.traffic_tab_apps
+            val tabs = listOf(
+                Triple(TrafficSubView.OVERVIEW, R.string.traffic_tab_overview, ButtonGroupDefaults.connectedLeadingButtonShapes()),
+                Triple(TrafficSubView.CHANNELS, R.string.traffic_tab_channels, ButtonGroupDefaults.connectedMiddleButtonShapes()),
+                Triple(TrafficSubView.APPS, thirdLabelRes, ButtonGroupDefaults.connectedTrailingButtonShapes())
+            )
+            val subViewBar: @Composable (Modifier) -> Unit = { barModifier ->
+                ButtonGroup(
+                    overflowIndicator = { ButtonGroupDefaults.OverflowIndicator(it) },
+                    modifier = barModifier,
+                    horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)
+                ) {
+                    tabs.forEach { (tabView, labelRes, shapes) ->
+                        customItem(
+                            buttonGroupContent = {
+                                ToggleButton(
+                                    checked = subView == tabView,
+                                    onCheckedChange = { if (it) subView = tabView },
+                                    modifier = Modifier.weight(1f).height(36.dp),
+                                    shapes = shapes,
+                                    colors = toggleColors,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                                ) {
+                                    AnimatedContent(
+                                        targetState = labelRes,
+                                        transitionSpec = {
+                                            fadeIn(tween(180)).togetherWith(fadeOut(tween(130)))
+                                        },
+                                        label = "subview_tab_label"
+                                    ) { targetLabelRes ->
+                                        Text(
+                                            text = stringResource(targetLabelRes),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            },
+                            menuContent = {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(labelRes)) },
+                                    onClick = { subView = tabView }
+                                )
+                            }
                         )
                     }
                 }
+            }
+
+            if (layoutSpec.isWide) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    timeRangeRow(Modifier.weight(1.35f))
+                    subViewBar(Modifier.weight(1f))
+                }
+            } else {
+                timeRangeRow(Modifier.fillMaxWidth().padding(top = 6.dp))
             }
 
             AnimatedVisibility(
@@ -483,58 +581,8 @@ internal fun TrafficStatsTab(
                 }
             }
 
-            // 3-segment view switcher: Overview | Channels | (Apps or Processes)
-            val toggleColors = ToggleButtonDefaults.colors(
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                checkedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                checkedContentColor = MaterialTheme.colorScheme.onPrimaryContainer
-            )
-            val thirdLabelRes = if (isRealtimeMode) R.string.traffic_tab_processes else R.string.traffic_tab_apps
-            val tabs = listOf(
-                Triple(TrafficSubView.OVERVIEW, R.string.traffic_tab_overview, ButtonGroupDefaults.connectedLeadingButtonShapes()),
-                Triple(TrafficSubView.CHANNELS, R.string.traffic_tab_channels, ButtonGroupDefaults.connectedMiddleButtonShapes()),
-                Triple(TrafficSubView.APPS, thirdLabelRes, ButtonGroupDefaults.connectedTrailingButtonShapes())
-            )
-            ButtonGroup(
-                overflowIndicator = { ButtonGroupDefaults.OverflowIndicator(it) },
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)
-            ) {
-                tabs.forEach { (tabView, labelRes, shapes) ->
-                    customItem(
-                        buttonGroupContent = {
-                            ToggleButton(
-                                checked = subView == tabView,
-                                onCheckedChange = { if (it) subView = tabView },
-                                modifier = Modifier.weight(1f).height(36.dp),
-                                shapes = shapes,
-                                colors = toggleColors,
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
-                            ) {
-                                AnimatedContent(
-                                    targetState = labelRes,
-                                    transitionSpec = {
-                                        fadeIn(tween(180)).togetherWith(fadeOut(tween(130)))
-                                    },
-                                    label = "subview_tab_label"
-                                ) { targetLabelRes ->
-                                    Text(
-                                        text = stringResource(targetLabelRes),
-                                        style = MaterialTheme.typography.labelLarge,
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-                        },
-                        menuContent = {
-                            DropdownMenuItem(
-                                text = { Text(stringResource(labelRes)) },
-                                onClick = { subView = tabView }
-                            )
-                        }
-                    )
-                }
+            if (!layoutSpec.isWide) {
+                subViewBar(Modifier.fillMaxWidth())
             }
 
             AnimatedContent(
@@ -584,7 +632,8 @@ internal fun TrafficStatsTab(
                                 onSwitchToProcesses = { subView = TrafficSubView.APPS },
                                 onOpenChannelDetail = { ch -> inspectedLiveChannelIface = ch.interfaceName },
                                 onOpenEscapeSheet = { showRouteEscapeSheet = true },
-                                onInspectProcess = { inspectedLiveProcess = it }
+                                onInspectProcess = { inspectedLiveProcess = it },
+                                layoutSpec = layoutSpec
                             )
                             TrafficSubView.CHANNELS -> LiveTrafficChannelsView(
                                 channels = uiState.channels,
@@ -592,7 +641,8 @@ internal fun TrafficStatsTab(
                                 bidirectionalSnapshot = liveBidirectionalSnapshot,
                                 isPaused = isRealtimePaused,
                                 animatePulse = isActiveTab && !isRealtimePaused,
-                                onOpenChannelDetail = { ch -> inspectedLiveChannelIface = ch.interfaceName }
+                                onOpenChannelDetail = { ch -> inspectedLiveChannelIface = ch.interfaceName },
+                                layoutSpec = layoutSpec
                             )
                             TrafficSubView.APPS -> LiveTrafficProcessesView(
                                 processSnapshot = liveProcessSnapshot,
@@ -601,7 +651,8 @@ internal fun TrafficStatsTab(
                                 installedByUid = installedByUid,
                                 isPaused = isRealtimePaused,
                                 onTogglePause = { isRealtimePaused = !isRealtimePaused },
-                                onInspectProcess = { inspectedLiveProcess = it }
+                                onInspectProcess = { inspectedLiveProcess = it },
+                                layoutSpec = layoutSpec
                             )
                         }
                     }
@@ -634,18 +685,21 @@ internal fun TrafficStatsTab(
                                     installedByUid = installedByUid,
                                     onOpenChannel = { inspectedChannelKey = it },
                                     onOpenApp = { inspectedAppKey = it },
-                                    onSwitchView = { subView = it }
+                                    onSwitchView = { subView = it },
+                                    layoutSpec = layoutSpec
                                 )
                                 TrafficSubView.CHANNELS -> ChannelsSubView(
                                     dashboard = dashboard,
                                     simQuotas = simQuotas,
-                                    onOpenChannel = { inspectedChannelKey = it }
+                                    onOpenChannel = { inspectedChannelKey = it },
+                                    layoutSpec = layoutSpec
                                 )
                                 TrafficSubView.APPS -> AppsSubView(
                                     dashboard = dashboard,
                                     installedByRuleKey = installedByRuleKey,
                                     installedByUid = installedByUid,
-                                    onOpenApp = { inspectedAppKey = it }
+                                    onOpenApp = { inspectedAppKey = it },
+                                    layoutSpec = layoutSpec
                                 )
                             }
                         }

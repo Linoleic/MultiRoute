@@ -12,6 +12,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -53,7 +57,8 @@ internal fun AppsSubView(
     dashboard: TrafficDashboardSnapshot,
     installedByRuleKey: Map<String, com.multiroute.model.AppItem>,
     installedByUid: Map<Int, com.multiroute.model.AppItem>,
-    onOpenApp: (String) -> Unit
+    onOpenApp: (String) -> Unit,
+    layoutSpec: TrafficLayoutSpec = resolveTrafficLayoutSpec(400f)
 ) {
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var searchExpanded by rememberSaveable { mutableStateOf(false) }
@@ -62,9 +67,11 @@ internal fun AppsSubView(
     var sortMode by rememberSaveable { mutableStateOf(AppSortMode.TOTAL) }
     var showSortMenu by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
+    val gridState = rememberLazyGridState()
 
     LaunchedEffect(dashboard.range, dashboard.customRange, sortMode, selectedChannelFilter, routedOnly) {
         listState.scrollToItem(0)
+        gridState.scrollToItem(0)
     }
 
     val channelOptions = remember(dashboard) {
@@ -120,36 +127,98 @@ internal fun AppsSubView(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            val searchActive = searchExpanded || searchQuery.isNotEmpty()
-            Surface(
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .clickable {
-                        if (searchExpanded && searchQuery.isEmpty()) {
-                            searchExpanded = false
-                        } else {
-                            searchExpanded = !searchExpanded
+            if (layoutSpec.showInlineSearch) {
+                Surface(
+                    modifier = Modifier
+                        .widthIn(min = 180.dp, max = 260.dp)
+                        .height(34.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(start = 10.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_symbol_search),
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Box(
+                            modifier = Modifier.weight(1f),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            if (searchQuery.isEmpty()) {
+                                Text(
+                                    text = stringResource(R.string.traffic_search_apps_hint),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.outline,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            BasicTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodySmall.copy(
+                                    color = MaterialTheme.colorScheme.onSurface
+                                ),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                modifier = Modifier.fillMaxWidth()
+                            )
                         }
-                    },
-                shape = CircleShape,
-                color = if (searchActive) {
-                    MaterialTheme.colorScheme.primaryContainer
-                } else {
-                    MaterialTheme.colorScheme.surfaceContainerHigh
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(
+                                onClick = { searchQuery = "" },
+                                modifier = Modifier.size(24.dp)
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_symbol_close),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
                 }
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_symbol_search),
-                        contentDescription = stringResource(R.string.traffic_search_cd),
-                        modifier = Modifier.size(18.dp),
-                        tint = if (searchActive) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        }
-                    )
+            } else {
+                val searchActive = searchExpanded || searchQuery.isNotEmpty()
+                Surface(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .clickable {
+                            if (searchExpanded && searchQuery.isEmpty()) {
+                                searchExpanded = false
+                            } else {
+                                searchExpanded = !searchExpanded
+                            }
+                        },
+                    shape = CircleShape,
+                    color = if (searchActive) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    }
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_symbol_search),
+                            contentDescription = stringResource(R.string.traffic_search_cd),
+                            modifier = Modifier.size(18.dp),
+                            tint = if (searchActive) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    }
                 }
             }
 
@@ -250,78 +319,80 @@ internal fun AppsSubView(
         }
 
         val searchFocusRequester = remember { FocusRequester() }
-        LaunchedEffect(searchExpanded) {
-            if (searchExpanded) {
-                runCatching { searchFocusRequester.requestFocus() }
+        if (!layoutSpec.showInlineSearch) {
+            LaunchedEffect(searchExpanded) {
+                if (searchExpanded) {
+                    runCatching { searchFocusRequester.requestFocus() }
+                }
             }
-        }
 
-        AnimatedVisibility(
-            visible = searchExpanded || searchQuery.isNotEmpty(),
-            enter = expandVertically(
-                animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMedium)
-            ) + fadeIn(tween(180)),
-            exit = shrinkVertically(animationSpec = tween(180)) + fadeOut(tween(140))
-        ) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(40.dp),
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh
+            AnimatedVisibility(
+                visible = searchExpanded || searchQuery.isNotEmpty(),
+                enter = expandVertically(
+                    animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMedium)
+                ) + fadeIn(tween(180)),
+                exit = shrinkVertically(animationSpec = tween(180)) + fadeOut(tween(140))
             ) {
-                Row(
+                Surface(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        .fillMaxWidth()
+                        .height(40.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh
                 ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_symbol_search),
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Box(
-                        modifier = Modifier.weight(1f),
-                        contentAlignment = Alignment.CenterStart
-                    ) {
-                        if (searchQuery.isEmpty()) {
-                            Text(
-                                text = stringResource(R.string.traffic_search_apps_hint),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.outline,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        BasicTextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it },
-                            singleLine = true,
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                color = MaterialTheme.colorScheme.onSurface
-                            ),
-                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .focusRequester(searchFocusRequester)
-                        )
-                    }
-                    IconButton(
-                        onClick = {
-                            searchQuery = ""
-                            searchExpanded = false
-                        },
-                        modifier = Modifier.size(28.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(
-                            painter = painterResource(R.drawable.ic_symbol_close),
+                            painter = painterResource(R.drawable.ic_symbol_search),
                             contentDescription = null,
-                            modifier = Modifier.size(16.dp),
+                            modifier = Modifier.size(18.dp),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        Box(
+                            modifier = Modifier.weight(1f),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            if (searchQuery.isEmpty()) {
+                                Text(
+                                    text = stringResource(R.string.traffic_search_apps_hint),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.outline,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            BasicTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                    color = MaterialTheme.colorScheme.onSurface
+                                ),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(searchFocusRequester)
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                searchQuery = ""
+                                searchExpanded = false
+                            },
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_symbol_close),
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }
@@ -337,6 +408,39 @@ internal fun AppsSubView(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.outline
                 )
+            }
+        } else if (layoutSpec.gridColumns > 1) {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(layoutSpec.gridColumns),
+                state = gridState,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                contentPadding = PaddingValues(bottom = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                gridItems(filteredApps, key = { app -> app.appKey }) { app ->
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.animateItem(
+                            fadeInSpec = tween(180),
+                            placementSpec = spring(
+                                dampingRatio = 0.85f,
+                                stiffness = Spring.StiffnessMediumLow
+                            ),
+                            fadeOutSpec = tween(150)
+                        )
+                    ) {
+                        Box(Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) {
+                            val appItem = installedByRuleKey[app.appKey] ?: installedByUid[app.uid]
+                            AppUsageRow(
+                                app = app,
+                                appItem = appItem,
+                                onClick = { onOpenApp(app.appKey) }
+                            )
+                        }
+                    }
+                }
             }
         } else {
             Surface(
