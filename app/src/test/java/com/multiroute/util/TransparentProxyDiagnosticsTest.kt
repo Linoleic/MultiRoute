@@ -163,4 +163,86 @@ class TransparentProxyDiagnosticsTest {
         assertTrue(snapshot.copy(cgroupHooks = CgroupHookEvidence(CgroupHookEvidence.Status.UNAVAILABLE, singBoxSocketProgramHeld = true)).mayBypassOn("wlan1"))
         assertFalse(snapshot.copy(cgroupHooks = CgroupHookEvidence(CgroupHookEvidence.Status.AVAILABLE, singBoxHookCount = 1)).mayBypassOn("wlan1"))
     }
+
+    @Test
+    fun parsesAndCanonicalizesKnownProxyProcesses() {
+        val parsed = TransparentProxyDiagnosticsParser.parseProcesses(
+            listOf(
+                "__MR_PROXY_PROC_mihomo",
+                "__MR_PROXY_PROC_clash-meta",
+                "__MR_PROXY_PROC_clash",
+                "__MR_PROXY_PROC_sing-box",
+                "__MR_PROXY_PROC_unknown-proxy",
+                "__MR_SB_CGROUP_PROGRAM"
+            ),
+            markerPrefix = "__MR_PROXY_PROC_",
+            singBoxProgramMarker = "__MR_SB_CGROUP_PROGRAM"
+        )
+        assertEquals(setOf("clash", "mihomo", "sing-box"), parsed.detectedProcesses)
+        assertTrue(parsed.singBoxSocketProgramHeld)
+
+        val mihomoOnly = TransparentProxyDiagnosticsParser.parseProcesses(
+            listOf("__MR_PROXY_PROC_clash-meta", "__MR_PROXY_PROC_foo"),
+            markerPrefix = "__MR_PROXY_PROC_",
+            singBoxProgramMarker = "__MR_SB_CGROUP_PROGRAM"
+        )
+        assertEquals(setOf("mihomo"), mihomoOnly.detectedProcesses)
+        assertFalse(mihomoOnly.singBoxSocketProgramHeld)
+    }
+
+    @Test
+    fun countsConnectedSocketsForMihomoAndClashProcesses() {
+        val rows = listOf(
+            """tcp ESTAB 0 0 192.0.2.5%wlan0:40001 198.51.100.9:443 users:(("mihomo",pid=101,fd=5))""",
+            """udp ESTAB 0 0 [2001:db8::1%rmnet0]:40002 [2001:db8::5]:443 users:(("clash-meta",pid=102,fd=6))""",
+            """tcp ESTAB 0 0 192.0.2.5%wlan1:40003 198.51.100.10:443 users:(("clash",pid=103,fd=7))""",
+            """tcp ESTAB 0 0 192.0.2.5%wlan0:40004 198.51.100.11:443 users:(("sing-box",pid=104,fd=8))""",
+            """tcp ESTAB 0 0 127.0.0.1:7890 127.0.0.1:55102 users:(("mihomo",pid=101,fd=9))""",
+            """udp UNCONN 0 0 192.0.2.5%wlan0:7890 0.0.0.0:* users:(("mihomo",pid=101,fd=10))""",
+            """tcp ESTAB 0 0 192.0.2.5%wlan0:5555 198.51.100.3:38222 users:(("adbd",pid=43,fd=5))""",
+            "__MR_SS_OK"
+        )
+        assertEquals(
+            SocketEvidence(SocketEvidence.Status.OBSERVED, 4, mapOf("rmnet0" to 1, "wlan0" to 2, "wlan1" to 1)),
+            TransparentProxyDiagnosticsParser.parseSockets(rows, "__MR_SS_", setOf("wlan0", "wlan1", "rmnet0"))
+        )
+    }
+
+    @Test
+    fun activeEvidenceAndMihomoFormatPreferenceReflectDetectedProcesses() {
+        val base = TransparentProxyDiagnostics(
+            interfaces = emptyList(),
+            cgroupHooks = CgroupHookEvidence(CgroupHookEvidence.Status.AVAILABLE),
+            establishedSockets = SocketEvidence(SocketEvidence.Status.SKIPPED_NO_KNOWN_PROCESS, 0)
+        )
+        assertFalse(base.hasActiveEvidence)
+        assertFalse(base.prefersMihomoFormat)
+
+        val mihomoOnly = base.copy(detectedProcesses = setOf("mihomo"))
+        assertTrue(mihomoOnly.hasActiveEvidence)
+        assertTrue(mihomoOnly.prefersMihomoFormat)
+
+        val clashOnly = base.copy(detectedProcesses = setOf("clash"))
+        assertTrue(clashOnly.hasActiveEvidence)
+        assertTrue(clashOnly.prefersMihomoFormat)
+
+        val both = base.copy(detectedProcesses = setOf("mihomo", "sing-box"))
+        assertTrue(both.hasActiveEvidence)
+        assertFalse(both.prefersMihomoFormat)
+
+        val mihomoWithSingBoxTc = mihomoOnly.copy(
+            interfaces = listOf(TcInterfaceEvidence("wlan0", checked = true, unattributedBpfPresent = false, singBoxLocalTcPresent = true))
+        )
+        assertFalse(mihomoWithSingBoxTc.prefersMihomoFormat)
+
+        val mihomoWithSingBoxCgroup = mihomoOnly.copy(
+            cgroupHooks = CgroupHookEvidence(CgroupHookEvidence.Status.AVAILABLE, singBoxHookCount = 1)
+        )
+        assertFalse(mihomoWithSingBoxCgroup.prefersMihomoFormat)
+
+        val mihomoWithSingBoxHeld = mihomoOnly.copy(
+            cgroupHooks = CgroupHookEvidence(CgroupHookEvidence.Status.UNAVAILABLE, singBoxSocketProgramHeld = true)
+        )
+        assertFalse(mihomoWithSingBoxHeld.prefersMihomoFormat)
+    }
 }

@@ -221,5 +221,18 @@ class PhysicalVpnBypassWarningTest {
                 env = unsupportedVpnState.env.copy(transparentProxyDiagnostics = activeTcDiag)
             ).proxyGatewayAvailabilityNotice(hasSavedMappings = false)
         )
+
+        val mihomoProcessDiag = noProxyDiag.copy(detectedProcesses = setOf("mihomo"))
+        assertTrue(mihomoProcessDiag.hasActiveEvidence)
+        assertNull(
+            noProxyState.copy(
+                env = SystemEnvUiState(transparentProxyDiagnostics = mihomoProcessDiag)
+            ).proxyGatewayAvailabilityNotice(hasSavedMappings = false)
+        )
+        assertNull(
+            unsupportedVpnState.copy(
+                env = unsupportedVpnState.env.copy(transparentProxyDiagnostics = mihomoProcessDiag)
+            ).proxyGatewayAvailabilityNotice(hasSavedMappings = false)
+        )
     }
 }

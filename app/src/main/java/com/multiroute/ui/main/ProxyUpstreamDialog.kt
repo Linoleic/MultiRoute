@@ -228,7 +228,8 @@ internal fun ProxyUpstreamToolPanel(
     channels: List<NetworkChannel>,
     controller: ProxyUpstreamController,
     compatibleVpn: NetworkChannel? = null,
-    hasTransparentProxyEvidence: Boolean = false
+    hasTransparentProxyEvidence: Boolean = false,
+    preferMihomoFormat: Boolean = false
 ) {
     val state by controller.state.collectAsStateWithLifecycle()
     val gatewayNotice = resolveProxyGatewayAvailabilityNotice(
@@ -247,7 +248,8 @@ internal fun ProxyUpstreamToolPanel(
             controller = controller,
             enabled = !state.gatewayBusy,
             compatibleVpn = compatibleVpn,
-            gatewayNotice = gatewayNotice
+            gatewayNotice = gatewayNotice,
+            preferMihomoFormat = preferMihomoFormat
         )
         HorizontalDivider()
         ExpandableProxySectionHeader(
@@ -408,13 +410,14 @@ private fun ProxyGatewayExportSection(
     controller: ProxyUpstreamController,
     enabled: Boolean,
     compatibleVpn: NetworkChannel?,
-    gatewayNotice: ProxyGatewayAvailabilityNotice?
+    gatewayNotice: ProxyGatewayAvailabilityNotice?,
+    preferMihomoFormat: Boolean = false
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val supportsAndroidVpn = compatibleVpn != null
     val formats = ProxyGatewayFormat.entries.filter { it != ProxyGatewayFormat.MIHOMO_ANDROID_VPN || supportsAndroidVpn }
-    val format = resolveGatewayFormat(state.preferredGatewayFormat, supportsAndroidVpn)
+    val format = resolveGatewayFormat(state.preferredGatewayFormat, supportsAndroidVpn, preferMihomoFormat)
     val androidVpnLabel = stringResource(R.string.proxy_gateway_android_vpn_format)
     var pendingContent by rememberSaveable { mutableStateOf<String?>(null) }
     var preview by remember { mutableStateOf<GatewayPreview?>(null) }

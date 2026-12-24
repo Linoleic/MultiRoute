@@ -18,11 +18,14 @@ import javax.crypto.spec.GCMParameterSpec
 
 internal fun resolveGatewayFormat(
     saved: ProxyGatewayFormat?,
-    compatibleVpnAvailable: Boolean
+    compatibleVpnAvailable: Boolean,
+    preferMihomo: Boolean = false
 ): ProxyGatewayFormat = when {
-    saved == ProxyGatewayFormat.MIHOMO_ANDROID_VPN && !compatibleVpnAvailable -> ProxyGatewayFormat.SING_BOX
+    saved == ProxyGatewayFormat.MIHOMO_ANDROID_VPN && !compatibleVpnAvailable ->
+        if (preferMihomo) ProxyGatewayFormat.MIHOMO else ProxyGatewayFormat.SING_BOX
     saved != null -> saved
     compatibleVpnAvailable -> ProxyGatewayFormat.MIHOMO_ANDROID_VPN
+    preferMihomo -> ProxyGatewayFormat.MIHOMO
     else -> ProxyGatewayFormat.SING_BOX
 }
 

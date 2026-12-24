@@ -255,6 +255,8 @@
     <string name="ui_vpn_upstream_changed">VPN 或所选上游已变化，请重新选择</string>
     <string name="transparent_proxy_diagnostics_title">透明代理诊断</string>
     <string name="transparent_proxy_unknown">未知</string>
+    <string name="transparent_proxy_process_label">透明代理进程</string>
+    <string name="transparent_proxy_process_none">未检测到已知 Root 透明代理进程（sing-box / Mihomo）</string>
     <string name="transparent_proxy_tc_label">接口 TC BPF</string>
     <string name="transparent_proxy_tc_sing_box">sing-box 本机接管标记 · %1$s</string>
     <string name="transparent_proxy_tc_unattributed">发现用途未确认的 BPF 过滤器 · %1$s</string>
@@ -269,7 +271,7 @@
     <string name="transparent_proxy_cgroup_no_evidence">未发现已检查类型的网络挂载</string>
     <string name="transparent_proxy_tool_unavailable">缺少检查工具</string>
     <string name="transparent_proxy_check_failed">读取失败</string>
-    <string name="transparent_proxy_socket_label">sing-box 连接绑定的接口</string>
+    <string name="transparent_proxy_socket_label">透明代理连接绑定的接口</string>
     <string name="transparent_proxy_socket_none">未观测到已连接的 TCP 或 UDP socket</string>
     <string name="transparent_proxy_socket_unknown_interface">连接接口未明确</string>
     <string name="transparent_proxy_channel_bypass">透明代理的接口接管标记出现在其他通道。指派到此通道的应用可能仍能联网，但会绕过代理直连。</string>

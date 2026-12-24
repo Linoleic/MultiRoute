@@ -255,6 +255,8 @@
     <string name="ui_vpn_upstream_changed">The VPN or selected upstream changed. Please choose again.</string>
     <string name="transparent_proxy_diagnostics_title">Transparent proxy diagnostics</string>
     <string name="transparent_proxy_unknown">Unknown</string>
+    <string name="transparent_proxy_process_label">Transparent proxy process</string>
+    <string name="transparent_proxy_process_none">No known root transparent proxy process (sing-box / Mihomo) detected</string>
     <string name="transparent_proxy_tc_label">Interface TC BPF</string>
     <string name="transparent_proxy_tc_sing_box">sing-box local interception marker · %1$s</string>
     <string name="transparent_proxy_tc_unattributed">Unattributed BPF filters · %1$s</string>
@@ -269,7 +271,7 @@
     <string name="transparent_proxy_cgroup_no_evidence">No network attachments of the checked types</string>
     <string name="transparent_proxy_tool_unavailable">Inspection tool unavailable</string>
     <string name="transparent_proxy_check_failed">Could not read</string>
-    <string name="transparent_proxy_socket_label">Interfaces bound by sing-box connections</string>
+    <string name="transparent_proxy_socket_label">Interfaces bound by transparent proxy connections</string>
     <string name="transparent_proxy_socket_none">No connected TCP or UDP sockets observed</string>
     <string name="transparent_proxy_socket_unknown_interface">Connection interface undetermined</string>
     <string name="transparent_proxy_channel_bypass">Proxy interception was detected on another channel. Apps assigned here may still connect to the internet while bypassing the proxy.</string>

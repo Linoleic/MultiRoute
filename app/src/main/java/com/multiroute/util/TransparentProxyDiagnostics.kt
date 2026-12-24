@@ -4,7 +4,8 @@ package com.multiroute.util
 data class TransparentProxyDiagnostics(
     val interfaces: List<TcInterfaceEvidence>,
     val cgroupHooks: CgroupHookEvidence,
-    val establishedSockets: SocketEvidence
+    val establishedSockets: SocketEvidence,
+    val detectedProcesses: Set<String> = emptySet()
 ) {
     /** Advises only when another link carries the known sing-box local TC marker. */
     fun mayBypassOn(interfaceName: String): Boolean =
@@ -14,10 +15,18 @@ data class TransparentProxyDiagnostics(
             } && interfaces.any { it.singBoxLocalTcPresent }
 
     val hasActiveEvidence: Boolean
-        get() = interfaces.any { it.singBoxLocalTcPresent } ||
+        get() = detectedProcesses.isNotEmpty() ||
+            interfaces.any { it.singBoxLocalTcPresent } ||
             cgroupHooks.singBoxHookCount > 0 ||
             cgroupHooks.singBoxSocketProgramHeld ||
             establishedSockets.status == SocketEvidence.Status.OBSERVED
+
+    val prefersMihomoFormat: Boolean
+        get() = ("mihomo" in detectedProcesses || "clash" in detectedProcesses) &&
+            "sing-box" !in detectedProcesses &&
+            interfaces.none { it.singBoxLocalTcPresent } &&
+            cgroupHooks.singBoxHookCount == 0 &&
+            !cgroupHooks.singBoxSocketProgramHeld
 }
 
 data class TcInterfaceEvidence(
@@ -55,12 +64,17 @@ internal class TransparentProxyDiagnosticsCollector(private val shell: RootShell
             .filter(::isSafeInterfaceName).distinct().take(MAX_INTERFACES).toList()
 
         val tcEvidence = interfaces.map(::inspectInterface)
-        val processEvidence = inspectSingBoxProcess()
-        val cgroups = inspectCgroupHooks().copy(singBoxSocketProgramHeld = SING_BOX_CGROUP_PROGRAM in processEvidence)
-        val sockets = if (SING_BOX_RUNNING in processEvidence || tcEvidence.any { it.singBoxLocalTcPresent } || cgroups.singBoxHookCount > 0) {
+        val processEvidence = inspectProxyProcesses()
+        val cgroups = inspectCgroupHooks().copy(singBoxSocketProgramHeld = processEvidence.singBoxSocketProgramHeld)
+        val sockets = if (processEvidence.detectedProcesses.isNotEmpty() || tcEvidence.any { it.singBoxLocalTcPresent } || cgroups.singBoxHookCount > 0) {
             inspectEstablishedSockets(interfaces.toSet())
         } else SocketEvidence(SocketEvidence.Status.SKIPPED_NO_KNOWN_PROCESS, 0)
-        return TransparentProxyDiagnostics(tcEvidence, cgroups, sockets)
+        return TransparentProxyDiagnostics(
+            tcEvidence,
+            cgroups,
+            sockets,
+            detectedProcesses = processEvidence.detectedProcesses
+        )
     }
 
     private fun discoverPhysicalUpInterfaces(): List<String> {
@@ -105,15 +119,28 @@ internal class TransparentProxyDiagnosticsCollector(private val shell: RootShell
         return TransparentProxyDiagnosticsParser.parseCgroup(lines, marker)
     }
 
-    private fun inspectSingBoxProcess(): List<String> = shell.executeShellWithOutput(
-        "for p in \$(pidof sing-box 2>/dev/null | cut -d ' ' -f 1-4); do " +
-            "echo $SING_BOX_RUNNING; " +
-            // Linux BPF_PROG_TYPE_CGROUP_SOCK_ADDR (18). Some Android kernels expose only the
-            // program FD for legacy attaches, so never infer a live hook from this fallback.
-            "if grep -qE '^prog_type:[[:space:]]*18$' /proc/\"\$p\"/fdinfo/* 2>/dev/null; then " +
-            "echo $SING_BOX_CGROUP_PROGRAM; break; fi; done",
-        timeoutSeconds = 2
-    )
+    private fun inspectProxyProcesses(): TransparentProxyDiagnosticsParser.ProcessEvidence {
+        val lines = shell.executeShellWithOutput(
+            "for name in sing-box mihomo clash-meta clash; do " +
+                "for p in \$(pidof \"\$name\" 2>/dev/null | cut -d ' ' -f 1-4); do " +
+                    "uid=\"\"; " +
+                    "while read -r k v _; do [ \"\$k\" = \"Uid:\" ] && { uid=\"\$v\"; break; }; done < \"/proc/\$p/status\" 2>/dev/null; " +
+                    "case \"\$uid\" in ''|*[!0-9]*) continue ;; esac; " +
+                    "if [ \"\$uid\" -lt 10000 ]; then " +
+                        "echo \"${PROXY_PROC_PREFIX}\$name\"; " +
+                        // Linux BPF_PROG_TYPE_CGROUP_SOCK_ADDR (18). Some Android kernels expose only the
+                        // program FD for legacy attaches, so never infer a live hook from this fallback.
+                        "if [ \"\$name\" = \"sing-box\" ] && grep -qE '^prog_type:[[:space:]]*18$' \"/proc/\$p/fdinfo/\"* 2>/dev/null; then " +
+                            "echo $SING_BOX_CGROUP_PROGRAM; " +
+                        "fi; " +
+                        "break; " +
+                    "fi; " +
+                "done; " +
+            "done",
+            timeoutSeconds = 2
+        )
+        return TransparentProxyDiagnosticsParser.parseProcesses(lines, PROXY_PROC_PREFIX, SING_BOX_CGROUP_PROGRAM)
+    }
 
     private fun inspectEstablishedSockets(interfaces: Set<String>): SocketEvidence {
         // `ss` output is parsed in memory; only a count is returned. No endpoint/process text escapes.
@@ -130,7 +157,7 @@ internal class TransparentProxyDiagnosticsCollector(private val shell: RootShell
 
     companion object {
         private const val MAX_INTERFACES = 12
-        private const val SING_BOX_RUNNING = "__MR_SB_RUNNING"
+        private const val PROXY_PROC_PREFIX = "__MR_PROXY_PROC_"
         private const val SING_BOX_CGROUP_PROGRAM = "__MR_SB_CGROUP_PROGRAM"
         private val interfaceNamePattern = Regex("[A-Za-z0-9_.-]{1,15}")
     }
@@ -140,7 +167,7 @@ internal class TransparentProxyDiagnosticsCollector(private val shell: RootShell
 internal object TransparentProxyDiagnosticsParser {
     private val fields = Regex("\\s+")
     private val boundInterface = Regex("""%([A-Za-z0-9_.-]+)\]?:[0-9]+$""")
-    private val singBoxProcess = Regex("""\("sing-box",pid=\d+[,)]""")
+    private val proxyProcess = Regex("""\("(?:sing-box|mihomo|clash-meta|clash)",pid=\d+[,)]""")
     private val bpfAction = Regex("""^action\s+(?:order\s+\d+:\s+)?bpf(?:\s|$)""")
     private val platformTcPrograms = setOf(
         "prog_netd_schedcls_egress_accecn_eth",
@@ -173,6 +200,36 @@ internal object TransparentProxyDiagnosticsParser {
         "sendmsg4" to "sb_ebpf_udp4", "sendmsg6" to "sb_ebpf_udp6",
         "recvmsg4" to "sb_ebpf_urcv4", "recvmsg6" to "sb_ebpf_urcv6"
     )
+    internal data class ProcessEvidence(
+        val detectedProcesses: Set<String>,
+        val singBoxSocketProgramHeld: Boolean
+    )
+
+    fun parseProcesses(
+        lines: List<String>,
+        markerPrefix: String,
+        singBoxProgramMarker: String
+    ): ProcessEvidence {
+        val detected = sortedSetOf<String>()
+        var singBoxHeld = false
+        for (raw in lines) {
+            val line = raw.trim()
+            if (line == singBoxProgramMarker) {
+                singBoxHeld = true
+                continue
+            }
+            if (!line.startsWith(markerPrefix)) continue
+            val canonical = when (line.removePrefix(markerPrefix)) {
+                "sing-box" -> "sing-box"
+                "mihomo", "clash-meta" -> "mihomo"
+                "clash" -> "clash"
+                else -> null
+            }
+            if (canonical != null) detected += canonical
+        }
+        return ProcessEvidence(detected, singBoxHeld)
+    }
+
     internal data class TcResult(
         val checked: Boolean, val unattributedBpfPresent: Boolean, val singBoxLocalTcPresent: Boolean,
         val platformBpfPresent: Boolean = false
@@ -234,7 +291,7 @@ internal object TransparentProxyDiagnosticsParser {
         val counts = mutableMapOf<String, Int>()
         var established = 0
         for (line in lines) {
-            if (!singBoxProcess.containsMatchIn(line)) continue
+            if (!proxyProcess.containsMatchIn(line)) continue
             val columns = line.trim().split(fields, limit = 7)
             val offset = when (columns.firstOrNull()) {
                 "tcp", "udp" -> 1

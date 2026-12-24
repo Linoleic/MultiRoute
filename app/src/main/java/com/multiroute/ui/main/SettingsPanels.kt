@@ -219,6 +219,12 @@ private fun TransparentProxyDiagnosticItems(snapshot: TransparentProxyDiagnostic
         color = MaterialTheme.colorScheme.primary
     )
     val unknown = stringResource(R.string.transparent_proxy_unknown)
+    val processValue = when {
+        snapshot == null -> unknown
+        snapshot.detectedProcesses.isNotEmpty() -> snapshot.detectedProcesses.joinToString(", ")
+        else -> stringResource(R.string.transparent_proxy_process_none)
+    }
+    DiagnosticItem(stringResource(R.string.transparent_proxy_process_label), processValue)
     val interfaces = snapshot?.interfaces.orEmpty()
     val singBoxTc = interfaces.filter { it.singBoxLocalTcPresent }.joinToString { it.interfaceName }
     val genericTc = interfaces.filter { it.unattributedBpfPresent }.joinToString { it.interfaceName }

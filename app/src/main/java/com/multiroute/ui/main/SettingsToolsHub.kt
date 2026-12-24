@@ -552,7 +552,8 @@ private fun PreferenceDetail(
         channels = uiState.channels,
         controller = viewModel.proxyUpstream,
         compatibleVpn = uiState.supportedAndroidVpn,
-        hasTransparentProxyEvidence = uiState.env.transparentProxyDiagnostics?.hasActiveEvidence == true
+        hasTransparentProxyEvidence = uiState.env.transparentProxyDiagnostics?.hasActiveEvidence == true,
+        preferMihomoFormat = uiState.env.transparentProxyDiagnostics?.prefersMihomoFormat == true
     )
 }
                 PreferencePage.DUAL_WIFI -> Unit // Rendered in the bounded content pane above.
