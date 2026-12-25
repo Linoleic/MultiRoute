@@ -13,6 +13,10 @@ object PolicyTargets {
     fun isBlock(target: String?): Boolean = target == CHANNEL_BLOCK
     fun isWifiOnly(target: String?): Boolean = target == CHANNEL_WIFI_ONLY
     fun isPolicyTarget(target: String?): Boolean = isBlock(target) || isWifiOnly(target)
+
+    /** Tapping an already-selected quick policy tile restores [CHANNEL_DEFAULT]. */
+    fun toggleSelection(currentTarget: String?, policyTarget: String): String =
+        if (currentTarget == policyTarget) CHANNEL_DEFAULT else policyTarget
 }
 
 data class NetworkChannel(

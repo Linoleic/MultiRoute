@@ -3,6 +3,7 @@ package com.multiroute.ui.main
 import androidx.annotation.DrawableRes
 import com.multiroute.ui.common.SegmentedSwitchItem
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -24,7 +25,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -101,6 +105,17 @@ internal fun ChannelSelectBottomSheet(
         !PolicyTargets.isPolicyTarget(app.targetChannelId) &&
         channels.none { it.matchesTarget(app) }
     val isVpnOwner = app.uid > 0 && channels.any { it.isVpn && it.vpnOwnerUid == app.uid }
+    val vpnBypassWarnings = buildList {
+        if (!isVpnOwner) {
+            channels.forEach { channel ->
+                if (!isForbidden(channel)) {
+                    physicalVpnBypassWarning(channel)?.stringResId()?.let { resId ->
+                        if (resId !in this) add(resId)
+                    }
+                }
+            }
+        }
+    }
     val entries = buildList {
         add(
             ChannelPickerEntry(
@@ -114,7 +129,6 @@ internal fun ChannelSelectBottomSheet(
         )
         channels.forEach { channel ->
             val forbidden = isForbidden(channel)
-            val vpnWarning = if (!forbidden && !isVpnOwner) physicalVpnBypassWarning(channel) else null
             add(
                 ChannelPickerEntry(
                     key = "channel:${channel.id}",
@@ -124,12 +138,9 @@ internal fun ChannelSelectBottomSheet(
                         forbidden -> stringResource(R.string.ui_vpn_loop_blocked)
                         else -> channelOptionSubtitle(channel)
                     },
-                    note = listOfNotNull(
-                        if (!forbidden && mayBypassTransparentProxy(channel)) {
-                            stringResource(R.string.transparent_proxy_channel_bypass)
-                        } else null,
-                        vpnWarning?.let { stringResource(it.stringResId()) }
-                    ).joinToString("\n").ifEmpty { null },
+                    note = if (!forbidden && mayBypassTransparentProxy(channel)) {
+                        stringResource(R.string.transparent_proxy_channel_bypass)
+                    } else null,
                     icon = getTransportIcon(channel.transportType),
                     selected = channel.matchesTarget(app),
                     enabled = !forbidden,
@@ -185,24 +196,7 @@ internal fun ChannelSelectBottomSheet(
         }
     }
 
-    val policyEntries = listOf(
-        ChannelPickerEntry(
-            key = "policy:wifi_only",
-            title = stringResource(R.string.policy_wifi_only),
-            subtitle = stringResource(R.string.policy_wifi_only_desc),
-            icon = R.drawable.ic_symbol_wifi,
-            selected = PolicyTargets.isWifiOnly(app.targetChannelId),
-            onClick = { onSelectChannel(CHANNEL_WIFI_ONLY) }
-        ),
-        ChannelPickerEntry(
-            key = "policy:block",
-            title = stringResource(R.string.policy_block_internet),
-            subtitle = stringResource(R.string.policy_block_internet_desc),
-            icon = R.drawable.ic_symbol_block,
-            selected = PolicyTargets.isBlock(app.targetChannelId),
-            onClick = { onSelectChannel(CHANNEL_BLOCK) }
-        )
-    )
+    val blockedByPolicy = PolicyTargets.isBlock(app.targetChannelId)
 
     ChannelPickerSheet(singleChoice = true, onDismiss = onDismiss) {
         item(key = "header") {
@@ -236,6 +230,14 @@ internal fun ChannelSelectBottomSheet(
         itemsIndexed(entries, key = { _, entry -> entry.key }) { index, entry ->
             ChannelOption(entry = entry, index = index, count = entries.size)
         }
+        if (vpnBypassWarnings.isNotEmpty()) {
+            item(key = "channel-bypass-notice") {
+                CompactBypassNotice(
+                    messages = vpnBypassWarnings.map { stringResource(it) },
+                    modifier = Modifier.padding(top = 6.dp)
+                )
+            }
+        }
         item(key = "quick-policies-header") {
             Text(
                 text = stringResource(R.string.policy_section_title),
@@ -247,21 +249,33 @@ internal fun ChannelSelectBottomSheet(
                 color = MaterialTheme.colorScheme.primary
             )
         }
-        itemsIndexed(policyEntries, key = { _, entry -> entry.key }) { index, entry ->
-            ChannelOption(entry = entry, index = index, count = policyEntries.size)
+        item(key = "quick-policies-row") {
+            QuickPolicyRow(
+                wifiOnlySelected = PolicyTargets.isWifiOnly(app.targetChannelId),
+                blockSelected = blockedByPolicy,
+                onWifiOnlyClick = {
+                    onSelectChannel(PolicyTargets.toggleSelection(app.targetChannelId, CHANNEL_WIFI_ONLY))
+                },
+                onBlockClick = {
+                    onSelectChannel(PolicyTargets.toggleSelection(app.targetChannelId, CHANNEL_BLOCK))
+                }
+            )
         }
         if (onToggleIpv6Disabled != null) {
             item(key = "ipv6-control-section") {
                 SegmentedSwitchItem(
                     title = stringResource(R.string.ipv6_disable_title),
                     summary = stringResource(
-                        if (ipv6ControlEnabled) R.string.ipv6_disable_desc
-                        else R.string.ipv6_disable_unsupported
+                        when {
+                            !ipv6ControlEnabled -> R.string.ipv6_disable_unsupported
+                            blockedByPolicy -> R.string.ipv6_disable_covered_by_block
+                            else -> R.string.ipv6_disable_desc
+                        }
                     ),
                     checked = ipv6Disabled,
-                    enabled = ipv6ControlEnabled,
+                    enabled = ipv6ControlEnabled && !blockedByPolicy,
                     onCheckedChange = { onToggleIpv6Disabled() },
-                    icon = R.drawable.ic_symbol_block,
+                    icon = R.drawable.ic_symbol_link_off,
                     index = 0,
                     count = 1,
                     containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -780,7 +794,6 @@ internal fun BatchChannelSelectBottomSheet(
         channels.forEach { channel ->
             val blocked = blockedVpnCounts[channel.id] ?: 0
             val available = selectedCount > blocked
-            val vpnWarning = if (available) physicalVpnBypassWarning(channel) else null
             add(
                 ChannelPickerEntry(
                     key = "channel:${channel.id}",
@@ -794,8 +807,7 @@ internal fun BatchChannelSelectBottomSheet(
                         },
                         if (available && mayBypassTransparentProxy(channel)) {
                             stringResource(R.string.transparent_proxy_channel_bypass)
-                        } else null,
-                        vpnWarning?.let { stringResource(it.stringResId()) }
+                        } else null
                     ).joinToString("\n").ifEmpty { null },
                     icon = getTransportIcon(channel.transportType),
                     enabled = available,
@@ -805,22 +817,16 @@ internal fun BatchChannelSelectBottomSheet(
         }
     }
 
-    val batchPolicyEntries = listOf(
-        ChannelPickerEntry(
-            key = "batch:policy:wifi_only",
-            title = stringResource(R.string.policy_wifi_only),
-            subtitle = stringResource(R.string.policy_wifi_only_desc),
-            icon = R.drawable.ic_symbol_wifi,
-            onClick = { onSelectChannel(CHANNEL_WIFI_ONLY) }
-        ),
-        ChannelPickerEntry(
-            key = "batch:policy:block",
-            title = stringResource(R.string.policy_block_internet),
-            subtitle = stringResource(R.string.policy_block_internet_desc),
-            icon = R.drawable.ic_symbol_block,
-            onClick = { onSelectChannel(CHANNEL_BLOCK) }
-        )
-    )
+    val batchVpnBypassWarnings = buildList {
+        channels.forEach { channel ->
+            val blocked = blockedVpnCounts[channel.id] ?: 0
+            if (selectedCount > blocked) {
+                physicalVpnBypassWarning(channel)?.stringResId()?.let { resId ->
+                    if (resId !in this) add(resId)
+                }
+            }
+        }
+    }
 
     ChannelPickerSheet(singleChoice = false, onDismiss = onDismiss) {
         item(key = "header") {
@@ -831,6 +837,14 @@ internal fun BatchChannelSelectBottomSheet(
         }
         itemsIndexed(entries, key = { _, entry -> entry.key }) { index, entry ->
             ChannelOption(entry = entry, index = index, count = entries.size)
+        }
+        if (batchVpnBypassWarnings.isNotEmpty()) {
+            item(key = "batch-channel-bypass-notice") {
+                CompactBypassNotice(
+                    messages = batchVpnBypassWarnings.map { stringResource(it) },
+                    modifier = Modifier.padding(top = 6.dp)
+                )
+            }
         }
         item(key = "batch-quick-policies-header") {
             Text(
@@ -843,8 +857,175 @@ internal fun BatchChannelSelectBottomSheet(
                 color = MaterialTheme.colorScheme.primary
             )
         }
-        itemsIndexed(batchPolicyEntries, key = { _, entry -> entry.key }) { index, entry ->
-            ChannelOption(entry = entry, index = index, count = batchPolicyEntries.size)
+        item(key = "batch-quick-policies-row") {
+            QuickPolicyRow(
+                wifiOnlySelected = null,
+                blockSelected = null,
+                onWifiOnlyClick = { onSelectChannel(CHANNEL_WIFI_ONLY) },
+                onBlockClick = { onSelectChannel(CHANNEL_BLOCK) }
+            )
+        }
+    }
+}
+
+@Composable
+internal fun CompactBypassNotice(
+    messages: List<String>,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.Top
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_symbol_info),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(top = 1.dp).size(16.dp)
+            )
+            Text(
+                text = messages.joinToString("\n"),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+internal fun QuickPolicyRow(
+    wifiOnlySelected: Boolean?,
+    blockSelected: Boolean?,
+    onWifiOnlyClick: () -> Unit,
+    onBlockClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        QuickPolicyTile(
+            title = stringResource(R.string.policy_wifi_only),
+            subtitle = stringResource(R.string.policy_wifi_only_short_desc),
+            icon = R.drawable.ic_symbol_wifi,
+            selected = wifiOnlySelected,
+            destructive = false,
+            onClick = onWifiOnlyClick,
+            modifier = Modifier.weight(1f).fillMaxHeight()
+        )
+        QuickPolicyTile(
+            title = stringResource(R.string.policy_block_internet),
+            subtitle = stringResource(R.string.policy_block_internet_short_desc),
+            icon = R.drawable.ic_symbol_block,
+            selected = blockSelected,
+            destructive = true,
+            onClick = onBlockClick,
+            modifier = Modifier.weight(1f).fillMaxHeight()
+        )
+    }
+}
+
+@Composable
+private fun QuickPolicyTile(
+    title: String,
+    subtitle: String,
+    @DrawableRes icon: Int,
+    selected: Boolean?,
+    destructive: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isSelected = selected == true
+    val containerColor = when {
+        isSelected && destructive -> MaterialTheme.colorScheme.errorContainer
+        isSelected -> MaterialTheme.colorScheme.secondaryContainer
+        else -> MaterialTheme.colorScheme.surfaceContainerHigh
+    }
+    val border = when {
+        isSelected && destructive -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.error)
+        isSelected -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+        else -> null
+    }
+    val iconTint = when {
+        isSelected && destructive -> MaterialTheme.colorScheme.error
+        isSelected -> MaterialTheme.colorScheme.onSecondaryContainer
+        destructive -> MaterialTheme.colorScheme.error.copy(alpha = 0.85f)
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val titleColor = when {
+        isSelected && destructive -> MaterialTheme.colorScheme.onErrorContainer
+        isSelected -> MaterialTheme.colorScheme.onSecondaryContainer
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+    val subtitleColor = when {
+        isSelected && destructive -> MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f)
+        isSelected -> MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val checkTint = if (destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+
+    Surface(
+        onClick = onClick,
+        modifier = modifier.semantics {
+            role = Role.RadioButton
+            if (selected != null) {
+                this.selected = isSelected
+            }
+        },
+        shape = RoundedCornerShape(16.dp),
+        color = containerColor,
+        border = border
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    painter = painterResource(icon),
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(22.dp)
+                )
+                if (isSelected) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_symbol_check_circle_filled),
+                        contentDescription = null,
+                        tint = checkTint,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = titleColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = subtitleColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }

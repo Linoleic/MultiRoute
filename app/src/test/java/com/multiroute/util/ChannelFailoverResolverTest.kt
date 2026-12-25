@@ -218,4 +218,18 @@ class ChannelFailoverResolverTest {
         assertEquals(setOf(10300, 10301), cellularOnly.blockedUids)
         assertTrue(cellularOnly.activeChannelMap.isEmpty())
     }
+
+    @Test
+    fun quickPolicyToggleSelectionRestoresDefaultWhenReselected() {
+        val default = com.multiroute.model.CHANNEL_DEFAULT
+        val block = com.multiroute.model.CHANNEL_BLOCK
+        val wifiOnly = com.multiroute.model.CHANNEL_WIFI_ONLY
+
+        assertEquals(block, com.multiroute.model.PolicyTargets.toggleSelection(default, block))
+        assertEquals(default, com.multiroute.model.PolicyTargets.toggleSelection(block, block))
+        assertEquals(wifiOnly, com.multiroute.model.PolicyTargets.toggleSelection(null, wifiOnly))
+        assertEquals(default, com.multiroute.model.PolicyTargets.toggleSelection(wifiOnly, wifiOnly))
+        assertEquals(block, com.multiroute.model.PolicyTargets.toggleSelection(wifiOnly, block))
+        assertEquals(wifiOnly, com.multiroute.model.PolicyTargets.toggleSelection(block, wifiOnly))
+    }
 }

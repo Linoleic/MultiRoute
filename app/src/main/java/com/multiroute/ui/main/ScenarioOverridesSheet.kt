@@ -1069,25 +1069,6 @@ private fun ScenarioChannelPickerSheet(
         is ScenarioPickerRequest.Batch -> stringResource(R.string.ui_batch_assign_desc, request.ruleKeys.size)
     }
 
-    val policyEntries = listOf(
-        ChannelPickerEntry(
-            key = "scenario:policy:wifi_only",
-            title = stringResource(R.string.policy_wifi_only),
-            subtitle = stringResource(R.string.policy_wifi_only_desc),
-            icon = R.drawable.ic_symbol_wifi,
-            selected = if (isSingle) request.currentTarget == com.multiroute.model.CHANNEL_WIFI_ONLY else null,
-            onClick = { onSelect(com.multiroute.model.CHANNEL_WIFI_ONLY) }
-        ),
-        ChannelPickerEntry(
-            key = "scenario:policy:block",
-            title = stringResource(R.string.policy_block_internet),
-            subtitle = stringResource(R.string.policy_block_internet_desc),
-            icon = R.drawable.ic_symbol_block,
-            selected = if (isSingle) request.currentTarget == com.multiroute.model.CHANNEL_BLOCK else null,
-            onClick = { onSelect(com.multiroute.model.CHANNEL_BLOCK) }
-        )
-    )
-
     ChannelPickerSheet(singleChoice = isSingle, onDismiss = onDismiss) {
         item(key = "header") {
             ChannelPickerHeader(
@@ -1107,8 +1088,33 @@ private fun ScenarioChannelPickerSheet(
                 modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)
             )
         }
-        itemsIndexed(policyEntries, key = { _, entry -> entry.key }) { index, entry ->
-            ChannelOption(entry = entry, index = index, count = policyEntries.size)
+        item(key = "scenario-quick-policies-row") {
+            QuickPolicyRow(
+                wifiOnlySelected = if (isSingle) request.currentTarget == com.multiroute.model.CHANNEL_WIFI_ONLY else null,
+                blockSelected = if (isSingle) request.currentTarget == com.multiroute.model.CHANNEL_BLOCK else null,
+                onWifiOnlyClick = {
+                    val target = if (isSingle) {
+                        com.multiroute.model.PolicyTargets.toggleSelection(
+                            request.currentTarget,
+                            com.multiroute.model.CHANNEL_WIFI_ONLY
+                        )
+                    } else {
+                        com.multiroute.model.CHANNEL_WIFI_ONLY
+                    }
+                    onSelect(target)
+                },
+                onBlockClick = {
+                    val target = if (isSingle) {
+                        com.multiroute.model.PolicyTargets.toggleSelection(
+                            request.currentTarget,
+                            com.multiroute.model.CHANNEL_BLOCK
+                        )
+                    } else {
+                        com.multiroute.model.CHANNEL_BLOCK
+                    }
+                    onSelect(target)
+                }
+            )
         }
         item(key = "offline-header") {
             Text(
