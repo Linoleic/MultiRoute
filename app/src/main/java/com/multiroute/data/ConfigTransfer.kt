@@ -576,6 +576,12 @@ object ConfigTransfer {
             if (p.has("vpnCondition")) {
                 require(p.string("vpnCondition") in setOf("any", "connected", "disconnected"))
             }
+            if (p.has("vpnFilterMode")) {
+                require(p.string("vpnFilterMode") in setOf("all", "include", "exclude"))
+            }
+            if (p.has("vpnFilterPackages")) {
+                require(p.stringArray("vpnFilterPackages").all(com.multiroute.hook.MultiVpnPolicy::isValidPackageName))
+            }
             val trigger = p.obj("trigger")
             when (trigger.string("kind")) {
                 "ssid" -> require(trigger.stringArray("ssids").all { it.isNotBlank() && it.length <= 32 })

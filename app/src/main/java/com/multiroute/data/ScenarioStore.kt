@@ -4,6 +4,8 @@ import android.content.Context
 import com.multiroute.model.ScenarioProfile
 import com.multiroute.model.ScenarioTrigger
 import com.multiroute.model.ScenarioVpnCondition
+import com.multiroute.model.ScenarioVpnFilterMode
+import com.multiroute.util.ScenarioEngine
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -35,6 +37,8 @@ object ScenarioStore {
     private const val KIND_CELLULAR_ONLY = "cellular_only"
     private const val VPN_CONNECTED = "connected"
     private const val VPN_DISCONNECTED = "disconnected"
+    private const val VPN_FILTER_INCLUDE = "include"
+    private const val VPN_FILTER_EXCLUDE = "exclude"
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -196,6 +200,18 @@ object ScenarioStore {
                 ScenarioVpnCondition.DISCONNECTED -> put("vpnCondition", VPN_DISCONNECTED)
                 ScenarioVpnCondition.ANY -> Unit
             }
+            val (filterMode, filterPackages) = ScenarioEngine.normalizeVpnFilter(
+                profile.vpnCondition,
+                profile.vpnFilterMode,
+                profile.vpnFilterPackages
+            )
+            if (filterMode != ScenarioVpnFilterMode.ALL && filterPackages.isNotEmpty()) {
+                put(
+                    "vpnFilterMode",
+                    if (filterMode == ScenarioVpnFilterMode.INCLUDE) VPN_FILTER_INCLUDE else VPN_FILTER_EXCLUDE
+                )
+                put("vpnFilterPackages", JSONArray(filterPackages.toList()))
+            }
             if (profile.bypassBaseRules) put("bypassBaseRules", true)
             put("overrides", overrides)
         }
@@ -227,6 +243,18 @@ object ScenarioStore {
             VPN_DISCONNECTED -> ScenarioVpnCondition.DISCONNECTED
             else -> ScenarioVpnCondition.ANY
         }
+        val rawFilterMode = when (json.optString("vpnFilterMode")) {
+            VPN_FILTER_INCLUDE -> ScenarioVpnFilterMode.INCLUDE
+            VPN_FILTER_EXCLUDE -> ScenarioVpnFilterMode.EXCLUDE
+            else -> ScenarioVpnFilterMode.ALL
+        }
+        val rawFilterPackages = (0 until (json.optJSONArray("vpnFilterPackages")?.length() ?: 0))
+            .mapNotNull { json.optJSONArray("vpnFilterPackages")?.optString(it) }
+        val (vpnFilterMode, vpnFilterPackages) = ScenarioEngine.normalizeVpnFilter(
+            vpnCondition,
+            rawFilterMode,
+            rawFilterPackages
+        )
         return ScenarioProfile(
             id = json.optString("id").ifBlank { return missingId() },
             name = json.optString("name"),
@@ -234,6 +262,8 @@ object ScenarioStore {
             priority = json.optInt("priority", 100),
             trigger = trigger,
             vpnCondition = vpnCondition,
+            vpnFilterMode = vpnFilterMode,
+            vpnFilterPackages = vpnFilterPackages,
             bypassBaseRules = json.optBoolean("bypassBaseRules", false),
             overrides = overrides
         )

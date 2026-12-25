@@ -8,6 +8,7 @@ import com.multiroute.model.ScenarioObservation
 import com.multiroute.model.ScenarioProfile
 import com.multiroute.model.ScenarioTrigger
 import com.multiroute.model.ScenarioVpnCondition
+import com.multiroute.model.ScenarioVpnFilterMode
 import com.multiroute.tile.TileRefreshHelper
 import com.multiroute.util.ScenarioEngine
 import com.multiroute.util.SuHelper
@@ -129,7 +130,9 @@ internal class ScenarioDelegate(
         name: String,
         trigger: ScenarioTrigger,
         bypassBaseRules: Boolean = false,
-        vpnCondition: ScenarioVpnCondition = ScenarioVpnCondition.ANY
+        vpnCondition: ScenarioVpnCondition = ScenarioVpnCondition.ANY,
+        vpnFilterMode: ScenarioVpnFilterMode = ScenarioVpnFilterMode.ALL,
+        vpnFilterPackages: Set<String> = emptySet()
     ) {
         val overrides = if (bypassBaseRules) emptyMap() else RouteConfigProvider.getAllRules(application)
         if (name.isBlank() || (!bypassBaseRules && overrides.isEmpty())) {
@@ -143,6 +146,11 @@ internal class ScenarioDelegate(
             return
         }
         val effectiveVpn = if (trigger is ScenarioTrigger.Manual) ScenarioVpnCondition.ANY else vpnCondition
+        val (effectiveFilterMode, effectiveFilterPackages) = ScenarioEngine.normalizeVpnFilter(
+            effectiveVpn,
+            vpnFilterMode,
+            vpnFilterPackages
+        )
         ScenarioStore.upsert(
             application,
             ScenarioProfile(
@@ -150,6 +158,8 @@ internal class ScenarioDelegate(
                 name = name.trim(),
                 trigger = trigger,
                 vpnCondition = effectiveVpn,
+                vpnFilterMode = effectiveFilterMode,
+                vpnFilterPackages = effectiveFilterPackages,
                 bypassBaseRules = bypassBaseRules,
                 overrides = overrides
             )
@@ -292,17 +302,26 @@ internal class ScenarioDelegate(
         name: String,
         trigger: ScenarioTrigger,
         bypassBaseRules: Boolean = false,
-        vpnCondition: ScenarioVpnCondition = ScenarioVpnCondition.ANY
+        vpnCondition: ScenarioVpnCondition = ScenarioVpnCondition.ANY,
+        vpnFilterMode: ScenarioVpnFilterMode = ScenarioVpnFilterMode.ALL,
+        vpnFilterPackages: Set<String> = emptySet()
     ) {
         val profile = ScenarioStore.load(application).firstOrNull { it.id == id } ?: return
         if (name.isBlank()) return
         val effectiveVpn = if (trigger is ScenarioTrigger.Manual) ScenarioVpnCondition.ANY else vpnCondition
+        val (effectiveFilterMode, effectiveFilterPackages) = ScenarioEngine.normalizeVpnFilter(
+            effectiveVpn,
+            vpnFilterMode,
+            vpnFilterPackages
+        )
         ScenarioStore.upsert(
             application,
             profile.copy(
                 name = name.trim(),
                 trigger = trigger,
                 vpnCondition = effectiveVpn,
+                vpnFilterMode = effectiveFilterMode,
+                vpnFilterPackages = effectiveFilterPackages,
                 bypassBaseRules = bypassBaseRules
             )
         )

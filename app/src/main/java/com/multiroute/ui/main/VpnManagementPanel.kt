@@ -638,6 +638,37 @@ private fun VpnHideAppsPickerDialog(
     )
 }
 
+internal fun discoverInstalledVpnApps(
+    context: android.content.Context,
+    extraPackages: Set<String> = emptySet(),
+    uninstalledSuffix: String
+): List<Pair<String, String>> {
+    val pm = context.packageManager
+    val intent = Intent("android.net.VpnService")
+    val resolved = runCatching {
+        pm.queryIntentServices(intent, PackageManager.MATCH_ALL)
+    }.getOrDefault(emptyList())
+    val byPkg = linkedMapOf<String, String>()
+    for (ri in resolved) {
+        val pkg = ri.serviceInfo?.packageName ?: continue
+        if (pkg in byPkg) continue
+        val label = runCatching {
+            pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+        }.getOrDefault(pkg)
+        byPkg[pkg] = label
+    }
+    for (savedPkg in extraPackages) {
+        if (savedPkg.isBlank() || savedPkg in byPkg) continue
+        val label = runCatching {
+            pm.getApplicationLabel(pm.getApplicationInfo(savedPkg, 0)).toString()
+        }.getOrNull()?.takeIf { it.isNotBlank() }
+        byPkg[savedPkg] = label ?: "$savedPkg$uninstalledSuffix"
+    }
+    return byPkg.entries
+        .map { it.key to it.value }
+        .sortedBy { it.second.lowercase() }
+}
+
 @Composable
 private fun SecondaryVpnAppsPickerDialog(
     selectedPackages: Set<String>,
@@ -647,28 +678,7 @@ private fun SecondaryVpnAppsPickerDialog(
     val context = LocalContext.current
     val uninstalledSuffix = stringResource(R.string.settings_multi_vpn_uninstalled_suffix)
     val candidates = remember(context, selectedPackages, uninstalledSuffix) {
-        val pm = context.packageManager
-        val intent = Intent("android.net.VpnService")
-        val resolved = runCatching {
-            pm.queryIntentServices(intent, PackageManager.MATCH_ALL)
-        }.getOrDefault(emptyList())
-        val byPkg = linkedMapOf<String, String>()
-        for (ri in resolved) {
-            val pkg = ri.serviceInfo?.packageName ?: continue
-            if (pkg in byPkg) continue
-            val label = runCatching {
-                pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
-            }.getOrDefault(pkg)
-            byPkg[pkg] = label
-        }
-        for (savedPkg in selectedPackages) {
-            if (savedPkg !in byPkg) {
-                byPkg[savedPkg] = "$savedPkg$uninstalledSuffix"
-            }
-        }
-        byPkg.entries
-            .map { it.key to it.value }
-            .sortedBy { it.second.lowercase() }
+        discoverInstalledVpnApps(context, selectedPackages, uninstalledSuffix)
     }
     var draft by remember(selectedPackages) { mutableStateOf(selectedPackages) }
     AlertDialog(

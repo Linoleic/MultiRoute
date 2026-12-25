@@ -276,6 +276,45 @@ class ConfigTransferTest {
                 .put("manualIds", org.json.JSONArray())
         )
         assertNull(ConfigTransfer.parse(badRoot.toString()))
+
+        val filteredProfile = profile("exclude_ts")
+            .put("vpnCondition", "connected")
+            .put("vpnFilterMode", "exclude")
+            .put("vpnFilterPackages", org.json.JSONArray().put("com.tailscale.ipn"))
+        val filteredRoot = document().put(
+            "scenarios",
+            JSONObject()
+                .put("profiles", org.json.JSONArray().put(filteredProfile))
+                .put("mode", "auto")
+                .put("manualIds", org.json.JSONArray())
+        )
+        val parsedFiltered = ConfigTransfer.parse(filteredRoot.toString())!!
+        assertEquals(
+            com.multiroute.model.ScenarioVpnFilterMode.EXCLUDE,
+            parsedFiltered.profiles.single().vpnFilterMode
+        )
+        assertEquals(setOf("com.tailscale.ipn"), parsedFiltered.profiles.single().vpnFilterPackages)
+
+        val badModeRoot = document().put(
+            "scenarios",
+            JSONObject()
+                .put("profiles", org.json.JSONArray().put(profile("badm").put("vpnFilterMode", "only")))
+                .put("mode", "auto")
+                .put("manualIds", org.json.JSONArray())
+        )
+        assertNull(ConfigTransfer.parse(badModeRoot.toString()))
+
+        val badPkgRoot = document().put(
+            "scenarios",
+            JSONObject()
+                .put("profiles", org.json.JSONArray().put(
+                    profile("badp").put("vpnFilterMode", "include")
+                        .put("vpnFilterPackages", org.json.JSONArray().put("bad pkg;id"))
+                ))
+                .put("mode", "auto")
+                .put("manualIds", org.json.JSONArray())
+        )
+        assertNull(ConfigTransfer.parse(badPkgRoot.toString()))
     }
 
     @Test

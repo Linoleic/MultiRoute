@@ -5,6 +5,8 @@ import com.multiroute.model.NetworkChannel
 import com.multiroute.model.ScenarioObservation
 import com.multiroute.model.ScenarioProfile
 import com.multiroute.model.ScenarioTrigger
+import com.multiroute.model.ScenarioVpnCondition
+import com.multiroute.model.ScenarioVpnFilterMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -675,5 +677,101 @@ class ScenarioEngineTest {
                 manualIds = setOf("a", "sa", "s")
             )
         )
+    }
+
+    @Test
+    fun testVpnIncludeAndExcludeFiltersAcrossAllCombinations() {
+        val tailscaleOnly = ScenarioObservation(
+            hasVpn = true,
+            activeVpnPackages = setOf("com.tailscale.ipn")
+        )
+        val clashOnly = ScenarioObservation(
+            hasVpn = true,
+            activeVpnPackages = setOf("com.follow.clash")
+        )
+        val both = ScenarioObservation(
+            hasVpn = true,
+            activeVpnPackages = setOf("com.tailscale.ipn", "com.follow.clash")
+        )
+        val none = ScenarioObservation(hasVpn = false)
+        val unknownOnly = ScenarioObservation(hasVpn = true, hasUnknownVpn = true)
+        val unknownAndTailscale = ScenarioObservation(
+            hasVpn = true,
+            activeVpnPackages = setOf("com.tailscale.ipn"),
+            hasUnknownVpn = true
+        )
+
+        // CONNECTED + EXCLUDE [tailscale]: active only when another VPN (or unknown VPN) is up
+        assertFalse(ScenarioEngine.matchesVpn(ScenarioVpnCondition.CONNECTED, ScenarioVpnFilterMode.EXCLUDE, setOf("com.tailscale.ipn"), tailscaleOnly))
+        assertTrue(ScenarioEngine.matchesVpn(ScenarioVpnCondition.CONNECTED, ScenarioVpnFilterMode.EXCLUDE, setOf("com.tailscale.ipn"), clashOnly))
+        assertTrue(ScenarioEngine.matchesVpn(ScenarioVpnCondition.CONNECTED, ScenarioVpnFilterMode.EXCLUDE, setOf("com.tailscale.ipn"), both))
+        assertFalse(ScenarioEngine.matchesVpn(ScenarioVpnCondition.CONNECTED, ScenarioVpnFilterMode.EXCLUDE, setOf("com.tailscale.ipn"), none))
+        assertTrue(ScenarioEngine.matchesVpn(ScenarioVpnCondition.CONNECTED, ScenarioVpnFilterMode.EXCLUDE, setOf("com.tailscale.ipn"), unknownOnly))
+        assertTrue(ScenarioEngine.matchesVpn(ScenarioVpnCondition.CONNECTED, ScenarioVpnFilterMode.EXCLUDE, setOf("com.tailscale.ipn"), unknownAndTailscale))
+
+        // DISCONNECTED + EXCLUDE [tailscale]: treats tailscale-only as disconnected
+        assertTrue(ScenarioEngine.matchesVpn(ScenarioVpnCondition.DISCONNECTED, ScenarioVpnFilterMode.EXCLUDE, setOf("com.tailscale.ipn"), tailscaleOnly))
+        assertFalse(ScenarioEngine.matchesVpn(ScenarioVpnCondition.DISCONNECTED, ScenarioVpnFilterMode.EXCLUDE, setOf("com.tailscale.ipn"), clashOnly))
+        assertFalse(ScenarioEngine.matchesVpn(ScenarioVpnCondition.DISCONNECTED, ScenarioVpnFilterMode.EXCLUDE, setOf("com.tailscale.ipn"), both))
+        assertTrue(ScenarioEngine.matchesVpn(ScenarioVpnCondition.DISCONNECTED, ScenarioVpnFilterMode.EXCLUDE, setOf("com.tailscale.ipn"), none))
+        assertFalse(ScenarioEngine.matchesVpn(ScenarioVpnCondition.DISCONNECTED, ScenarioVpnFilterMode.EXCLUDE, setOf("com.tailscale.ipn"), unknownOnly))
+
+        // CONNECTED + INCLUDE [clash]: matches only when clash is up (ignores unknown/other)
+        assertFalse(ScenarioEngine.matchesVpn(ScenarioVpnCondition.CONNECTED, ScenarioVpnFilterMode.INCLUDE, setOf("com.follow.clash"), tailscaleOnly))
+        assertTrue(ScenarioEngine.matchesVpn(ScenarioVpnCondition.CONNECTED, ScenarioVpnFilterMode.INCLUDE, setOf("com.follow.clash"), clashOnly))
+        assertTrue(ScenarioEngine.matchesVpn(ScenarioVpnCondition.CONNECTED, ScenarioVpnFilterMode.INCLUDE, setOf("com.follow.clash"), both))
+        assertFalse(ScenarioEngine.matchesVpn(ScenarioVpnCondition.CONNECTED, ScenarioVpnFilterMode.INCLUDE, setOf("com.follow.clash"), none))
+        assertFalse(ScenarioEngine.matchesVpn(ScenarioVpnCondition.CONNECTED, ScenarioVpnFilterMode.INCLUDE, setOf("com.follow.clash"), unknownOnly))
+
+        // DISCONNECTED + INCLUDE [clash]: matches whenever clash is NOT up
+        assertTrue(ScenarioEngine.matchesVpn(ScenarioVpnCondition.DISCONNECTED, ScenarioVpnFilterMode.INCLUDE, setOf("com.follow.clash"), tailscaleOnly))
+        assertFalse(ScenarioEngine.matchesVpn(ScenarioVpnCondition.DISCONNECTED, ScenarioVpnFilterMode.INCLUDE, setOf("com.follow.clash"), clashOnly))
+        assertFalse(ScenarioEngine.matchesVpn(ScenarioVpnCondition.DISCONNECTED, ScenarioVpnFilterMode.INCLUDE, setOf("com.follow.clash"), both))
+        assertTrue(ScenarioEngine.matchesVpn(ScenarioVpnCondition.DISCONNECTED, ScenarioVpnFilterMode.INCLUDE, setOf("com.follow.clash"), none))
+        assertTrue(ScenarioEngine.matchesVpn(ScenarioVpnCondition.DISCONNECTED, ScenarioVpnFilterMode.INCLUDE, setOf("com.follow.clash"), unknownOnly))
+
+        // Empty package list or ANY collapses cleanly to ALL
+        assertEquals(
+            ScenarioVpnFilterMode.ALL to emptySet<String>(),
+            ScenarioEngine.normalizeVpnFilter(ScenarioVpnCondition.CONNECTED, ScenarioVpnFilterMode.EXCLUDE, emptyList())
+        )
+        assertEquals(
+            ScenarioVpnFilterMode.ALL to emptySet<String>(),
+            ScenarioEngine.normalizeVpnFilter(ScenarioVpnCondition.ANY, ScenarioVpnFilterMode.INCLUDE, listOf("com.follow.clash"))
+        )
+        assertEquals(
+            ScenarioVpnFilterMode.INCLUDE to setOf("com.follow.clash"),
+            ScenarioEngine.normalizeVpnFilter(ScenarioVpnCondition.CONNECTED, ScenarioVpnFilterMode.INCLUDE, listOf(" com.follow.clash ", "bad pkg!"))
+        )
+    }
+
+    @Test
+    fun testObservationFromChannelsExtractsActiveAndUnknownVpns() {
+        val channels = listOf(
+            NetworkChannel(id = "wlan0", interfaceName = "wlan0", transportType = "WLAN", shortName = "wlan0", ssid = "Home", ipAddress = "192.168.1.2"),
+            NetworkChannel(id = "vpn:com.tailscale.ipn", interfaceName = "tun0", transportType = "vpn", shortName = "tun0", ipAddress = "100.64.0.1", isVpn = true, vpnOwnerPackage = "com.tailscale.ipn"),
+            NetworkChannel(id = "tun1", interfaceName = "tun1", transportType = "vpn", shortName = "tun1", ipAddress = "10.0.0.2", isVpn = true, vpnOwnerPackage = null)
+        )
+        val obs = ScenarioObservation.fromChannels(channels)
+        assertTrue(obs.hasVpn)
+        assertEquals(setOf("com.tailscale.ipn"), obs.activeVpnPackages)
+        assertTrue(obs.hasUnknownVpn)
+    }
+
+    @Test
+    fun testScenarioStoreEncodesAndParsesVpnFilterFields() {
+        val profile = ScenarioProfile(
+            id = "p1",
+            name = "Exclude Tailscale",
+            trigger = ScenarioTrigger.Always,
+            vpnCondition = ScenarioVpnCondition.CONNECTED,
+            vpnFilterMode = ScenarioVpnFilterMode.EXCLUDE,
+            vpnFilterPackages = setOf("com.tailscale.ipn")
+        )
+        val encoded = com.multiroute.data.ScenarioStore.encodeProfiles(listOf(profile))
+        val parsed = com.multiroute.data.ScenarioStore.parseProfiles(encoded).single()
+        assertEquals(ScenarioVpnCondition.CONNECTED, parsed.vpnCondition)
+        assertEquals(ScenarioVpnFilterMode.EXCLUDE, parsed.vpnFilterMode)
+        assertEquals(setOf("com.tailscale.ipn"), parsed.vpnFilterPackages)
     }
 }

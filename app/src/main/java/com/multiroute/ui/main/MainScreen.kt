@@ -731,8 +731,14 @@ fun MainScreen(
                             currentSsids = uiState.channels
                                 .mapNotNull { it.ssid?.takeIf { ssid -> ssid.isNotBlank() } }
                                 .distinct(),
-                            onSave = { name, trigger, bypassBaseRules, vpnCondition ->
-                                viewModel.saveCurrentAssignmentsAsScenario(name, trigger, bypassBaseRules, vpnCondition)
+                            activeVpnPackages = uiState.channels
+                                .filter { it.isVpn && !it.isHotspot }
+                                .mapNotNull { it.vpnOwnerPackage?.takeIf(String::isNotBlank) }
+                                .toSortedSet(),
+                            onSave = { name, trigger, bypassBaseRules, vpnCondition, vpnFilterMode, vpnFilterPackages ->
+                                viewModel.saveCurrentAssignmentsAsScenario(
+                                    name, trigger, bypassBaseRules, vpnCondition, vpnFilterMode, vpnFilterPackages
+                                )
                             },
                             onDismiss = { viewModel.closeScenarioSaveDialog() }
                         )
@@ -749,11 +755,19 @@ fun MainScreen(
                                 initialTrigger = edited.trigger,
                                 initialBypassBaseRules = edited.bypassBaseRules,
                                 initialVpnCondition = edited.vpnCondition,
+                                initialVpnFilterMode = edited.vpnFilterMode,
+                                initialVpnFilterPackages = edited.vpnFilterPackages,
+                                activeVpnPackages = uiState.channels
+                                    .filter { it.isVpn && !it.isHotspot }
+                                    .mapNotNull { it.vpnOwnerPackage?.takeIf(String::isNotBlank) }
+                                    .toSortedSet(),
                                 currentSsids = uiState.channels
                                     .mapNotNull { it.ssid?.takeIf { ssid -> ssid.isNotBlank() } }
                                     .distinct(),
-                                onSave = { name, trigger, bypassBaseRules, vpnCondition ->
-                                    viewModel.saveScenarioDetails(edited.id, name, trigger, bypassBaseRules, vpnCondition)
+                                onSave = { name, trigger, bypassBaseRules, vpnCondition, vpnFilterMode, vpnFilterPackages ->
+                                    viewModel.saveScenarioDetails(
+                                        edited.id, name, trigger, bypassBaseRules, vpnCondition, vpnFilterMode, vpnFilterPackages
+                                    )
                                 },
                                 onDismiss = { viewModel.closeScenarioDetails() }
                             )

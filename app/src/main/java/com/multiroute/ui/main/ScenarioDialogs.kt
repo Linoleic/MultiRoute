@@ -44,6 +44,7 @@ import androidx.compose.ui.zIndex
 import com.multiroute.model.ScenarioProfile
 import com.multiroute.model.ScenarioTrigger
 import com.multiroute.model.ScenarioVpnCondition
+import com.multiroute.model.ScenarioVpnFilterMode
 import com.multiroute.model.CHANNEL_DEFAULT
 import com.multiroute.model.NetworkChannel
 import com.multiroute.util.NetworkUtils
@@ -394,7 +395,12 @@ fun ScenarioBottomSheet(
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             Text(
-                                text = scenarioTriggerLabel(profile.trigger, profile.vpnCondition),
+                                text = scenarioTriggerLabel(
+                                    profile.trigger,
+                                    profile.vpnCondition,
+                                    profile.vpnFilterMode,
+                                    profile.vpnFilterPackages
+                                ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -619,7 +625,9 @@ private fun ScenarioModeConfirmation(title: String, message: String, onDismiss: 
 @Composable
 fun scenarioTriggerLabel(
     trigger: ScenarioTrigger,
-    vpnCondition: ScenarioVpnCondition = ScenarioVpnCondition.ANY
+    vpnCondition: ScenarioVpnCondition = ScenarioVpnCondition.ANY,
+    vpnFilterMode: ScenarioVpnFilterMode = ScenarioVpnFilterMode.ALL,
+    vpnFilterPackages: Set<String> = emptySet()
 ): String {
     val base = when (trigger) {
         is ScenarioTrigger.SsidMatch -> if (trigger.ssids.isEmpty()) {
@@ -633,12 +641,36 @@ fun scenarioTriggerLabel(
         is ScenarioTrigger.Always -> stringResource(com.multiroute.R.string.scenario_trigger_always)
         is ScenarioTrigger.Manual -> stringResource(com.multiroute.R.string.scenario_trigger_manual)
     }
-    if (trigger is ScenarioTrigger.Manual) return base
-    return when (vpnCondition) {
-        ScenarioVpnCondition.CONNECTED -> "$base · ${stringResource(com.multiroute.R.string.scenario_vpn_cond_on_short)}"
-        ScenarioVpnCondition.DISCONNECTED -> "$base · ${stringResource(com.multiroute.R.string.scenario_vpn_cond_off_short)}"
-        ScenarioVpnCondition.ANY -> base
+    if (trigger is ScenarioTrigger.Manual || vpnCondition == ScenarioVpnCondition.ANY) return base
+    val vpnLabel = stringResource(
+        if (vpnCondition == ScenarioVpnCondition.CONNECTED) com.multiroute.R.string.scenario_vpn_cond_on_short
+        else com.multiroute.R.string.scenario_vpn_cond_off_short
+    )
+    val (effectiveMode, effectivePackages) = ScenarioEngine.normalizeVpnFilter(
+        vpnCondition,
+        vpnFilterMode,
+        vpnFilterPackages
+    )
+    if (effectiveMode == ScenarioVpnFilterMode.ALL || effectivePackages.isEmpty()) {
+        return "$base · $vpnLabel"
     }
+    val context = LocalContext.current
+    val pm = context.packageManager
+    val resolvedLabels = effectivePackages.map { pkg ->
+        runCatching { pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString().trim() }
+            .getOrNull()?.takeIf { it.isNotEmpty() } ?: pkg.substringAfterLast('.')
+    }
+    val summaryNames = if (resolvedLabels.size <= 2) {
+        resolvedLabels.joinToString(" / ")
+    } else {
+        resolvedLabels.take(2).joinToString(" / ") + " +${resolvedLabels.size - 2}"
+    }
+    val filterText = stringResource(
+        if (effectiveMode == ScenarioVpnFilterMode.INCLUDE) com.multiroute.R.string.scenario_vpn_filter_include_short
+        else com.multiroute.R.string.scenario_vpn_filter_exclude_short,
+        summaryNames
+    )
+    return "$base · $vpnLabel（$filterText）"
 }
 
 /**
@@ -648,17 +680,27 @@ fun scenarioTriggerLabel(
 @Composable
 fun ScenarioSaveDialog(
     currentSsids: List<String>,
-    onSave: (String, ScenarioTrigger, Boolean, ScenarioVpnCondition) -> Unit,
+    onSave: (String, ScenarioTrigger, Boolean, ScenarioVpnCondition, ScenarioVpnFilterMode, Set<String>) -> Unit,
     onDismiss: () -> Unit,
     titleRes: Int = com.multiroute.R.string.scenario_save_title,
     initialName: String = "",
     initialTrigger: ScenarioTrigger? = null,
     initialBypassBaseRules: Boolean = false,
-    initialVpnCondition: ScenarioVpnCondition = ScenarioVpnCondition.ANY
+    initialVpnCondition: ScenarioVpnCondition = ScenarioVpnCondition.ANY,
+    initialVpnFilterMode: ScenarioVpnFilterMode = ScenarioVpnFilterMode.ALL,
+    initialVpnFilterPackages: Set<String> = emptySet(),
+    activeVpnPackages: Set<String> = emptySet()
 ) {
+    val context = LocalContext.current
     val name = remember { mutableStateOf(initialName) }
     val bypassBaseRules = remember { mutableStateOf(initialBypassBaseRules) }
     val vpnCondition = remember { mutableStateOf(initialVpnCondition) }
+    val vpnFilterMode = remember { mutableStateOf(initialVpnFilterMode) }
+    val vpnFilterPackages = remember { mutableStateOf(initialVpnFilterPackages) }
+    val uninstalledSuffix = stringResource(com.multiroute.R.string.settings_multi_vpn_uninstalled_suffix)
+    val vpnCandidates = remember(context, activeVpnPackages, initialVpnFilterPackages, uninstalledSuffix) {
+        discoverInstalledVpnApps(context, activeVpnPackages + initialVpnFilterPackages, uninstalledSuffix)
+    }
     val kind = remember {
         mutableStateOf(
             when (initialTrigger) {
@@ -804,6 +846,64 @@ fun ScenarioSaveDialog(
                             )
                         }
                     }
+                    if (vpnCondition.value != ScenarioVpnCondition.ANY) {
+                        Text(
+                            text = stringResource(com.multiroute.R.string.scenario_vpn_filter_title),
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            listOf(
+                                ScenarioVpnFilterMode.ALL to com.multiroute.R.string.scenario_vpn_filter_all,
+                                ScenarioVpnFilterMode.INCLUDE to com.multiroute.R.string.scenario_vpn_filter_include,
+                                ScenarioVpnFilterMode.EXCLUDE to com.multiroute.R.string.scenario_vpn_filter_exclude
+                            ).forEach { (mode, labelRes) ->
+                                FilterChip(
+                                    selected = vpnFilterMode.value == mode,
+                                    onClick = { vpnFilterMode.value = mode },
+                                    label = { Text(stringResource(labelRes)) }
+                                )
+                            }
+                        }
+                        if (vpnFilterMode.value != ScenarioVpnFilterMode.ALL) {
+                            if (vpnCandidates.isEmpty()) {
+                                Text(
+                                    text = stringResource(com.multiroute.R.string.scenario_vpn_filter_no_apps),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.outline
+                                )
+                            } else {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    vpnCandidates.forEach { (pkg, label) ->
+                                        val selected = pkg in vpnFilterPackages.value
+                                        FilterChip(
+                                            selected = selected,
+                                            onClick = {
+                                                vpnFilterPackages.value = if (selected) {
+                                                    vpnFilterPackages.value - pkg
+                                                } else {
+                                                    vpnFilterPackages.value + pkg
+                                                }
+                                            },
+                                            label = { Text(label) }
+                                        )
+                                    }
+                                }
+                            }
+                            if (vpnFilterPackages.value.isEmpty()) {
+                                Text(
+                                    text = stringResource(com.multiroute.R.string.scenario_vpn_filter_empty_hint),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.outline
+                                )
+                            }
+                        }
+                    }
                 }
                 InlineSwitchRow(
                     title = stringResource(com.multiroute.R.string.scenario_bypass_base_title),
@@ -828,7 +928,19 @@ fun ScenarioSaveDialog(
                 } else {
                     vpnCondition.value
                 }
-                onSave(name.value, trigger, bypassBaseRules.value, effectiveVpn)
+                val (effectiveFilterMode, effectiveFilterPackages) = ScenarioEngine.normalizeVpnFilter(
+                    effectiveVpn,
+                    vpnFilterMode.value,
+                    vpnFilterPackages.value
+                )
+                onSave(
+                    name.value,
+                    trigger,
+                    bypassBaseRules.value,
+                    effectiveVpn,
+                    effectiveFilterMode,
+                    effectiveFilterPackages
+                )
             }) {
                 Text(stringResource(com.multiroute.R.string.ui_save_apply))
             }

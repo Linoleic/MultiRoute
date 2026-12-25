@@ -673,6 +673,14 @@
     <string name="scenario_vpn_cond_off">VPN 关闭时</string>
     <string name="scenario_vpn_cond_on_short">VPN 已开启</string>
     <string name="scenario_vpn_cond_off_short">VPN 未开启</string>
+    <string name="scenario_vpn_filter_title">VPN 应用范围</string>
+    <string name="scenario_vpn_filter_all">全部 VPN</string>
+    <string name="scenario_vpn_filter_include">仅指定</string>
+    <string name="scenario_vpn_filter_exclude">排除指定</string>
+    <string name="scenario_vpn_filter_include_short">仅 %1$s</string>
+    <string name="scenario_vpn_filter_exclude_short">排除 %1$s</string>
+    <string name="scenario_vpn_filter_empty_hint">未选择任何 VPN 应用，将视为全部 VPN</string>
+    <string name="scenario_vpn_filter_no_apps">未检测到已安装的 VPN 应用</string>
     <string name="scenario_no_ssid">当前没有已连接的 Wi-Fi，无法按名称匹配。</string>
     <string name="scenario_reason_ssid">命中 Wi-Fi：%1$s</string>
     <string name="scenario_reason_links2">命中：双 Wi-Fi 在线</string>

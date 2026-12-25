@@ -6,6 +6,7 @@ import com.multiroute.model.ScenarioProfile
 import com.multiroute.model.ScenarioResolution
 import com.multiroute.model.ScenarioTrigger
 import com.multiroute.model.ScenarioVpnCondition
+import com.multiroute.model.ScenarioVpnFilterMode
 
 /**
  * Picks the profile that applies and folds its overrides into the base assignments.
@@ -61,16 +62,52 @@ object ScenarioEngine {
         }
     }
 
+    /** Normalizes VPN filter scope so empty/ANY configs cleanly collapse to [ScenarioVpnFilterMode.ALL]. */
+    fun normalizeVpnFilter(
+        condition: ScenarioVpnCondition,
+        mode: ScenarioVpnFilterMode,
+        packages: Collection<String>
+    ): Pair<ScenarioVpnFilterMode, Set<String>> {
+        if (condition == ScenarioVpnCondition.ANY || mode == ScenarioVpnFilterMode.ALL) {
+            return ScenarioVpnFilterMode.ALL to emptySet()
+        }
+        val sanitized = packages.asSequence()
+            .map { it.trim() }
+            .filter(com.multiroute.hook.MultiVpnPolicy::isValidPackageName)
+            .toSortedSet()
+        return if (sanitized.isEmpty()) ScenarioVpnFilterMode.ALL to emptySet() else mode to sanitized
+    }
+
     /** True when [condition] holds for [observation]. */
-    fun matchesVpn(condition: ScenarioVpnCondition, observation: ScenarioObservation): Boolean = when (condition) {
-        ScenarioVpnCondition.ANY -> true
-        ScenarioVpnCondition.CONNECTED -> observation.hasVpn
-        ScenarioVpnCondition.DISCONNECTED -> !observation.hasVpn
+    fun matchesVpn(condition: ScenarioVpnCondition, observation: ScenarioObservation): Boolean =
+        matchesVpn(condition, ScenarioVpnFilterMode.ALL, emptySet(), observation)
+
+    /** True when [condition] holds for [observation] after applying [filterMode] and [filterPackages]. */
+    fun matchesVpn(
+        condition: ScenarioVpnCondition,
+        filterMode: ScenarioVpnFilterMode,
+        filterPackages: Set<String>,
+        observation: ScenarioObservation
+    ): Boolean {
+        if (condition == ScenarioVpnCondition.ANY) return true
+        val (effectiveMode, effectivePackages) = normalizeVpnFilter(condition, filterMode, filterPackages)
+        val hasRelevantVpn = when (effectiveMode) {
+            ScenarioVpnFilterMode.ALL ->
+                observation.hasVpn || observation.activeVpnPackages.isNotEmpty() || observation.hasUnknownVpn
+            ScenarioVpnFilterMode.INCLUDE ->
+                observation.activeVpnPackages.any { it in effectivePackages }
+            ScenarioVpnFilterMode.EXCLUDE ->
+                observation.hasUnknownVpn ||
+                    (observation.hasVpn && observation.activeVpnPackages.isEmpty()) ||
+                    observation.activeVpnPackages.any { it !in effectivePackages }
+        }
+        return if (condition == ScenarioVpnCondition.CONNECTED) hasRelevantVpn else !hasRelevantVpn
     }
 
     /** True when both [profile]'s primary trigger and its optional VPN constraint hold. */
     fun matches(profile: ScenarioProfile, observation: ScenarioObservation): Boolean =
-        matches(profile.trigger, observation) && matchesVpn(profile.vpnCondition, observation)
+        matches(profile.trigger, observation) &&
+            matchesVpn(profile.vpnCondition, profile.vpnFilterMode, profile.vpnFilterPackages, observation)
     /** The SSID that made an SSID trigger match, for the UI to show. */
     fun matchedSsid(trigger: ScenarioTrigger, observation: ScenarioObservation): String? {
         if (trigger !is ScenarioTrigger.SsidMatch) return null

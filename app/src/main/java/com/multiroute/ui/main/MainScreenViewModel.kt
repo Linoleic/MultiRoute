@@ -721,8 +721,12 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         name: String,
         trigger: ScenarioTrigger,
         bypassBaseRules: Boolean = false,
-        vpnCondition: ScenarioVpnCondition = ScenarioVpnCondition.ANY
-    ) = scenarioDelegate.saveCurrentAssignmentsAsScenario(name, trigger, bypassBaseRules, vpnCondition)
+        vpnCondition: ScenarioVpnCondition = ScenarioVpnCondition.ANY,
+        vpnFilterMode: com.multiroute.model.ScenarioVpnFilterMode = com.multiroute.model.ScenarioVpnFilterMode.ALL,
+        vpnFilterPackages: Set<String> = emptySet()
+    ) = scenarioDelegate.saveCurrentAssignmentsAsScenario(
+        name, trigger, bypassBaseRules, vpnCondition, vpnFilterMode, vpnFilterPackages
+    )
     fun openScenarioOverrides(id: String) = scenarioDelegate.openScenarioOverrides(id)
     fun closeScenarioOverrides() = scenarioDelegate.closeScenarioOverrides()
     fun setScenarioOverrides(id: String, ruleKeys: Set<String>, targetValue: String) {
@@ -761,8 +765,12 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         name: String,
         trigger: ScenarioTrigger,
         bypassBaseRules: Boolean = false,
-        vpnCondition: ScenarioVpnCondition = ScenarioVpnCondition.ANY
-    ) = scenarioDelegate.saveScenarioDetails(id, name, trigger, bypassBaseRules, vpnCondition)
+        vpnCondition: ScenarioVpnCondition = ScenarioVpnCondition.ANY,
+        vpnFilterMode: com.multiroute.model.ScenarioVpnFilterMode = com.multiroute.model.ScenarioVpnFilterMode.ALL,
+        vpnFilterPackages: Set<String> = emptySet()
+    ) = scenarioDelegate.saveScenarioDetails(
+        id, name, trigger, bypassBaseRules, vpnCondition, vpnFilterMode, vpnFilterPackages
+    )
 
     // ------------------------------------------------------------------ Config Transfer
     fun exportConfigToFile() = configDelegate.exportConfigToFile()

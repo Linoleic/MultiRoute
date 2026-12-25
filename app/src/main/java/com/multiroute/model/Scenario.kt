@@ -31,6 +31,9 @@ sealed class ScenarioTrigger {
 /** Optional VPN state constraint combined with a profile's primary [ScenarioTrigger]. */
 enum class ScenarioVpnCondition { ANY, CONNECTED, DISCONNECTED }
 
+/** Scope of VPN apps considered when [ScenarioProfile.vpnCondition] is not [ScenarioVpnCondition.ANY]. */
+enum class ScenarioVpnFilterMode { ALL, INCLUDE, EXCLUDE }
+
 /** One profile: what it is called, when it applies, and which apps it overrides. */
 data class ScenarioProfile(
     val id: String,
@@ -41,6 +44,10 @@ data class ScenarioProfile(
     val trigger: ScenarioTrigger,
     /** Optional VPN state constraint evaluated alongside [trigger] in automatic mode. */
     val vpnCondition: ScenarioVpnCondition = ScenarioVpnCondition.ANY,
+    /** Whether [vpnCondition] applies to all VPNs, only [vpnFilterPackages], or excludes [vpnFilterPackages]. */
+    val vpnFilterMode: ScenarioVpnFilterMode = ScenarioVpnFilterMode.ALL,
+    /** Host package names used when [vpnFilterMode] is [ScenarioVpnFilterMode.INCLUDE] or [ScenarioVpnFilterMode.EXCLUDE]. */
+    val vpnFilterPackages: Set<String> = emptySet(),
     /** When true, clears all base routing rules while active (apps fall back to system default). */
     val bypassBaseRules: Boolean = false,
     /**
@@ -57,6 +64,10 @@ data class ScenarioObservation(
     val wifiLinkCount: Int = 0,
     val hasCellular: Boolean = false,
     val hasVpn: Boolean = false,
+    /** Host package names of active non-hotspot VPN channels. */
+    val activeVpnPackages: Set<String> = emptySet(),
+    /** True when at least one active VPN channel has no resolved owner package (e.g. legacy system VPN). */
+    val hasUnknownVpn: Boolean = false,
     /**
      * SSID → interface name for the links that are up. Lets an override be written as "the Wi-Fi whose
      * SSID is X" instead of naming an interface: which interface is `wlan0` and which is `wlan1` swaps
@@ -68,11 +79,16 @@ data class ScenarioObservation(
         /** Builds the observation from the channel list the app already collects for the UI. */
         fun fromChannels(channels: List<NetworkChannel>): ScenarioObservation {
             val wifi = channels.filter { it.transportType == "WLAN" && !it.isHotspot }
+            val vpns = channels.filter { it.isVpn && !it.isHotspot }
+            val activeVpnPkgs = vpns.mapNotNull { it.vpnOwnerPackage?.takeIf(String::isNotBlank) }.toSortedSet()
+            val hasUnknownVpn = vpns.any { it.vpnOwnerPackage.isNullOrBlank() }
             return ScenarioObservation(
                 wifiSsids = wifi.mapNotNull { it.ssid?.takeIf { ssid -> ssid.isNotBlank() } },
                 wifiLinkCount = wifi.size,
                 hasCellular = channels.any { it.transportType == "cellular" && !it.isHotspot },
-                hasVpn = channels.any { it.isVpn && !it.isHotspot },
+                hasVpn = vpns.isNotEmpty(),
+                activeVpnPackages = activeVpnPkgs,
+                hasUnknownVpn = hasUnknownVpn,
                 ssidToInterface = wifi.mapNotNull { channel ->
                     channel.ssid?.takeIf { it.isNotBlank() }?.let { it to channel.interfaceName }
                 }.toMap()
