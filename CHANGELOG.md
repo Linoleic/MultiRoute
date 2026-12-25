@@ -5,6 +5,40 @@ Release notes are generated from the matching `## vX.Y.Z` section, verbatim. Kee
 bilingual, Chinese first: the release page is what most users read.
 -->
 
+## v1.19.2 - 2026-12-25
+
+**中文**
+
+### 新增
+
+- **单应用一键禁网与仅限 Wi-Fi 快捷策略**：在单应用、批量分配和场景覆盖选择器中新增「仅限 Wi-Fi」（仅走在线 Wi-Fi，无 Wi-Fi 时自动阻断且不回退蜂窝）与「禁止联网」（内核级 IPv4/IPv6 `unreachable` + 绕过 VPN）；支持配置导入导出与拓扑/徽章状态展示。
+- **场景触发支持指定或排除特定 VPN 应用**：场景的 VPN 开启/关闭条件新增「全部 VPN / 仅指定 / 排除指定」过滤范围（例如排除 Tailscale 等组网工具），支持配置导入导出。
+
+### 优化
+
+- **单应用分流设置面板与快捷策略卡片优化**：将快捷策略重构为双列 M3E 磁贴（支持红/蓝语义高亮与再次点击一键恢复系统默认），抽离通道内 VPN/HTTP 代理提示为独立紧凑提示条，精简「禁用 IPv6」图标文案并在「禁止联网」时自动置灰联动；单应用面板改为驻留式实时生效并在标题栏提供轻量关闭按钮（批量与场景选择器保持点击即关闭）。
+- **流量统计横屏与平板宽屏布局适配**：针对横屏/平板优化顶栏紧凑排列、双栏总览与通道分布卡片、以及多列应用/进程网格。
+
+### 修复
+
+- **修复 Root `mihomo` 透明代理进程未检出问题（#16）**：支持识别 `uid < 10000` 运行的 `mihomo`/`sing-box`/`clash-meta` 透明代理进程并自动匹配默认模板格式；进入工具页或透明代理配置页时自动刷新诊断状态。
+
+**English**
+
+### Added
+
+- **Per-App Block Internet & Wi-Fi-Only Quick Policies**: Added "Wi-Fi only" (routes over online Wi-Fi only and blocks fail-closed without falling back to cellular) and "Block internet" (kernel-level IPv4/IPv6 `unreachable` with VPN bypass) across single-app, batch assign, and scenario override pickers, complete with `ConfigTransfer` backup/restore, topology mapping, and badge display.
+- **Include / Exclude VPN App Filters in Scenario Triggers**: Added "All VPNs / Only selected / Exclude selected" filtering for scenario VPN connected/disconnected triggers (e.g., excluding mesh tools such as Tailscale), with full `ConfigTransfer` round-trip support.
+
+### Improved
+
+- **Single-App Routing Sheet & Quick Policy Tiles Redesign**: Refactored quick policies into a 2-column M3E tile row (with blue/red semantic highlight and tap-again-to-reset-default), extracted VPN/HTTP proxy bypass notes into a compact banner below channel rows, updated the "Disable IPv6" icon and single-line copy with automatic dim/covered state when "Block internet" is active, and kept the single-app sheet open for live multi-option edits with a lightweight close button (batch and scenario pickers still dismiss on tap).
+- **Landscape & Tablet Layout for Traffic Statistics**: Added a compact single-row header, dual-pane overview and channel distribution cards, and multi-column app/process grids for wide screens.
+
+### Fixed
+
+- **Fixed Root `mihomo` Transparent Proxy Detection (#16)**: Detected `mihomo`/`sing-box`/`clash-meta` transparent proxy processes running under `uid < 10000` with matching default template format, and automatically refreshed diagnostics when opening the Tools or Proxy Upstream screen.
+
 ## v1.19.1 - 2026-12-21
 
 **中文**
