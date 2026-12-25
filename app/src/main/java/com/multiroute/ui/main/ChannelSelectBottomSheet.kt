@@ -200,7 +200,7 @@ internal fun ChannelSelectBottomSheet(
 
     ChannelPickerSheet(singleChoice = true, onDismiss = onDismiss) {
         item(key = "header") {
-            ChannelPickerHeader(app.appName, app.packageName, app)
+            ChannelPickerHeader(app.appName, app.packageName, app, onClose = onDismiss)
             if (trafficSnapshot != null) {
                 AppTrafficVerificationCard(
                     snapshot = trafficSnapshot,
@@ -1060,7 +1060,12 @@ internal fun ChannelPickerSheet(
 }
 
 @Composable
-internal fun ChannelPickerHeader(title: String, subtitle: String, app: AppItem? = null) {
+internal fun ChannelPickerHeader(
+    title: String,
+    subtitle: String,
+    app: AppItem? = null,
+    onClose: (() -> Unit)? = null
+) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(bottom = RoutingDimensions.rowVerticalPadding),
         horizontalArrangement = Arrangement.spacedBy(RoutingDimensions.rowContentGap),
@@ -1073,6 +1078,18 @@ internal fun ChannelPickerHeader(title: String, subtitle: String, app: AppItem? 
         ) {
             Text(title, modifier = Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
             Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (onClose != null) {
+            IconButton(
+                onClick = onClose,
+                modifier = Modifier.size(36.dp)
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_symbol_close),
+                    contentDescription = stringResource(R.string.ui_close),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
     }
 }

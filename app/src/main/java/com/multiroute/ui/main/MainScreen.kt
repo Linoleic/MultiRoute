@@ -460,7 +460,6 @@ fun MainScreen(
                             } else null,
                             onSelectGateway = { target, outboundTag, onSaved ->
                                 viewModel.proxyUpstream.saveGatewayAppTarget(app.ruleKey, target, outboundTag) { saved ->
-                                    if (saved) viewModel.closeAppSheet()
                                     onSaved(saved)
                                     scope.launch {
                                         val message = when {
@@ -487,7 +486,6 @@ fun MainScreen(
                             onPreviewGateway = ::openGatewayPreview,
                             onSelectChannel = { channelId ->
                                 viewModel.updateRouteChannel(app, channelId)
-                                viewModel.closeAppSheet()
                             },
                             onDismiss = { viewModel.closeAppSheet() }
                         )
