@@ -172,4 +172,50 @@ class ChannelFailoverResolverTest {
         assertEquals(mapOf(simTarget to block), chainBlocked.fallbackRoutes)
         assertTrue(chainBlocked.activeChannelMap.isEmpty())
     }
+
+    @Test
+    fun policyBlockAndWifiOnlyTargetsEnforceFailClosedBehavior() {
+        val raw = mapOf(
+            10300 to com.multiroute.model.CHANNEL_BLOCK,
+            10301 to com.multiroute.model.CHANNEL_WIFI_ONLY
+        )
+
+        // Primary Wi-Fi online -> 10300 blocked, 10301 pinned to wlan0 with strict fail-closed
+        val online = ChannelFailoverResolver.resolveAssignments(
+            rawUidTargets = raw,
+            simInterfaces = emptyMap(),
+            onlineInterfaces = setOf("wlan0", "wlan1", "rmnet_data0"),
+            backupMap = emptyMap(),
+            autoFailoverEnabled = true,
+            wifiInterfaces = listOf("wlan0", "wlan1")
+        )
+        assertEquals(setOf(10300), online.blockedUids)
+        assertEquals(mapOf("wlan0" to listOf(10301)), online.activeChannelMap)
+        assertEquals(setOf(10301), online.strictFailClosedUids)
+
+        // Primary Wi-Fi offline, secondary Wi-Fi online -> 10301 switches to wlan1
+        val secondaryOnly = ChannelFailoverResolver.resolveAssignments(
+            rawUidTargets = raw,
+            simInterfaces = emptyMap(),
+            onlineInterfaces = setOf("wlan1", "rmnet_data0"),
+            backupMap = emptyMap(),
+            autoFailoverEnabled = true,
+            wifiInterfaces = listOf("wlan0", "wlan1")
+        )
+        assertEquals(setOf(10300), secondaryOnly.blockedUids)
+        assertEquals(mapOf("wlan1" to listOf(10301)), secondaryOnly.activeChannelMap)
+        assertEquals(setOf(10301), secondaryOnly.strictFailClosedUids)
+
+        // No Wi-Fi online (only cellular) -> BOTH 10300 and 10301 blocked, never cellular!
+        val cellularOnly = ChannelFailoverResolver.resolveAssignments(
+            rawUidTargets = raw,
+            simInterfaces = emptyMap(),
+            onlineInterfaces = setOf("rmnet_data0"),
+            backupMap = emptyMap(),
+            autoFailoverEnabled = true,
+            wifiInterfaces = listOf("wlan0", "wlan1")
+        )
+        assertEquals(setOf(10300, 10301), cellularOnly.blockedUids)
+        assertTrue(cellularOnly.activeChannelMap.isEmpty())
+    }
 }

@@ -274,8 +274,12 @@ private fun AppRulesContent(
                         if (selectedTarget != null && selectedTarget != FILTER_PROXY_EGRESS && selectedTarget != "configured" &&
                             uiState.channels.none { !it.isHotspot && (it.id == selectedTarget || it.interfaceName == selectedTarget) }
                         ) {
-                            val label = if (selectedTarget == CHANNEL_DEFAULT) stringResource(R.string.vm_system_default)
-                            else stringResource(R.string.ui_channel_offline_short, NetworkUtils.savedTargetLabel(LocalContext.current, selectedTarget))
+                            val label = when {
+                                selectedTarget == CHANNEL_DEFAULT -> stringResource(R.string.vm_system_default)
+                                com.multiroute.model.PolicyTargets.isPolicyTarget(selectedTarget) ->
+                                    NetworkUtils.savedTargetLabel(LocalContext.current, selectedTarget)
+                                else -> stringResource(R.string.ui_channel_offline_short, NetworkUtils.savedTargetLabel(LocalContext.current, selectedTarget))
+                            }
                             ToggleButton(
                                 checked = true,
                                 onCheckedChange = { viewModel.setFilterChannelId(null) },
@@ -726,11 +730,11 @@ private fun AppItemRow(
                     }
                 }
             }
-            if (stackChannel) AppChannelBadge(app, current, accent, isSelected)
+            if (stackChannel) AppChannelBadge(app, current, channels, accent, isSelected)
         }
     }
     val trailing: (@Composable () -> Unit)? = if (!stackChannel) {
-        { AppChannelBadge(app, current, accent, isSelected, Modifier.widthIn(max = 152.dp)) }
+        { AppChannelBadge(app, current, channels, accent, isSelected, Modifier.widthIn(max = 152.dp)) }
     } else {
         null
     }
@@ -798,6 +802,7 @@ private fun AppRoutingStatusIcon(
 private fun AppChannelBadge(
     app: AppItem,
     current: NetworkChannel?,
+    channels: List<NetworkChannel>,
     accent: ChannelAccentColors,
     isSelected: Boolean,
     modifier: Modifier = Modifier
@@ -818,6 +823,61 @@ private fun AppChannelBadge(
                 color = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer
                 else MaterialTheme.colorScheme.onSurfaceVariant
             )
+        } else if (com.multiroute.model.PolicyTargets.isBlock(targetChannelId)) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.errorContainer,
+                contentColor = MaterialTheme.colorScheme.onErrorContainer
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_symbol_block),
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.policy_block_internet),
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        } else if (com.multiroute.model.PolicyTargets.isWifiOnly(targetChannelId)) {
+            val wifiOnline = channels.any { it.transportType == "WLAN" && !it.isHotspot }
+            Surface(
+                shape = CircleShape,
+                color = if (wifiOnline) MaterialTheme.colorScheme.primaryContainer
+                else MaterialTheme.colorScheme.tertiaryContainer,
+                contentColor = if (wifiOnline) MaterialTheme.colorScheme.onPrimaryContainer
+                else MaterialTheme.colorScheme.onTertiaryContainer
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        painter = painterResource(
+                            if (wifiOnline) R.drawable.ic_symbol_wifi else R.drawable.ic_symbol_wifi_off
+                        ),
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = stringResource(
+                            if (wifiOnline) R.string.policy_wifi_only else R.string.policy_wifi_only_blocked_short
+                        ),
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
         } else {
             val badgeContainer by animateColorAsState(
                 targetValue = accent.badgeContainer,

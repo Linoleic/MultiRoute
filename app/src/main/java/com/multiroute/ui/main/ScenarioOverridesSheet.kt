@@ -82,7 +82,26 @@ internal fun resolveScenarioOverrideTarget(
             symbolicSsid = null
         )
     }
+    if (com.multiroute.model.PolicyTargets.isBlock(rawTarget)) {
+        return ResolvedScenarioTarget(
+            rawTarget = rawTarget,
+            isDefault = false,
+            onlineChannel = null,
+            symbolicSsid = null
+        )
+    }
     val routable = channels.filter { !it.isHotspot }
+    if (com.multiroute.model.PolicyTargets.isWifiOnly(rawTarget)) {
+        val onlineWifi = routable.filter { it.transportType == "WLAN" }
+            .sortedWith(compareByDescending<NetworkChannel> { it.isDefault }.thenBy { it.interfaceName })
+            .firstOrNull()
+        return ResolvedScenarioTarget(
+            rawTarget = rawTarget,
+            isDefault = false,
+            onlineChannel = onlineWifi,
+            symbolicSsid = null
+        )
+    }
     val ssid = ScenarioEngine.symbolicSsidOf(rawTarget)
     val online = if (ssid != null) {
         routable.firstOrNull { !it.ssid.isNullOrBlank() && it.ssid.equals(ssid, ignoreCase = true) }
@@ -135,7 +154,7 @@ internal fun buildScenarioTargetOptions(
     val offlineOptions = mutableListOf<ScenarioTargetOption>()
 
     fun addOfflineTarget(rawTarget: String, fromSavedWifi: Boolean) {
-        if (rawTarget.isBlank() || rawTarget == CHANNEL_DEFAULT) return
+        if (rawTarget.isBlank() || rawTarget == CHANNEL_DEFAULT || com.multiroute.model.PolicyTargets.isPolicyTarget(rawTarget)) return
         val ssid = ScenarioEngine.symbolicSsidOf(rawTarget)
         if (ssid != null) {
             val lower = ssid.lowercase()
@@ -1050,6 +1069,25 @@ private fun ScenarioChannelPickerSheet(
         is ScenarioPickerRequest.Batch -> stringResource(R.string.ui_batch_assign_desc, request.ruleKeys.size)
     }
 
+    val policyEntries = listOf(
+        ChannelPickerEntry(
+            key = "scenario:policy:wifi_only",
+            title = stringResource(R.string.policy_wifi_only),
+            subtitle = stringResource(R.string.policy_wifi_only_desc),
+            icon = R.drawable.ic_symbol_wifi,
+            selected = if (isSingle) request.currentTarget == com.multiroute.model.CHANNEL_WIFI_ONLY else null,
+            onClick = { onSelect(com.multiroute.model.CHANNEL_WIFI_ONLY) }
+        ),
+        ChannelPickerEntry(
+            key = "scenario:policy:block",
+            title = stringResource(R.string.policy_block_internet),
+            subtitle = stringResource(R.string.policy_block_internet_desc),
+            icon = R.drawable.ic_symbol_block,
+            selected = if (isSingle) request.currentTarget == com.multiroute.model.CHANNEL_BLOCK else null,
+            onClick = { onSelect(com.multiroute.model.CHANNEL_BLOCK) }
+        )
+    )
+
     ChannelPickerSheet(singleChoice = isSingle, onDismiss = onDismiss) {
         item(key = "header") {
             ChannelPickerHeader(
@@ -1060,6 +1098,17 @@ private fun ScenarioChannelPickerSheet(
         }
         itemsIndexed(topEntries, key = { _, entry -> entry.key }) { index, entry ->
             ChannelOption(entry = entry, index = index, count = topEntries.size)
+        }
+        item(key = "scenario-quick-policies-header") {
+            Text(
+                text = stringResource(R.string.policy_section_title),
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)
+            )
+        }
+        itemsIndexed(policyEntries, key = { _, entry -> entry.key }) { index, entry ->
+            ChannelOption(entry = entry, index = index, count = policyEntries.size)
         }
         item(key = "offline-header") {
             Text(

@@ -32,8 +32,11 @@ import androidx.compose.ui.unit.dp
 import com.multiroute.R
 import com.multiroute.ui.common.AutoSizeDialogTitle
 import com.multiroute.model.AppItem
+import com.multiroute.model.CHANNEL_BLOCK
 import com.multiroute.model.CHANNEL_DEFAULT
+import com.multiroute.model.CHANNEL_WIFI_ONLY
 import com.multiroute.model.NetworkChannel
+import com.multiroute.model.PolicyTargets
 import com.multiroute.theme.AppMotion
 import com.multiroute.theme.RoutingDimensions
 import com.multiroute.ui.wifi.hotspotBandLabel
@@ -94,7 +97,9 @@ internal fun ChannelSelectBottomSheet(
     var outboundTag by rememberSaveable { mutableStateOf("") }
     var proxyExpansionOverride by rememberSaveable(app.ruleKey) { mutableStateOf<Boolean?>(null) }
     val proxyRulesExpanded = proxyExpansionOverride ?: (gatewayTarget != null || gatewayMappings.isNotEmpty() || compatibleVpn != null)
-    val offline = app.targetChannelId != CHANNEL_DEFAULT && channels.none { it.matchesTarget(app) }
+    val offline = app.targetChannelId != CHANNEL_DEFAULT &&
+        !PolicyTargets.isPolicyTarget(app.targetChannelId) &&
+        channels.none { it.matchesTarget(app) }
     val isVpnOwner = app.uid > 0 && channels.any { it.isVpn && it.vpnOwnerUid == app.uid }
     val entries = buildList {
         add(
@@ -180,6 +185,25 @@ internal fun ChannelSelectBottomSheet(
         }
     }
 
+    val policyEntries = listOf(
+        ChannelPickerEntry(
+            key = "policy:wifi_only",
+            title = stringResource(R.string.policy_wifi_only),
+            subtitle = stringResource(R.string.policy_wifi_only_desc),
+            icon = R.drawable.ic_symbol_wifi,
+            selected = PolicyTargets.isWifiOnly(app.targetChannelId),
+            onClick = { onSelectChannel(CHANNEL_WIFI_ONLY) }
+        ),
+        ChannelPickerEntry(
+            key = "policy:block",
+            title = stringResource(R.string.policy_block_internet),
+            subtitle = stringResource(R.string.policy_block_internet_desc),
+            icon = R.drawable.ic_symbol_block,
+            selected = PolicyTargets.isBlock(app.targetChannelId),
+            onClick = { onSelectChannel(CHANNEL_BLOCK) }
+        )
+    )
+
     ChannelPickerSheet(singleChoice = true, onDismiss = onDismiss) {
         item(key = "header") {
             ChannelPickerHeader(app.appName, app.packageName, app)
@@ -211,6 +235,20 @@ internal fun ChannelSelectBottomSheet(
         }
         itemsIndexed(entries, key = { _, entry -> entry.key }) { index, entry ->
             ChannelOption(entry = entry, index = index, count = entries.size)
+        }
+        item(key = "quick-policies-header") {
+            Text(
+                text = stringResource(R.string.policy_section_title),
+                modifier = Modifier.padding(
+                    top = RoutingDimensions.rowVerticalPadding + 4.dp,
+                    bottom = RoutingDimensions.textGap
+                ).semantics { heading() },
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+        itemsIndexed(policyEntries, key = { _, entry -> entry.key }) { index, entry ->
+            ChannelOption(entry = entry, index = index, count = policyEntries.size)
         }
         if (onToggleIpv6Disabled != null) {
             item(key = "ipv6-control-section") {
@@ -411,6 +449,7 @@ internal fun VpnUpstreamPicker(
             ))
         }
     }
+
     ChannelPickerSheet(singleChoice = true, onDismiss = onDismiss) {
         item(key = "header") {
             ChannelPickerHeader(
@@ -695,6 +734,7 @@ internal fun ProxyUpstreamPicker(
             onClick = { onSelectChannel(key) }
         )
     }
+
     ChannelPickerSheet(singleChoice = true, onDismiss = onDismiss) {
         item(key = "header") {
             ChannelPickerHeader(
@@ -765,6 +805,23 @@ internal fun BatchChannelSelectBottomSheet(
         }
     }
 
+    val batchPolicyEntries = listOf(
+        ChannelPickerEntry(
+            key = "batch:policy:wifi_only",
+            title = stringResource(R.string.policy_wifi_only),
+            subtitle = stringResource(R.string.policy_wifi_only_desc),
+            icon = R.drawable.ic_symbol_wifi,
+            onClick = { onSelectChannel(CHANNEL_WIFI_ONLY) }
+        ),
+        ChannelPickerEntry(
+            key = "batch:policy:block",
+            title = stringResource(R.string.policy_block_internet),
+            subtitle = stringResource(R.string.policy_block_internet_desc),
+            icon = R.drawable.ic_symbol_block,
+            onClick = { onSelectChannel(CHANNEL_BLOCK) }
+        )
+    )
+
     ChannelPickerSheet(singleChoice = false, onDismiss = onDismiss) {
         item(key = "header") {
             ChannelPickerHeader(
@@ -774,6 +831,20 @@ internal fun BatchChannelSelectBottomSheet(
         }
         itemsIndexed(entries, key = { _, entry -> entry.key }) { index, entry ->
             ChannelOption(entry = entry, index = index, count = entries.size)
+        }
+        item(key = "batch-quick-policies-header") {
+            Text(
+                text = stringResource(R.string.policy_section_title),
+                modifier = Modifier.padding(
+                    top = RoutingDimensions.rowVerticalPadding + 4.dp,
+                    bottom = RoutingDimensions.textGap
+                ).semantics { heading() },
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+        itemsIndexed(batchPolicyEntries, key = { _, entry -> entry.key }) { index, entry ->
+            ChannelOption(entry = entry, index = index, count = batchPolicyEntries.size)
         }
     }
 }

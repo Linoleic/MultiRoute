@@ -123,4 +123,21 @@ class EffectiveRouteSnapshotTest {
         assertEquals(setOf(10568), tailscaleReconnected.routeUids)
         assertEquals(setOf(10569), tailscaleReconnected.excludedUids)
     }
+
+    @Test fun blockedRuleCacheEntryExcludesUidFromVpnsWithoutCellularPinning() {
+        val blockedTarget = com.multiroute.model.PolicyTargets.RULE_CACHE_BLOCKED_TARGET
+        val snapshot = "#boot:561\n10300 $blockedTarget\n10301 wlan0\n"
+        val routes = EffectiveRouteSnapshot.resolve(snapshot, emptyMap(), bootCount = 561)
+        assertEquals(mapOf(10300 to blockedTarget, 10301 to "wlan0"), routes)
+
+        val vpn = EffectiveRouteSnapshot.partitionVpnRoutes(
+            ifaceRoutes = routes,
+            vpnPackageRoutes = emptyMap(),
+            vpnIface = "tun0",
+            vpnOwnerPackages = listOf("com.follow.clash")
+        )
+        assertTrue(vpn.routeUids.isEmpty())
+        assertEquals(setOf(10300, 10301), vpn.excludedUids)
+        assertTrue(!CellularDefaultNetworkPolicy.isPhysicalPinEligible(blockedTarget))
+    }
 }

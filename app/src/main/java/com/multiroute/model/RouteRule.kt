@@ -3,6 +3,17 @@ package com.multiroute.model
 import android.graphics.drawable.Drawable
 
 const val CHANNEL_DEFAULT = "default"
+const val CHANNEL_BLOCK = "policy:block"
+const val CHANNEL_WIFI_ONLY = "policy:wifi_only"
+
+object PolicyTargets {
+    /** Published into `rules_cache` for blocked UIDs so VPN hooks exclude them without pinning cellular. */
+    const val RULE_CACHE_BLOCKED_TARGET = "blocked"
+
+    fun isBlock(target: String?): Boolean = target == CHANNEL_BLOCK
+    fun isWifiOnly(target: String?): Boolean = target == CHANNEL_WIFI_ONLY
+    fun isPolicyTarget(target: String?): Boolean = isBlock(target) || isWifiOnly(target)
+}
 
 data class NetworkChannel(
     val id: String,                // Persistent target: device-scoped SIM key when available, otherwise interfaceName

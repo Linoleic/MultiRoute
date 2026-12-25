@@ -1488,6 +1488,12 @@
     <string name="ipv6_disable_title">禁用 IPv6（强制 IPv4）</string>
     <string name="ipv6_disable_desc">通过内核 ip -6 rule 即时阻断公网 IPv6，无需 ip6tables；适用于双栈超时或不支持 IPv6 的通道</string>
     <string name="ipv6_disable_unsupported">当前内核不支持 ip -6 rule，无法按应用禁用 IPv6</string>
+    <string name="policy_section_title">快捷策略</string>
+    <string name="policy_wifi_only">仅限 Wi-Fi</string>
+    <string name="policy_wifi_only_blocked_short">仅 Wi-Fi（已阻断）</string>
+    <string name="policy_wifi_only_desc">仅允许走在线 Wi-Fi，无 Wi-Fi 时自动阻断（不回退蜂窝）</string>
+    <string name="policy_block_internet">禁止联网</string>
+    <string name="policy_block_internet_desc">直接阻断此应用的 IPv4 / IPv6 出站流量（含绕过 VPN）</string>
     <string name="ipv6_disable_enabled_toast">已为 %1$s 禁用 IPv6（强制 IPv4）</string>
     <string name="ipv6_disable_disabled_toast">已为 %1$s 恢复双栈 IPv6</string>
     <string name="ui_filter_ipv6_disabled">仅 IPv4 (%1$d)</string>

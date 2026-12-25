@@ -433,7 +433,8 @@ internal class RouteSyncCoordinator(
                 }.toMap()
             },
             hasChannel = {
-                CellularTargets.isSim(it) ||
+                com.multiroute.model.PolicyTargets.isPolicyTarget(it) ||
+                    CellularTargets.isSim(it) ||
                     VpnTargets.isVpn(it) ||
                     knownChannels.isEmpty() ||
                     it in knownChannels
@@ -677,7 +678,10 @@ internal class RouteSyncCoordinator(
             manualIds = ScenarioStore.getManualIds(context),
             routingPaused = ScenarioStore.isRoutingPaused(context),
             isDynamicTarget = {
-                CellularTargets.isSim(it) || VpnTargets.isVpn(it) || ScenarioEngine.isSymbolicChannel(it)
+                com.multiroute.model.PolicyTargets.isWifiOnly(it) ||
+                    CellularTargets.isSim(it) ||
+                    VpnTargets.isVpn(it) ||
+                    ScenarioEngine.isSymbolicChannel(it)
             }
         )
         shell.executeCommand(
@@ -757,11 +761,24 @@ internal class RouteSyncCoordinator(
         val ipv6DisabledUids = resolveIpv6DisabledUids(context)
 
         // 2. Validate interface route tables
-        val candidateChannels = (channelToUidsMap.keys + backupCandidateChannels)
+        val wifiInterfaces = runtimeChannels
+            .filter { it.transportType == "WLAN" && !it.isHotspot }
+            .sortedWith(
+                compareByDescending<com.multiroute.model.NetworkChannel> { it.isDefault }
+                    .thenBy { it.interfaceName }
+            )
+            .map { it.interfaceName }
+        val hasWifiOnlyTargets = rawEffectiveRules.values.any(com.multiroute.model.PolicyTargets::isWifiOnly)
+        val hasPolicyBlockOrWifiOnly = rawEffectiveRules.values.any(com.multiroute.model.PolicyTargets::isPolicyTarget)
+        val candidateChannels = (
+            channelToUidsMap.keys +
+                backupCandidateChannels +
+                if (hasWifiOnlyTargets) wifiInterfaces else emptyList()
+            )
             .filterNot { NetworkUtils.isHotspotInterface(it, hotspotInfo) }
             .toSet()
         val hasOfflineBlockConfigured = backupMap.values.any(ChannelFailoverResolver::isBlockOfflineTarget)
-        if (!hasAnyConfiguredTargets || (candidateChannels.isEmpty() && !hasOfflineBlockConfigured)) {
+        if (!hasAnyConfiguredTargets || (candidateChannels.isEmpty() && !hasOfflineBlockConfigured && !hasPolicyBlockOrWifiOnly)) {
             _activeFailoverMap.value = emptyMap()
             val slaGuardVpns = if (ScenarioStore.isRoutingPaused(context)) emptySet() else vpnChannels.keys
             fun cleanupScript(live: Boolean) = RouteRuleBuilder.buildFullSyncScript(
@@ -852,7 +869,8 @@ internal class RouteSyncCoordinator(
             autoFailoverEnabled = autoFailover,
             hotspotInterfaces = hotspotInterfaces,
             isVpnLoop = ::isVpnLoopForTarget,
-            vpnInterfaces = vpnInterfaces
+            vpnInterfaces = vpnInterfaces,
+            wifiInterfaces = wifiInterfaces
         )
         _activeFailoverMap.value = failoverResolution.fallbackRoutes
         if (failoverResolution.fallbackRoutes.isNotEmpty()) {
@@ -977,8 +995,13 @@ internal class RouteSyncCoordinator(
 
             timings.mark("stats")
             val dynamicUids = scenario.effectiveRules.filterValues {
-                CellularTargets.isSim(it) || VpnTargets.isVpn(it)
+                com.multiroute.model.PolicyTargets.isWifiOnly(it) ||
+                    CellularTargets.isSim(it) ||
+                    VpnTargets.isVpn(it)
             }.keys
+            val bootBlockedUids = scenario.effectiveRules
+                .filterValues(com.multiroute.model.PolicyTargets::isBlock)
+                .keys
             val bootChannels = activeChannelMap.ifEmpty { channelToUidsMap }.mapValues { (_, uids) ->
                 uids.filterNot { it in dynamicUids }
             }.filterValues { it.isNotEmpty() }
@@ -989,6 +1012,7 @@ internal class RouteSyncCoordinator(
                 vpnCidrTargets = vpnCidrTargets,
                 ipv6DisabledUids = ipv6DisabledUids,
                 ipv6Capabilities = ipv6Caps,
+                offlineBlockedUids = bootBlockedUids,
                 strictFailClosedUids = failoverResolution.strictFailClosedUids
             )
             val cellularUids = activeChannelMap.filterKeys {
@@ -1000,7 +1024,7 @@ internal class RouteSyncCoordinator(
             }.values.flatten().toSet()
             val dynamicManagedCellular = managedCellular - bootStaticCellularUids
             val cidrIfaces = vpnCidrTargets.map { it.interfaceName }.toSet()
-            val bootSaved = if (bootChannels.isEmpty() && cidrIfaces.isEmpty() && ipv6DisabledUids.isEmpty()) {
+            val bootSaved = if (bootChannels.isEmpty() && cidrIfaces.isEmpty() && ipv6DisabledUids.isEmpty() && bootBlockedUids.isEmpty()) {
                 if (managedCellular.isEmpty()) {
                     shell.executeCommand("rm -f /data/adb/service.d/00-multiroute-restore.sh")
                 } else {
@@ -1024,11 +1048,18 @@ internal class RouteSyncCoordinator(
             }
             timings.mark("boot")
             val vpnPkgRoutes = collectVpnPackageRoutes(rawEffectiveRules, activeChannelMap, vpnChannels)
-            if (activeChannelMap.isEmpty()) {
+            if (activeChannelMap.isEmpty() && failoverResolution.blockedUids.isEmpty()) {
                 if (!updateRuleCache(context, emptyMap(), vpnPackageRoutes = vpnPkgRoutes)) return false
                 Log.w(TAG, "All configured channels are offline; kernel rules cleared, boot script updated with current targets")
             } else {
-                if (!updateRuleCache(context, activeChannelMap, dynamicUids, vpnPkgRoutes)) return false
+                if (!updateRuleCache(
+                        context,
+                        activeChannelMap,
+                        dynamicUids,
+                        vpnPkgRoutes,
+                        blockedUids = failoverResolution.blockedUids
+                    )
+                ) return false
             }
             notifyRouteRulesChanged(context)
             timings.mark("cache")
@@ -1199,9 +1230,19 @@ internal class RouteSyncCoordinator(
         context: Context,
         channelToUidsMap: Map<String, List<Int>>,
         dynamicUids: Set<Int> = emptySet(),
-        vpnPackageRoutes: Map<Int, String> = emptyMap()
+        vpnPackageRoutes: Map<Int, String> = emptyMap(),
+        blockedUids: Set<Int> = emptySet()
     ): Boolean {
-        val routes = channelToUidsMap.flatMap { (iface, uids) -> uids.map { it to iface } }.toMap()
+        val routes = buildMap {
+            channelToUidsMap.forEach { (iface, uids) ->
+                uids.forEach { put(it, iface) }
+            }
+            blockedUids.forEach { uid ->
+                if (!containsKey(uid) && RouteRuleBuilder.isValidUid(uid)) {
+                    put(uid, com.multiroute.model.PolicyTargets.RULE_CACHE_BLOCKED_TARGET)
+                }
+            }
+        }
         val boot = Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
         val vpnPkgHeader = com.multiroute.hook.EffectiveRouteSnapshot.formatVpnPackageTargetsHeader(vpnPackageRoutes)
         val headers = buildString {

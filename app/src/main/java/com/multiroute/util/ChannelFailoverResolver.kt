@@ -2,6 +2,7 @@ package com.multiroute.util
 
 import com.multiroute.cellular.CellularTargets
 import com.multiroute.model.CHANNEL_DEFAULT
+import com.multiroute.model.PolicyTargets
 
 /**
  * Pure policy-routing failover resolver.
@@ -165,7 +166,8 @@ object ChannelFailoverResolver {
         autoFailoverEnabled: Boolean,
         hotspotInterfaces: Set<String> = emptySet(),
         isVpnLoop: (uid: Int, iface: String) -> Boolean = { _, _ -> false },
-        vpnInterfaces: Map<String, List<String>> = emptyMap()
+        vpnInterfaces: Map<String, List<String>> = emptyMap(),
+        wifiInterfaces: List<String> = emptyList()
     ): FailoverResolution {
         val activeMap = linkedMapOf<String, MutableList<Int>>()
         val fallbacks = linkedMapOf<String, String>()
@@ -174,6 +176,24 @@ object ChannelFailoverResolver {
 
         for ((uid, originalTarget) in rawUidTargets) {
             if (originalTarget == CHANNEL_DEFAULT || !RouteRuleBuilder.isValidUid(uid)) continue
+            if (PolicyTargets.isBlock(originalTarget)) {
+                blocked.add(uid)
+                continue
+            }
+            if (PolicyTargets.isWifiOnly(originalTarget)) {
+                val wifiIface = wifiInterfaces.firstOrNull {
+                    RouteRuleBuilder.isValidInterfaceName(it) &&
+                        it in onlineInterfaces &&
+                        it !in hotspotInterfaces
+                }
+                if (wifiIface != null) {
+                    activeMap.getOrPut(wifiIface) { mutableListOf() }.add(uid)
+                    strictFailClosed.add(uid)
+                } else {
+                    blocked.add(uid)
+                }
+                continue
+            }
             val primaryIface = VpnTargets.resolveDynamicTarget(originalTarget, simInterfaces, vpnInterfaces)
                 ?.takeIf(RouteRuleBuilder::isValidInterfaceName)
 

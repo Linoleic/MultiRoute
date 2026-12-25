@@ -1493,6 +1493,12 @@
     <string name="ipv6_disable_title">Disable IPv6 (Force IPv4)</string>
     <string name="ipv6_disable_desc">Blocks public IPv6 immediately via kernel ip -6 rule without ip6tables; useful for dual-stack timeouts or IPv4-only links</string>
     <string name="ipv6_disable_unsupported">Kernel does not support ip -6 rule; per-app IPv6 disable is unavailable</string>
+    <string name="policy_section_title">Quick policies</string>
+    <string name="policy_wifi_only">Wi-Fi only</string>
+    <string name="policy_wifi_only_blocked_short">Wi-Fi only (blocked)</string>
+    <string name="policy_wifi_only_desc">Allow online Wi-Fi only; block when Wi-Fi is unavailable (never falls back to cellular)</string>
+    <string name="policy_block_internet">Block internet</string>
+    <string name="policy_block_internet_desc">Block IPv4 / IPv6 outbound traffic for this app (including bypassing VPN)</string>
     <string name="ipv6_disable_enabled_toast">Disabled IPv6 (IPv4-only) for %1$s</string>
     <string name="ipv6_disable_disabled_toast">Restored dual-stack IPv6 for %1$s</string>
     <string name="ui_filter_ipv6_disabled">IPv4 only (%1$d)</string>

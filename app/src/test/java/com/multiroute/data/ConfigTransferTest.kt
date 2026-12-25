@@ -295,6 +295,25 @@ class ConfigTransferTest {
         )
         assertEquals(setOf("com.tailscale.ipn"), parsedFiltered.profiles.single().vpnFilterPackages)
 
+        // Quick policy targets (policy:block / policy:wifi_only) must also round-trip in assignments and overrides.
+        val policyDoc = document()
+            .put("assignments", JSONObject()
+                .put("com.example.block", com.multiroute.model.CHANNEL_BLOCK)
+                .put("com.example.wifi", com.multiroute.model.CHANNEL_WIFI_ONLY))
+            .put("scenarios", JSONObject()
+                .put("profiles", org.json.JSONArray().put(
+                    profile("pol").put("overrides", JSONObject()
+                        .put("com.example.block", com.multiroute.model.CHANNEL_BLOCK)
+                        .put("com.example.wifi", com.multiroute.model.CHANNEL_WIFI_ONLY))
+                ))
+                .put("mode", "auto")
+                .put("manualIds", org.json.JSONArray()))
+        val parsedPolicy = ConfigTransfer.parse(policyDoc.toString())!!
+        assertEquals(com.multiroute.model.CHANNEL_BLOCK, parsedPolicy.assignments["com.example.block"])
+        assertEquals(com.multiroute.model.CHANNEL_WIFI_ONLY, parsedPolicy.assignments["com.example.wifi"])
+        assertEquals(com.multiroute.model.CHANNEL_BLOCK, parsedPolicy.profiles.single().overrides["com.example.block"])
+        assertEquals(com.multiroute.model.CHANNEL_WIFI_ONLY, parsedPolicy.profiles.single().overrides["com.example.wifi"])
+
         val badModeRoot = document().put(
             "scenarios",
             JSONObject()

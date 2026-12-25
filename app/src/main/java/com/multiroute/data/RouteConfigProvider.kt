@@ -602,6 +602,7 @@ class RouteConfigProvider : ContentProvider() {
 
         fun isValidChannelId(channelId: String): Boolean {
             return channelId == CHANNEL_DEFAULT ||
+                com.multiroute.model.PolicyTargets.isPolicyTarget(channelId) ||
                 com.multiroute.cellular.CellularTargets.isSim(channelId) ||
                 com.multiroute.util.VpnTargets.isVpn(channelId) ||
                 SAFE_CHANNEL_REGEX.matches(channelId)

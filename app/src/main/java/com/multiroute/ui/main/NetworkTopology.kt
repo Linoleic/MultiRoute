@@ -308,9 +308,16 @@ internal fun buildNetworkTopology(
     }
 
     val appTargets = effectiveAppTargets?.targetsByRuleKey
+    val primaryWifiNode = physical.filter { it.channel.transportType == "WLAN" }
+        .sortedWith(compareByDescending<TopologyNode.Physical> { it.channel.isDefault }.thenBy { it.channel.interfaceName })
+        .firstOrNull()
     val groupedApps = apps.groupBy { app ->
         val target = appTargets?.get(app.ruleKey) ?: app.targetChannelId
-        physicalTargets[target]?.channel?.id ?: vpnTargets[target]?.channel?.id ?: target
+        when {
+            com.multiroute.model.PolicyTargets.isWifiOnly(target) -> target
+            com.multiroute.model.PolicyTargets.isBlock(target) -> target
+            else -> physicalTargets[target]?.channel?.id ?: vpnTargets[target]?.channel?.id ?: target
+        }
     }
     val defaultVpn = vpns.firstOrNull { vpn ->
         val isGlobalRoute = vpn.channel.vpnHasDefaultRoute ||
@@ -344,7 +351,9 @@ internal fun buildNetworkTopology(
     }
     groupedApps.keys.filter { it != CHANNEL_DEFAULT }.sorted().forEach { target ->
         val group = groupedApps.getValue(target)
-        val endpoint = physicalTargets[target]
+        val isWifiOnly = com.multiroute.model.PolicyTargets.isWifiOnly(target)
+        val isBlock = com.multiroute.model.PolicyTargets.isBlock(target)
+        val endpoint = if (isWifiOnly) primaryWifiNode else physicalTargets[target]
         val vpn = vpnTargets[target]
         val previewNames = if (group.size in 1..3) {
             group.map { it.appName.ifBlank { it.packageName } }.distinct().sorted()
@@ -354,6 +363,7 @@ internal fun buildNetworkTopology(
         val source = TopologyNode.RoutedApps(target, group.size, endpoint?.channel ?: vpn?.channel, previewNames)
         sources += source
         when {
+            isBlock -> connect(source, offlineTarget(target), TopologyEdgeReason.OFFLINE)
             endpoint != null -> {
                 val failoverId = activeFailovers[endpoint.channel.id] ?: activeFailovers[endpoint.channel.interfaceName]
                 val failoverNode = failoverId?.let { physicalTargets[it] }?.takeIf { it != endpoint }

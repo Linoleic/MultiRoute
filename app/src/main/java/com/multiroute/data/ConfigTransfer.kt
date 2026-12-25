@@ -438,7 +438,7 @@ object ConfigTransfer {
             wanted.filter { target ->
                 val ssid = ScenarioEngine.symbolicSsidOf(target)
                 if (ssid != null) active.none { it.ssid.equals(ssid, ignoreCase = true) }
-                else target !in setOf("default", "cellular") && target !in channels
+                else !com.multiroute.model.PolicyTargets.isPolicyTarget(target) && target !in setOf("default", "cellular") && target !in channels
             }.distinct().sorted(),
             !isSchemeCompatible(configuredScheme, doc.wifiManufacturer, Build.MANUFACTURER, destHasSlaveWifi))
     }

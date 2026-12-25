@@ -1657,6 +1657,10 @@ object NetworkUtils {
         ?: channelLabel(context, channel.transportType, channel.interfaceName, channel.ssid)
 
     fun savedTargetLabel(context: Context, target: String): String = when {
+        com.multiroute.model.PolicyTargets.isBlock(target) ->
+            context.getString(com.multiroute.R.string.policy_block_internet)
+        com.multiroute.model.PolicyTargets.isWifiOnly(target) ->
+            context.getString(com.multiroute.R.string.policy_wifi_only)
         com.multiroute.cellular.CellularTargets.isSim(target) ->
             context.getString(com.multiroute.R.string.cellular_saved_unavailable)
         else -> VpnTargets.packageOf(target)?.let { pkg ->
