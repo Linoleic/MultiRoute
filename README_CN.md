@@ -1,7 +1,7 @@
 # MultiRoute
 
 [English](README.md) | [简体中文](README_CN.md)<br>
-[技术架构与原理](ARCHITECTURE_CN.md) · [编译与发布](BUILDING_CN.md) · [更新日志](CHANGELOG.md)
+[技术架构与原理](ARCHITECTURE_CN.md) · [编译与发布](BUILDING_CN.md) · [自动化控制接口](AUTOMATION_CN.md) · [更新日志](CHANGELOG.md)
 
 > 可从 [GitHub Releases](https://github.com/Linoleic/MultiRoute/releases) 下载安装包，或在 **LSPosed 管理器** 的[模块仓库](https://modules.lsposed.org/module/io.github.linoleic.multiroute)直接下载与更新。
 
@@ -110,6 +110,7 @@ MultiRoute 是一个 Android LSPosed 模块，提供分应用策略路由（含�
 - **VPN 管理**：集中管理 **同用户多 VPN 共存**（勾选副槽位 `VpnService` 应用使其在独立通道运行而不抢占主 VPN，自动排除活跃副 VPN 所有者及分身 UID，系统开启「始终开启 / 锁死 VPN」时自动停用）、**副 VPN 内网网段全局穿透（CIDR）**（按目标网段生成高优先级穿透规则，支持全局默认路由自动暂停、本地 LAN 冲突避让、自定义网段覆盖、热点客户端穿透及一键复制 Clash/sing-box 内网 DNS 配置片段）以及 **隐藏运行中的 VPN**（在 `system_server` 内零注入为指定应用遮蔽 VPN 特征与本地代理）。
 - **透明代理上游（实验性）**：配置 Clash 兼容本机控制器实时切换上游，或为应用配置、校验并导出 sing-box / Mihomo 代理出口规则及绑定参考片段（自动识别 Root/低 UID 运行的 `mihomo`、`sing-box`、`clash-meta` 透明代理进程并在进入页面时自动刷新诊断状态；详见下方 FAQ）。
 - **无线调试辅助**：在**原生 TLS 模式**（系统随机端口与配对）和**传统 TCP 模式**（自定义端口 `1024..65535`，默认 `5555`）间切换，查看活跃连接数、对端 IP 与 `adb connect` 命令，并可维护信任 Wi-Fi 列表以分别控制开机解锁后恢复、连接指定 Wi-Fi 时自动开启/切换（由 `system_server` 事件回调唤醒）以及接管系统原生自启。
+- **自动化控制接口**：默认关闭的本地 `ContentProvider`（`content call`）与 `BroadcastReceiver` 接口（独立 32 位 Token、Provider 支持 Root/Shell 免 Token 豁免及 30 条调用审计日志），支持 Tasker、MacroDroid、Termux 与 ADB 脚本调用，详见 [自动化控制接口文档](AUTOMATION_CN.md)。
 - **运行日志与模块状态**：顶栏状态图标用于检查 hook 就绪与版本一致性；**工具 → 运行日志** 集成交互式**事件时间线**、应用内运行事件环形缓冲与扩展 Logcat 采集，展示各 UID 规则生效对照、系统默认网络/联网验证/Captive Portal、容灾与 Hook 缓存、开机恢复日志及无线调试自动触发日志，并默认开启隐私脱敏（自动隐藏 SSID、公网 IPv4/IPv6、MAC、私有 DNS 与自定义探针 URL）以便安全导出或分享。
 
 ### 5. 设置与备份（Settings）

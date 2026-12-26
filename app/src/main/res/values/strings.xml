@@ -1168,6 +1168,8 @@
     <string name="automation_cmd_set_hotspot">热点开关</string>
     <string name="automation_cmd_set_hotspot_upstream">热点上游</string>
     <string name="automation_cmd_get_status">状态查询</string>
+    <string name="automation_docs_button">查看完整接口文档</string>
+    <string name="automation_docs_hint">包含全部 16 条命令（含开发与诊断接口）、JSON 响应格式与 Tasker / MacroDroid / ADB 示例</string>
     <string name="tools_logs_summary">查看运行日志与诊断信息</string>
     <string name="tools_root_ready">Root 已授权</string>
     <string name="tools_root_unknown">Root 状态待确认，详情见运行诊断</string>

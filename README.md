@@ -1,7 +1,7 @@
 # MultiRoute
 
 [English](README.md) | [简体中文](README_CN.md)<br>
-[Architecture](ARCHITECTURE.md) · [Building](BUILDING.md) · [Changelog](CHANGELOG.md)
+[Architecture](ARCHITECTURE.md) · [Building](BUILDING.md) · [Automation API](AUTOMATION.md) · [Changelog](CHANGELOG.md)
 
 > Download installation packages from [GitHub Releases](https://github.com/Linoleic/MultiRoute/releases) or install via the [LSPosed Module Repository](https://modules.lsposed.org/module/io.github.linoleic.multiroute).
 
@@ -110,6 +110,7 @@ MultiRoute provides five main destinations (**App routing**, **Channels**, **Sta
 - **VPN Management**: Manage **Same-User Multi-VPN Coexistence** (run allowlisted `VpnService` apps in dedicated secondary slots without revoking the primary VPN, automatically excluding active secondary owner and clone UIDs and yielding to Always-On / Lockdown VPN), **Secondary VPN Intranet CIDR Passthrough** (high-priority destination-prefix rules alongside the primary VPN, auto-pausing on global default routes, automatic local LAN conflict avoidance, custom CIDR overrides, optional hotspot tethered-client forwarding, and one-tap Clash/sing-box intranet DNS snippet copy), and **Hide Active VPN** (zero-injection `system_server` masking of VPN traits and proxies for selected apps).
 - **Transparent proxy upstream (Experimental)**: Configure a local Clash-compatible controller for live upstream switching, or set up, validate, and export sing-box / Mihomo per-app gateway rules and binding snippets (detects root/low-UID `mihomo`, `sing-box`, and `clash-meta` transparent proxy processes automatically on entry; see FAQ below).
 - **Wireless Debugging Helper**: Switch between **Native TLS** (Android 11+ dynamic port and pairing) and **Legacy TCP** (`1024..65535`, default `5555`), inspect active connections and peer IPs, copy the `adb connect` command, and configure a trusted Wi-Fi list for boot/unlock recovery, automatic enablement/switching on Wi-Fi connect (via `system_server` callbacks), or system auto-start takeover.
+- **Automation Control API**: Opt-in local `ContentProvider` (`content call`) and `BroadcastReceiver` interface (default off, isolated 32-char token, optional Root/Shell UID exemption on Provider, and 30-entry audit log) for Tasker, MacroDroid, Termux, and ADB scripting — see [Automation API](AUTOMATION.md).
 - **Runtime logs & module status**: Open the toolbar status icon to verify hook readiness and build parity, or open **Tools → Runtime logs** to inspect an interactive **Event Timeline**, the in-app runtime event buffer, expanded Logcat, per-UID rule effectiveness, system default network / validation / Captive Portal state, failover & hook cache snapshots, boot logs, and wireless ADB automation logs, with default-on privacy redaction (hiding SSIDs, public IPv4/IPv6, MACs, private DNS host, and custom probe URL) for safe export and sharing.
 
 ### 5. Settings & Backup

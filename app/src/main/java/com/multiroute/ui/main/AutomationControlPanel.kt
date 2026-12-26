@@ -3,6 +3,8 @@ package com.multiroute.ui.main
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -384,6 +386,34 @@ internal fun AutomationControlPanel(uiState: MainUiState) {
                     snippet = intentDisplaySnippet,
                     onCopy = { copyWithToast("MultiRoute Intent Spec", intentCopySnippet, R.string.automation_template_copied) }
                 )
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                Text(
+                    text = stringResource(R.string.automation_docs_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedButton(
+                    onClick = {
+                        val docsFile = if (Locale.getDefault().language.equals("zh", ignoreCase = true)) {
+                            "AUTOMATION_CN.md"
+                        } else {
+                            "AUTOMATION.md"
+                        }
+                        val url = "https://github.com/Linoleic/MultiRoute/blob/master/$docsFile"
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                        }
+                    }
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_symbol_open_in_new),
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.automation_docs_button))
+                }
             }
         }
 

@@ -1173,6 +1173,8 @@
     <string name="automation_cmd_set_hotspot">Hotspot toggle</string>
     <string name="automation_cmd_set_hotspot_upstream">Hotspot upstream</string>
     <string name="automation_cmd_get_status">Get status</string>
+    <string name="automation_docs_button">View full API docs</string>
+    <string name="automation_docs_hint">Includes all 16 commands (with developer &amp; diagnostic APIs), JSON schemas, and Tasker / MacroDroid / ADB examples</string>
     <string name="tools_logs_summary">View runtime logs and diagnostic information</string>
     <string name="tools_root_ready">Root access granted</string>
     <string name="tools_root_unknown">Root status unconfirmed; see Diagnostics</string>
