@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Filled bar chart icon matching Google Material Symbols Rounded style. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="960"
+    android:viewportHeight="960">
+    <group android:translateY="960">
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M168-160q-12 0-20-8t-8-20v-324q0-12 8-20t20-8h104q12 0 20 8t8 20v324q0 12-8 20t-20 8H168Zm260 0q-12 0-20-8t-8-20v-604q0-12 8-20t20-8h104q12 0 20 8t8 20v604q0 12-8 20t-20 8H428Zm260 0q-12 0-20-8t-8-20v-204q0-12 8-20t20-8h104q12 0 20 8t8 20v204q0 12-8 20t-20 8H688Z" />
+    </group>
+</vector>

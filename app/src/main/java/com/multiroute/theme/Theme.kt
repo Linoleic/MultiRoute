@@ -20,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -37,6 +38,8 @@ import com.multiroute.data.RouteConfigProvider
 internal val LocalTargetColorSchemeState = staticCompositionLocalOf<State<ColorScheme>> {
     mutableStateOf(lightColorScheme())
 }
+
+internal val LocalFloatingBottomBarInset = compositionLocalOf { 0.dp }
 
 private val DarkColorScheme = darkColorScheme(primary = Purple80, secondary = PurpleGrey80, tertiary = Pink80)
 
@@ -61,6 +64,7 @@ object ThemeSettings {
     var keyColor by mutableIntStateOf(0)
     var paletteStyle by mutableStateOf(ThemePaletteStyle.TonalSpot)
     var colorSpec by mutableStateOf(ThemeColorSpec.SPEC_2025)
+    var bottomBarStyle by mutableStateOf(BottomBarStyle.STANDARD)
     var dynamicColor by mutableStateOf(true)
     var predictiveBack by mutableStateOf(true)
     var isThemeOverlayCovering by mutableStateOf(false)
@@ -71,6 +75,7 @@ object ThemeSettings {
         keyColor = RouteConfigProvider.getThemeKeyColor(context)
         paletteStyle = ThemePaletteStyle.fromName(RouteConfigProvider.getThemePaletteStyle(context))
         colorSpec = ThemeColorSpec.fromName(RouteConfigProvider.getThemeColorSpec(context))
+        bottomBarStyle = BottomBarStyle.fromName(RouteConfigProvider.getThemeBottomBarStyle(context))
         dynamicColor = keyColor == 0
         predictiveBack = RouteConfigProvider.isPredictiveBackEnabled(context)
     }

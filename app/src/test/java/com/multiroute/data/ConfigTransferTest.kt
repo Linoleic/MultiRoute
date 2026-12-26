@@ -157,6 +157,7 @@ class ConfigTransferTest {
             .put("keyColor", 0xFF009688.toInt())
             .put("paletteStyle", "Vibrant")
             .put("colorSpec", "SPEC_2021")
+            .put("bottomBarStyle", "floating_capsule")
             .put("predictiveBack", true).put("language", "en")).toString())!!
         val extSettings = extended.rulesSettings.getValue(ConfigTransfer.Section.APPEARANCE)
         assertEquals("dark", extSettings[RouteConfigProvider.KEY_THEME_MODE])
@@ -164,6 +165,15 @@ class ConfigTransferTest {
         assertEquals(0xFF009688.toInt(), extSettings[RouteConfigProvider.KEY_THEME_KEY_COLOR])
         assertEquals("Vibrant", extSettings[RouteConfigProvider.KEY_THEME_PALETTE_STYLE])
         assertEquals("SPEC_2021", extSettings[RouteConfigProvider.KEY_THEME_COLOR_SPEC])
+        assertEquals("floating_capsule", extSettings[RouteConfigProvider.KEY_THEME_BOTTOM_BAR_STYLE])
+
+        val expandingBar = ConfigTransfer.parse(document().put("appearance", JSONObject()
+            .put("themeMode", "dark").put("dynamicColor", true)
+            .put("bottomBarStyle", "floating_expanding").put("language", "zh-CN")).toString())!!
+        assertEquals(
+            "floating_expanding",
+            expandingBar.rulesSettings.getValue(ConfigTransfer.Section.APPEARANCE)[RouteConfigProvider.KEY_THEME_BOTTOM_BAR_STYLE]
+        )
 
         val explicitAmoled = ConfigTransfer.parse(document().put("appearance", JSONObject()
             .put("themeMode", "dark").put("amoled", true)
@@ -178,6 +188,9 @@ class ConfigTransferTest {
         assertNull(ConfigTransfer.parse(document().put("appearance", JSONObject()
             .put("themeMode", "dark").put("dynamicColor", true)
             .put("colorSpec", "SPEC_9999").put("language", "en")).toString()))
+        assertNull(ConfigTransfer.parse(document().put("appearance", JSONObject()
+            .put("themeMode", "dark").put("dynamicColor", true)
+            .put("bottomBarStyle", "bogus_bar").put("language", "en")).toString()))
     }
 
     @Test

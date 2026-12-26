@@ -162,7 +162,10 @@ fun ChannelsTab(
                         .fillMaxWidth()
                         .padding(horizontal = RoutingDimensions.contentPadding),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
-                    contentPadding = PaddingValues(top = 8.dp, bottom = 12.dp)
+                    contentPadding = PaddingValues(
+                        top = 8.dp,
+                        bottom = 12.dp + com.multiroute.theme.LocalFloatingBottomBarInset.current
+                    )
                 ) {
                     if (proxyProfile != null) {
                         item(key = "proxy-upstream") {

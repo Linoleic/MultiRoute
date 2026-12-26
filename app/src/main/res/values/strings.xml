@@ -10,6 +10,13 @@
     <string name="settings_theme_page_title">主题与配色</string>
     <string name="settings_theme_amoled_title">纯黑深色模式</string>
     <string name="settings_theme_amoled_desc">真黑背景并保留暗灰卡片层次</string>
+    <string name="settings_bottom_bar_style">底部导航栏</string>
+    <string name="settings_bottom_bar_standard">标准</string>
+    <string name="settings_bottom_bar_floating_capsule">悬浮胶囊</string>
+    <string name="settings_bottom_bar_floating_expanding">极简胶囊</string>
+    <string name="settings_bottom_bar_standard_desc">全宽贴底导航栏，带跟手滑动指示器与顶部分隔线</string>
+    <string name="settings_bottom_bar_floating_capsule_desc">悬浮圆角胶囊底栏，列表可从下方通透滚动</string>
+    <string name="settings_bottom_bar_floating_expanding_desc">紧凑悬浮胶囊，仅选中项横向展开标题文字</string>
     <string name="settings_theme_mode_system_short">跟随系统</string>
     <string name="settings_theme_colors_title">主题配色</string>
     <string name="settings_theme_dynamic_short">动态</string>
@@ -71,6 +78,11 @@
     <string name="tab_routing">分流规则</string>
     <string name="tab_channels">网络通道</string>
     <string name="tab_settings">设置</string>
+    <string name="tab_routing_short">分流</string>
+    <string name="tab_channels_short">通道</string>
+    <string name="tab_stats_short">统计</string>
+    <string name="tab_tools_short">工具</string>
+    <string name="tab_settings_short">设置</string>
     <string name="ui_search_hint">搜索应用或包名</string>
     <string name="filter_all">全部</string>
     <string name="filter_configured">配置</string>

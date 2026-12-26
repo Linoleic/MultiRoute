@@ -75,6 +75,20 @@ enum class ThemeColorSpec(
     }
 }
 
+enum class BottomBarStyle(val wireName: String) {
+    STANDARD("standard"),
+    FLOATING_CAPSULE("floating_capsule"),
+    FLOATING_EXPANDING("floating_expanding");
+
+    val isFloating: Boolean
+        get() = this != STANDARD
+
+    companion object {
+        fun fromName(raw: String?): BottomBarStyle =
+            entries.firstOrNull { it.wireName.equals(raw?.trim(), ignoreCase = true) } ?: STANDARD
+    }
+}
+
 @Immutable
 data class ColorButtonPalette(
     val surfaceContainer: Color,

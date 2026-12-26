@@ -162,7 +162,7 @@ internal fun ChannelsSubView(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(bottom = 20.dp),
+                .padding(bottom = 20.dp + com.multiroute.theme.LocalFloatingBottomBarInset.current),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (layoutSpec.isWide && dashboard.virtualChannels.isNotEmpty()) {
@@ -358,7 +358,7 @@ internal fun LiveTrafficChannelsView(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(bottom = 20.dp),
+            .padding(bottom = 20.dp + com.multiroute.theme.LocalFloatingBottomBarInset.current),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (layoutSpec.isWide && virtual.isNotEmpty()) {

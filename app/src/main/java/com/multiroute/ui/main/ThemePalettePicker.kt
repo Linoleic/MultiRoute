@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.multiroute.R
 import com.multiroute.data.RouteConfigProvider
+import com.multiroute.theme.BottomBarStyle
 import com.multiroute.theme.ColorButtonPalette
 import com.multiroute.theme.LocalTargetColorSchemeState
 import com.multiroute.theme.RoutingDimensions
@@ -354,6 +355,7 @@ internal fun ThemeSettingsContent() {
     val keyColor = ThemeSettings.keyColor
     val paletteStyle = ThemeSettings.paletteStyle
     val colorSpec = ThemeSettings.colorSpec
+    val bottomBarStyle = ThemeSettings.bottomBarStyle
     val isDark = when (themeMode) {
         "light" -> false
         "dark" -> true
@@ -468,6 +470,42 @@ internal fun ThemeSettingsContent() {
                         }
                     }
                 }
+            }
+        }
+
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = stringResource(R.string.settings_bottom_bar_style),
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = stringResource(bottomBarStyleDescRes(bottomBarStyle)),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                ExpressiveSegmentedRow(
+                    options = listOf(
+                        BottomBarStyle.STANDARD to stringResource(R.string.settings_bottom_bar_standard),
+                        BottomBarStyle.FLOATING_CAPSULE to stringResource(R.string.settings_bottom_bar_floating_capsule),
+                        BottomBarStyle.FLOATING_EXPANDING to stringResource(R.string.settings_bottom_bar_floating_expanding)
+                    ),
+                    selected = bottomBarStyle,
+                    onSelect = { next ->
+                        RouteConfigProvider.setThemeBottomBarStyle(ctx, next.wireName)
+                        ThemeSettings.bottomBarStyle = next
+                    }
+                )
             }
         }
 
@@ -659,6 +697,12 @@ internal fun ThemeSettingsOverlay(
             }
         }
     }
+}
+
+internal fun bottomBarStyleDescRes(style: BottomBarStyle): Int = when (style) {
+    BottomBarStyle.STANDARD -> R.string.settings_bottom_bar_standard_desc
+    BottomBarStyle.FLOATING_CAPSULE -> R.string.settings_bottom_bar_floating_capsule_desc
+    BottomBarStyle.FLOATING_EXPANDING -> R.string.settings_bottom_bar_floating_expanding_desc
 }
 
 internal fun paletteStyleLabelRes(style: ThemePaletteStyle): Int = when (style) {

@@ -108,8 +108,9 @@ private fun AppRulesContent(
     )
     val toggleShapes = ToggleButtonDefaults.shapesFor(ToggleButtonDefaults.MinHeight)
     val gridState = rememberLazyGridState()
+    val floatingBottomInset = com.multiroute.theme.LocalFloatingBottomBarInset.current
     val listBottomPadding by animateDpAsState(
-        targetValue = if (uiState.isSelectionMode) 96.dp else RoutingDimensions.contentPadding,
+        targetValue = (if (uiState.isSelectionMode) 96.dp else RoutingDimensions.contentPadding) + floatingBottomInset,
         animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
         label = "listBottomPadding"
     )
@@ -578,7 +579,12 @@ private fun AppRulesContent(
                 fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(horizontal = RoutingDimensions.contentPadding, vertical = 16.dp)
+                .padding(
+                    start = RoutingDimensions.contentPadding,
+                    end = RoutingDimensions.contentPadding,
+                    top = 16.dp,
+                    bottom = 16.dp + floatingBottomInset
+                )
         ) {
             val selectedCount = uiState.selectedRuleKeys.size
             val hasSelection = selectedCount > 0

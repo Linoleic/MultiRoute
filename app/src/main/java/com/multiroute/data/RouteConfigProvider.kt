@@ -88,6 +88,7 @@ class RouteConfigProvider : ContentProvider() {
         const val KEY_THEME_KEY_COLOR = "theme_key_color"
         const val KEY_THEME_PALETTE_STYLE = "theme_palette_style"
         const val KEY_THEME_COLOR_SPEC = "theme_color_spec"
+        const val KEY_THEME_BOTTOM_BAR_STYLE = "theme_bottom_bar_style"
         const val KEY_PREDICTIVE_BACK = "predictive_back_enabled"
         const val KEY_LANGUAGE = "language"
 
@@ -499,6 +500,17 @@ class RouteConfigProvider : ContentProvider() {
         fun setThemeColorSpec(context: Context, specName: String) {
             context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
                 .edit().putString(KEY_THEME_COLOR_SPEC, specName).apply()
+        }
+
+        fun getThemeBottomBarStyle(context: Context): String {
+            val sp = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            return sp.getString(KEY_THEME_BOTTOM_BAR_STYLE, com.multiroute.theme.BottomBarStyle.STANDARD.wireName)
+                ?: com.multiroute.theme.BottomBarStyle.STANDARD.wireName
+        }
+
+        fun setThemeBottomBarStyle(context: Context, styleWireName: String) {
+            context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                .edit().putString(KEY_THEME_BOTTOM_BAR_STYLE, styleWireName).apply()
         }
 
         /** Predictive back animations and edge-swipe previews (Android 13+); on by default. */

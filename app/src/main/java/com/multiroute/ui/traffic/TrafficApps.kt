@@ -423,7 +423,7 @@ internal fun AppsSubView(
                 columns = GridCells.Fixed(layoutSpec.gridColumns),
                 state = gridState,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(bottom = 16.dp),
+                contentPadding = PaddingValues(bottom = 16.dp + com.multiroute.theme.LocalFloatingBottomBarInset.current),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -460,7 +460,12 @@ internal fun AppsSubView(
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        top = 10.dp,
+                        end = 16.dp,
+                        bottom = 10.dp + com.multiroute.theme.LocalFloatingBottomBarInset.current
+                    )
                 ) {
                     item(key = "__apps_top_anchor__") {
                         Spacer(Modifier.height(0.dp))

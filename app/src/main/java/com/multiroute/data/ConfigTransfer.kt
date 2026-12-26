@@ -156,6 +156,7 @@ object ConfigTransfer {
             .put("keyColor", RouteConfigProvider.getThemeKeyColor(context))
             .put("paletteStyle", RouteConfigProvider.getThemePaletteStyle(context))
             .put("colorSpec", RouteConfigProvider.getThemeColorSpec(context))
+            .put("bottomBarStyle", RouteConfigProvider.getThemeBottomBarStyle(context))
             .put("predictiveBack", RouteConfigProvider.isPredictiveBackEnabled(context))
             .put("language", RouteConfigProvider.getLanguage(context)))
         val last = RouteConfigProvider.getLastSecondaryWifi(context)
@@ -335,6 +336,12 @@ object ConfigTransfer {
                         val validSpecs = com.multiroute.theme.ThemeColorSpec.entries.map { it.wireName }.toSet()
                         require(spec in validSpecs)
                         put(RouteConfigProvider.KEY_THEME_COLOR_SPEC, spec)
+                    }
+                    if (a.has("bottomBarStyle")) {
+                        val barStyle = a.string("bottomBarStyle")
+                        val validBars = com.multiroute.theme.BottomBarStyle.entries.map { it.wireName }.toSet()
+                        require(barStyle in validBars)
+                        put(RouteConfigProvider.KEY_THEME_BOTTOM_BAR_STYLE, barStyle)
                     }
                     if (a.has("predictiveBack")) {
                         put(RouteConfigProvider.KEY_PREDICTIVE_BACK, a.boolean("predictiveBack"))

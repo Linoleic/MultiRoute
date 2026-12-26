@@ -75,4 +75,16 @@ class ThemePaletteTest {
             assertTrue(palette.tertiaryContainer.alpha == 1f)
         }
     }
+
+    @Test
+    fun bottomBarStyleParsingAndFloatingFlag() {
+        assertEquals(BottomBarStyle.STANDARD, BottomBarStyle.fromName(null))
+        assertEquals(BottomBarStyle.STANDARD, BottomBarStyle.fromName("unknown"))
+        assertEquals(BottomBarStyle.STANDARD, BottomBarStyle.fromName("standard"))
+        assertEquals(BottomBarStyle.FLOATING_CAPSULE, BottomBarStyle.fromName(" floating_capsule "))
+        assertEquals(BottomBarStyle.FLOATING_EXPANDING, BottomBarStyle.fromName("FLOATING_EXPANDING"))
+        assertTrue(!BottomBarStyle.STANDARD.isFloating)
+        assertTrue(BottomBarStyle.FLOATING_CAPSULE.isFloating)
+        assertTrue(BottomBarStyle.FLOATING_EXPANDING.isFloating)
+    }
 }

@@ -296,12 +296,13 @@ internal fun OverviewSubView(
             modifier = Modifier.fillMaxSize(),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            val floatingInset = com.multiroute.theme.LocalFloatingBottomBarInset.current
             Column(
                 modifier = Modifier
                     .weight(1.18f)
                     .fillMaxHeight()
                     .verticalScroll(rememberScrollState())
-                    .padding(bottom = 20.dp),
+                    .padding(bottom = 20.dp + floatingInset),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 heroCard()
@@ -312,7 +313,7 @@ internal fun OverviewSubView(
                     .weight(1f)
                     .fillMaxHeight()
                     .verticalScroll(rememberScrollState())
-                    .padding(bottom = 20.dp)
+                    .padding(bottom = 20.dp + floatingInset)
             ) {
                 appsCard()
             }
@@ -322,7 +323,7 @@ internal fun OverviewSubView(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(bottom = 20.dp),
+                .padding(bottom = 20.dp + com.multiroute.theme.LocalFloatingBottomBarInset.current),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             heroCard()
@@ -744,12 +745,13 @@ internal fun LiveTrafficOverviewView(
                     .fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                val floatingInset = com.multiroute.theme.LocalFloatingBottomBarInset.current
                 Column(
                     modifier = Modifier
                         .weight(1.18f)
                         .fillMaxHeight()
                         .verticalScroll(rememberScrollState())
-                        .padding(bottom = 20.dp),
+                        .padding(bottom = 20.dp + floatingInset),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     liveHeroCard()
@@ -760,7 +762,7 @@ internal fun LiveTrafficOverviewView(
                         .weight(1f)
                         .fillMaxHeight()
                         .verticalScroll(rememberScrollState())
-                        .padding(bottom = 20.dp)
+                        .padding(bottom = 20.dp + floatingInset)
                 ) {
                     liveProcessesCard()
                 }
@@ -771,7 +773,7 @@ internal fun LiveTrafficOverviewView(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(bottom = 20.dp),
+                .padding(bottom = 20.dp + com.multiroute.theme.LocalFloatingBottomBarInset.current),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             escapeBanner()

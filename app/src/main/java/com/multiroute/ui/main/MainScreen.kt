@@ -33,6 +33,7 @@ import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -50,6 +51,8 @@ import com.multiroute.data.RuleTarget
 import com.multiroute.model.CHANNEL_DEFAULT
 import com.multiroute.model.NetworkChannel
 import com.multiroute.theme.AppMotion
+import com.multiroute.theme.BottomBarStyle
+import com.multiroute.theme.LocalFloatingBottomBarInset
 import com.multiroute.theme.RoutingDimensions
 import com.multiroute.theme.ThemeSettings
 import com.multiroute.util.ProxyGatewayFormat
@@ -175,6 +178,11 @@ fun MainScreen(
             else -> DestinationLayout.BottomBar
         }
         SideEffect { useDirectTabJump = navigation == DestinationLayout.StandardRail }
+        val bottomBarStyle = ThemeSettings.bottomBarStyle
+        val isFloatingBottomBar = navigation == DestinationLayout.BottomBar && bottomBarStyle.isFloating
+        val pagePositionProvider: () -> Float = {
+            (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 4f)
+        }
         Scaffold(
             modifier = modifier.fillMaxSize(),
             topBar = {
@@ -325,16 +333,51 @@ fun MainScreen(
                 )
             },
             bottomBar = {
-                if (navigation == DestinationLayout.BottomBar) {
-                    MainDestinationsHost(viewModel.selectedTab, viewModel::setSelectedTab, navigation)
+                if (navigation == DestinationLayout.BottomBar && !isFloatingBottomBar) {
+                    MainDestinationsHost(
+                        selectedTabFlow = viewModel.selectedTab,
+                        onSelect = viewModel::setSelectedTab,
+                        layout = navigation,
+                        bottomBarStyle = bottomBarStyle,
+                        pagePosition = pagePositionProvider
+                    )
                 }
             },
-            snackbarHost = { SnackbarHost(snackbarHostState) }
+            snackbarHost = {
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier.padding(
+                        bottom = if (isFloatingBottomBar) floatingBottomBarBaseHeight(bottomBarStyle) else 0.dp
+                    )
+                )
+            }
         ) { innerPadding ->
-            Row(Modifier.fillMaxSize().padding(innerPadding).consumeWindowInsets(innerPadding)) {
-                if (navigation != DestinationLayout.BottomBar) {
-                    MainDestinationsHost(viewModel.selectedTab, viewModel::setSelectedTab, navigation)
+            val layoutDirection = LocalLayoutDirection.current
+            val navBarBottom = innerPadding.calculateBottomPadding()
+            val floatingClearance = if (isFloatingBottomBar) {
+                floatingBottomBarBaseHeight(bottomBarStyle) + navBarBottom
+            } else 0.dp
+            Box(Modifier.fillMaxSize()) {
+                val contentPaddingModifier = if (isFloatingBottomBar) {
+                    Modifier.padding(
+                        top = innerPadding.calculateTopPadding(),
+                        start = innerPadding.calculateStartPadding(layoutDirection),
+                        end = innerPadding.calculateEndPadding(layoutDirection)
+                    )
+                } else {
+                    Modifier.padding(innerPadding).consumeWindowInsets(innerPadding)
                 }
+                CompositionLocalProvider(LocalFloatingBottomBarInset provides floatingClearance) {
+                    Row(Modifier.fillMaxSize().then(contentPaddingModifier)) {
+                        if (navigation != DestinationLayout.BottomBar) {
+                            MainDestinationsHost(
+                                selectedTabFlow = viewModel.selectedTab,
+                                onSelect = viewModel::setSelectedTab,
+                                layout = navigation,
+                                bottomBarStyle = bottomBarStyle,
+                                pagePosition = pagePositionProvider
+                            )
+                        }
                 BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxHeight()) {
                     val wideContent = maxWidth >= RoutingDimensions.dualPaneMinWidth
                     SideEffect { isWideContent = wideContent }
@@ -787,6 +830,18 @@ fun MainScreen(
                         }
                     }
                 }
+                }
+                }
+                if (isFloatingBottomBar) {
+                    MainDestinationsHost(
+                        selectedTabFlow = viewModel.selectedTab,
+                        onSelect = viewModel::setSelectedTab,
+                        layout = navigation,
+                        bottomBarStyle = bottomBarStyle,
+                        pagePosition = pagePositionProvider,
+                        modifier = Modifier.align(Alignment.BottomCenter)
+                    )
+                }
             }
         }
         val showToolOverlay = pagerState.currentPage == 3 && !isWideContent
@@ -1131,8 +1186,18 @@ private fun MainTabActionSlot(
 private fun MainDestinationsHost(
     selectedTabFlow: StateFlow<Int>,
     onSelect: (Int) -> Unit,
-    layout: DestinationLayout
+    layout: DestinationLayout,
+    bottomBarStyle: BottomBarStyle,
+    pagePosition: () -> Float,
+    modifier: Modifier = Modifier
 ) {
     val selectedTab by selectedTabFlow.collectAsStateWithLifecycle()
-    MainDestinations(selectedTab, onSelect, layout)
+    MainDestinations(
+        selected = selectedTab,
+        onSelect = onSelect,
+        layout = layout,
+        bottomBarStyle = bottomBarStyle,
+        pagePosition = pagePosition,
+        modifier = modifier
+    )
 }

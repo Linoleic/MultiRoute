@@ -75,22 +75,23 @@ internal enum class PreferencePage(
 
 internal enum class DestinationLayout { BottomBar, CompactRail, StandardRail }
 
-private data class MainDestination(
+internal data class MainDestination(
     @param:StringRes val label: Int,
+    @param:StringRes val shortLabel: Int,
     @param:DrawableRes val icon: Int,
     @param:DrawableRes val selectedIcon: Int
 )
 
-private val mainDestinations = listOf(
-    MainDestination(R.string.tab_routing, R.drawable.ic_symbol_grid_view, R.drawable.ic_symbol_grid_view_filled),
-    MainDestination(R.string.tab_channels, R.drawable.ic_symbol_router, R.drawable.ic_symbol_router_filled),
-    MainDestination(R.string.tab_stats, R.drawable.ic_symbol_bar_chart, R.drawable.ic_symbol_bar_chart),
-    MainDestination(R.string.tab_tools, R.drawable.ic_symbol_build, R.drawable.ic_symbol_build_filled),
-    MainDestination(R.string.tab_settings, R.drawable.ic_symbol_settings, R.drawable.ic_symbol_settings_filled)
+internal val mainDestinations = listOf(
+    MainDestination(R.string.tab_routing, R.string.tab_routing_short, R.drawable.ic_symbol_grid_view, R.drawable.ic_symbol_grid_view_filled),
+    MainDestination(R.string.tab_channels, R.string.tab_channels_short, R.drawable.ic_symbol_router, R.drawable.ic_symbol_router_filled),
+    MainDestination(R.string.tab_stats, R.string.tab_stats_short, R.drawable.ic_symbol_bar_chart, R.drawable.ic_symbol_bar_chart_filled),
+    MainDestination(R.string.tab_tools, R.string.tab_tools_short, R.drawable.ic_symbol_build, R.drawable.ic_symbol_build_filled),
+    MainDestination(R.string.tab_settings, R.string.tab_settings_short, R.drawable.ic_symbol_settings, R.drawable.ic_symbol_settings_filled)
 )
 
 @Composable
-private fun DestinationIcon(destination: MainDestination, selected: Boolean, description: String? = null) {
+internal fun DestinationIcon(destination: MainDestination, selected: Boolean, description: String? = null) {
     Icon(
         painter = painterResource(
             if (selected) destination.selectedIcon
@@ -102,7 +103,14 @@ private fun DestinationIcon(destination: MainDestination, selected: Boolean, des
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun MainDestinations(selected: Int, onSelect: (Int) -> Unit, layout: DestinationLayout) {
+internal fun MainDestinations(
+    selected: Int,
+    onSelect: (Int) -> Unit,
+    layout: DestinationLayout,
+    bottomBarStyle: com.multiroute.theme.BottomBarStyle = ThemeSettings.bottomBarStyle,
+    pagePosition: () -> Float = { selected.toFloat() },
+    modifier: Modifier = Modifier
+) {
     if (layout != DestinationLayout.BottomBar) {
         val compact = layout == DestinationLayout.CompactRail
         NavigationRail(
@@ -146,17 +154,13 @@ internal fun MainDestinations(selected: Int, onSelect: (Int) -> Unit, layout: De
                 }
             }
         }
-    } else ShortNavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
-        mainDestinations.forEachIndexed { index, destination ->
-            val current = selected == index
-            ShortNavigationBarItem(
-                selected = current,
-                onClick = { onSelect(index) },
-                icon = { DestinationIcon(destination, current) },
-                label = { Text(stringResource(destination.label)) }
-            )
-        }
-    }
+    } else MainBottomBar(
+        selected = selected,
+        onSelect = onSelect,
+        style = bottomBarStyle,
+        pagePosition = pagePosition,
+        modifier = modifier
+    )
 }
 
 /** A destination is shared by phone navigation and the tablet detail pane. */
@@ -433,7 +437,12 @@ private fun PreferenceOverview(
         LazyColumn(
             state = overviewScroll,
             modifier = listModifier,
-            contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 16.dp),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                top = 8.dp,
+                end = 16.dp,
+                bottom = 16.dp + com.multiroute.theme.LocalFloatingBottomBarInset.current
+            ),
             verticalArrangement = Arrangement.spacedBy(if (!dualPane && !tools) 12.dp else ListItemDefaults.SegmentedGap)
         ) {
             itemsIndexed(pages, key = { _, page -> page.name }) { _, page ->
