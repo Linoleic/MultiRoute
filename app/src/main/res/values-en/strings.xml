@@ -15,6 +15,8 @@
     <string name="settings_bottom_bar_floating_capsule">Floating</string>
     <string name="settings_bottom_bar_compact_title">Compact mode</string>
     <string name="settings_bottom_bar_compact_desc">Show label for the active tab only</string>
+    <string name="settings_bottom_bar_swipe_title">Swipe bar to switch tabs</string>
+    <string name="settings_bottom_bar_swipe_desc">Drag across the bottom bar and release to switch</string>
     <string name="settings_theme_mode_system_short">System</string>
     <string name="settings_theme_colors_title">Theme colors</string>
     <string name="settings_theme_dynamic_short">Dynamic</string>

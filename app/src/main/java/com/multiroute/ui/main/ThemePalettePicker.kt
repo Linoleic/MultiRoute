@@ -357,6 +357,7 @@ internal fun ThemeSettingsContent() {
     val paletteStyle = ThemeSettings.paletteStyle
     val colorSpec = ThemeSettings.colorSpec
     val bottomBarStyle = ThemeSettings.bottomBarStyle
+    val bottomBarSwipe = ThemeSettings.bottomBarSwipe
     var compactFloating by rememberSaveable {
         mutableStateOf(bottomBarStyle == BottomBarStyle.FLOATING_EXPANDING)
     }
@@ -559,6 +560,46 @@ internal fun ThemeSettingsContent() {
                                 }
                             )
                         }
+                    }
+                }
+
+                Column(
+                    modifier = Modifier.padding(top = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                val next = !bottomBarSwipe
+                                RouteConfigProvider.setThemeBottomBarSwipeEnabled(ctx, next)
+                                ThemeSettings.bottomBarSwipe = next
+                            }
+                            .padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = stringResource(R.string.settings_bottom_bar_swipe_title),
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = stringResource(R.string.settings_bottom_bar_swipe_desc),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = bottomBarSwipe,
+                            onCheckedChange = { next ->
+                                RouteConfigProvider.setThemeBottomBarSwipeEnabled(ctx, next)
+                                ThemeSettings.bottomBarSwipe = next
+                            }
+                        )
                     }
                 }
             }

@@ -179,6 +179,7 @@ fun MainScreen(
         }
         SideEffect { useDirectTabJump = navigation == DestinationLayout.StandardRail }
         val bottomBarStyle = ThemeSettings.bottomBarStyle
+        val bottomBarSwipeEnabled = ThemeSettings.bottomBarSwipe && !uiState.isSelectionMode
         val isFloatingBottomBar = navigation == DestinationLayout.BottomBar && bottomBarStyle.isFloating
         val pagePositionProvider: () -> Float = {
             (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 4f)
@@ -339,6 +340,7 @@ fun MainScreen(
                         onSelect = viewModel::setSelectedTab,
                         layout = navigation,
                         bottomBarStyle = bottomBarStyle,
+                        swipeEnabled = bottomBarSwipeEnabled,
                         pagePosition = pagePositionProvider
                     )
                 }
@@ -375,6 +377,7 @@ fun MainScreen(
                                 onSelect = viewModel::setSelectedTab,
                                 layout = navigation,
                                 bottomBarStyle = bottomBarStyle,
+                                swipeEnabled = bottomBarSwipeEnabled,
                                 pagePosition = pagePositionProvider
                             )
                         }
@@ -838,6 +841,7 @@ fun MainScreen(
                         onSelect = viewModel::setSelectedTab,
                         layout = navigation,
                         bottomBarStyle = bottomBarStyle,
+                        swipeEnabled = bottomBarSwipeEnabled,
                         pagePosition = pagePositionProvider,
                         modifier = Modifier.align(Alignment.BottomCenter)
                     )
@@ -1188,6 +1192,7 @@ private fun MainDestinationsHost(
     onSelect: (Int) -> Unit,
     layout: DestinationLayout,
     bottomBarStyle: BottomBarStyle,
+    swipeEnabled: Boolean,
     pagePosition: () -> Float,
     modifier: Modifier = Modifier
 ) {
@@ -1197,6 +1202,7 @@ private fun MainDestinationsHost(
         onSelect = onSelect,
         layout = layout,
         bottomBarStyle = bottomBarStyle,
+        swipeEnabled = swipeEnabled,
         pagePosition = pagePosition,
         modifier = modifier
     )

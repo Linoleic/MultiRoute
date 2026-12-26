@@ -169,11 +169,11 @@ class ConfigTransferTest {
 
         val expandingBar = ConfigTransfer.parse(document().put("appearance", JSONObject()
             .put("themeMode", "dark").put("dynamicColor", true)
-            .put("bottomBarStyle", "floating_expanding").put("language", "zh-CN")).toString())!!
-        assertEquals(
-            "floating_expanding",
-            expandingBar.rulesSettings.getValue(ConfigTransfer.Section.APPEARANCE)[RouteConfigProvider.KEY_THEME_BOTTOM_BAR_STYLE]
-        )
+            .put("bottomBarStyle", "floating_expanding")
+            .put("bottomBarSwipe", false).put("language", "zh-CN")).toString())!!
+        val expSettings = expandingBar.rulesSettings.getValue(ConfigTransfer.Section.APPEARANCE)
+        assertEquals("floating_expanding", expSettings[RouteConfigProvider.KEY_THEME_BOTTOM_BAR_STYLE])
+        assertEquals(false, expSettings[RouteConfigProvider.KEY_THEME_BOTTOM_BAR_SWIPE])
 
         val explicitAmoled = ConfigTransfer.parse(document().put("appearance", JSONObject()
             .put("themeMode", "dark").put("amoled", true)

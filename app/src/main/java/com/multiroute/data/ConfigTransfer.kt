@@ -157,6 +157,7 @@ object ConfigTransfer {
             .put("paletteStyle", RouteConfigProvider.getThemePaletteStyle(context))
             .put("colorSpec", RouteConfigProvider.getThemeColorSpec(context))
             .put("bottomBarStyle", RouteConfigProvider.getThemeBottomBarStyle(context))
+            .put("bottomBarSwipe", RouteConfigProvider.isThemeBottomBarSwipeEnabled(context))
             .put("predictiveBack", RouteConfigProvider.isPredictiveBackEnabled(context))
             .put("language", RouteConfigProvider.getLanguage(context)))
         val last = RouteConfigProvider.getLastSecondaryWifi(context)
@@ -342,6 +343,9 @@ object ConfigTransfer {
                         val validBars = com.multiroute.theme.BottomBarStyle.entries.map { it.wireName }.toSet()
                         require(barStyle in validBars)
                         put(RouteConfigProvider.KEY_THEME_BOTTOM_BAR_STYLE, barStyle)
+                    }
+                    if (a.has("bottomBarSwipe")) {
+                        put(RouteConfigProvider.KEY_THEME_BOTTOM_BAR_SWIPE, a.boolean("bottomBarSwipe"))
                     }
                     if (a.has("predictiveBack")) {
                         put(RouteConfigProvider.KEY_PREDICTIVE_BACK, a.boolean("predictiveBack"))

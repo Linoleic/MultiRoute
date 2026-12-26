@@ -87,4 +87,23 @@ class ThemePaletteTest {
         assertTrue(BottomBarStyle.FLOATING_CAPSULE.isFloating)
         assertTrue(BottomBarStyle.FLOATING_EXPANDING.isFloating)
     }
+
+    @Test
+    fun bottomBarDragMappingClampsAndMapsMidpoints() {
+        assertEquals(0, com.multiroute.ui.main.resolveBottomBarDragIndex(50f, 0f, 5))
+        assertEquals(0, com.multiroute.ui.main.resolveBottomBarDragIndex(50f, 500f, 1))
+        assertEquals(0, com.multiroute.ui.main.resolveBottomBarDragIndex(-20f, 500f, 5))
+        assertEquals(0, com.multiroute.ui.main.resolveBottomBarDragIndex(50f, 500f, 5))
+        assertEquals(1, com.multiroute.ui.main.resolveBottomBarDragIndex(100f, 500f, 5))
+        assertEquals(2, com.multiroute.ui.main.resolveBottomBarDragIndex(250f, 500f, 5))
+        assertEquals(4, com.multiroute.ui.main.resolveBottomBarDragIndex(499f, 500f, 5))
+        assertEquals(4, com.multiroute.ui.main.resolveBottomBarDragIndex(999f, 500f, 5))
+
+        assertEquals(0f, com.multiroute.ui.main.resolveBottomBarDragPosition(50f, 0f, 5), 0.001f)
+        assertEquals(0f, com.multiroute.ui.main.resolveBottomBarDragPosition(-10f, 500f, 5), 0.001f)
+        assertEquals(0f, com.multiroute.ui.main.resolveBottomBarDragPosition(50f, 500f, 5), 0.001f)
+        assertEquals(2f, com.multiroute.ui.main.resolveBottomBarDragPosition(250f, 500f, 5), 0.001f)
+        assertEquals(4f, com.multiroute.ui.main.resolveBottomBarDragPosition(450f, 500f, 5), 0.001f)
+        assertEquals(4f, com.multiroute.ui.main.resolveBottomBarDragPosition(999f, 500f, 5), 0.001f)
+    }
 }

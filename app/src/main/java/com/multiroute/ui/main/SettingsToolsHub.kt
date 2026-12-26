@@ -108,6 +108,7 @@ internal fun MainDestinations(
     onSelect: (Int) -> Unit,
     layout: DestinationLayout,
     bottomBarStyle: com.multiroute.theme.BottomBarStyle = ThemeSettings.bottomBarStyle,
+    swipeEnabled: Boolean = ThemeSettings.bottomBarSwipe,
     pagePosition: () -> Float = { selected.toFloat() },
     modifier: Modifier = Modifier
 ) {
@@ -158,6 +159,7 @@ internal fun MainDestinations(
         selected = selected,
         onSelect = onSelect,
         style = bottomBarStyle,
+        swipeEnabled = swipeEnabled,
         pagePosition = pagePosition,
         modifier = modifier
     )

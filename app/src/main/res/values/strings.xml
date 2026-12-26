@@ -15,6 +15,8 @@
     <string name="settings_bottom_bar_floating_capsule">悬浮胶囊</string>
     <string name="settings_bottom_bar_compact_title">极简模式</string>
     <string name="settings_bottom_bar_compact_desc">仅选中项显示标题</string>
+    <string name="settings_bottom_bar_swipe_title">滑动切换页面</string>
+    <string name="settings_bottom_bar_swipe_desc">在底栏左右拖动预览并松手切换</string>
     <string name="settings_theme_mode_system_short">跟随系统</string>
     <string name="settings_theme_colors_title">主题配色</string>
     <string name="settings_theme_dynamic_short">动态</string>

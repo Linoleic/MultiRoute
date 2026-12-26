@@ -65,6 +65,7 @@ object ThemeSettings {
     var paletteStyle by mutableStateOf(ThemePaletteStyle.TonalSpot)
     var colorSpec by mutableStateOf(ThemeColorSpec.SPEC_2025)
     var bottomBarStyle by mutableStateOf(BottomBarStyle.STANDARD)
+    var bottomBarSwipe by mutableStateOf(true)
     var dynamicColor by mutableStateOf(true)
     var predictiveBack by mutableStateOf(true)
     var isThemeOverlayCovering by mutableStateOf(false)
@@ -76,6 +77,7 @@ object ThemeSettings {
         paletteStyle = ThemePaletteStyle.fromName(RouteConfigProvider.getThemePaletteStyle(context))
         colorSpec = ThemeColorSpec.fromName(RouteConfigProvider.getThemeColorSpec(context))
         bottomBarStyle = BottomBarStyle.fromName(RouteConfigProvider.getThemeBottomBarStyle(context))
+        bottomBarSwipe = RouteConfigProvider.isThemeBottomBarSwipeEnabled(context)
         dynamicColor = keyColor == 0
         predictiveBack = RouteConfigProvider.isPredictiveBackEnabled(context)
     }

@@ -2,6 +2,7 @@ package com.multiroute.ui.main
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -12,6 +13,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,8 +40,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,6 +58,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -61,6 +69,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.multiroute.theme.BottomBarStyle
+import kotlinx.coroutines.launch
 
 internal fun floatingBottomBarBaseHeight(style: BottomBarStyle): Dp = when (style) {
     BottomBarStyle.FLOATING_CAPSULE -> 84.dp
@@ -68,11 +77,24 @@ internal fun floatingBottomBarBaseHeight(style: BottomBarStyle): Dp = when (styl
     BottomBarStyle.STANDARD -> 0.dp
 }
 
+internal fun resolveBottomBarDragIndex(x: Float, width: Float, count: Int): Int {
+    if (count <= 1 || width <= 0f) return 0
+    val slotWidth = width / count
+    return (x / slotWidth).toInt().coerceIn(0, count - 1)
+}
+
+internal fun resolveBottomBarDragPosition(x: Float, width: Float, count: Int): Float {
+    if (count <= 1 || width <= 0f) return 0f
+    val slotWidth = width / count
+    return (x / slotWidth - 0.5f).coerceIn(0f, (count - 1).toFloat())
+}
+
 @Composable
 internal fun MainBottomBar(
     selected: Int,
     onSelect: (Int) -> Unit,
     style: BottomBarStyle,
+    swipeEnabled: Boolean = true,
     pagePosition: () -> Float,
     modifier: Modifier = Modifier,
 ) {
@@ -80,18 +102,21 @@ internal fun MainBottomBar(
         BottomBarStyle.STANDARD -> StandardBottomBar(
             selected = selected,
             onSelect = onSelect,
+            swipeEnabled = swipeEnabled,
             pagePosition = pagePosition,
             modifier = modifier
         )
         BottomBarStyle.FLOATING_CAPSULE -> FloatingCapsuleBottomBar(
             selected = selected,
             onSelect = onSelect,
+            swipeEnabled = swipeEnabled,
             pagePosition = pagePosition,
             modifier = modifier
         )
         BottomBarStyle.FLOATING_EXPANDING -> FloatingExpandingBottomBar(
             selected = selected,
             onSelect = onSelect,
+            swipeEnabled = swipeEnabled,
             modifier = modifier
         )
     }
@@ -101,12 +126,82 @@ internal fun MainBottomBar(
 private fun StandardBottomBar(
     selected: Int,
     onSelect: (Int) -> Unit,
+    swipeEnabled: Boolean,
     pagePosition: () -> Float,
     modifier: Modifier = Modifier,
 ) {
     val haptic = LocalHapticFeedback.current
     val pillColor = MaterialTheme.colorScheme.secondaryContainer
+    val count = mainDestinations.size
     val maxIndex = (mainDestinations.lastIndex).toFloat()
+    val dragPosAnim = remember { Animatable(selected.toFloat()) }
+    var useDragPosition by remember { mutableStateOf(false) }
+    var dragPreviewTab by remember { mutableStateOf<Int?>(null) }
+    val latestSelected by rememberUpdatedState(selected)
+    val latestOnSelect by rememberUpdatedState(onSelect)
+    val scope = rememberCoroutineScope()
+    val settleSpring = remember {
+        spring<Float>(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        )
+    }
+
+    LaunchedEffect(swipeEnabled) {
+        if (!swipeEnabled) {
+            dragPreviewTab = null
+            useDragPosition = false
+        }
+    }
+
+    val dragModifier = if (swipeEnabled) {
+        Modifier.pointerInput(swipeEnabled) {
+            detectHorizontalDragGestures(
+                onDragStart = { offset ->
+                    val width = size.width.toFloat()
+                    val pos = resolveBottomBarDragPosition(offset.x, width, count)
+                    val idx = resolveBottomBarDragIndex(offset.x, width, count)
+                    useDragPosition = true
+                    dragPreviewTab = idx
+                    scope.launch { dragPosAnim.snapTo(pos) }
+                    if (idx != latestSelected) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                },
+                onHorizontalDrag = { change, _ ->
+                    change.consume()
+                    val width = size.width.toFloat()
+                    val pos = resolveBottomBarDragPosition(change.position.x, width, count)
+                    val idx = resolveBottomBarDragIndex(change.position.x, width, count)
+                    scope.launch { dragPosAnim.snapTo(pos) }
+                    if (idx != dragPreviewTab) {
+                        dragPreviewTab = idx
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                },
+                onDragEnd = {
+                    val target = dragPreviewTab ?: latestSelected
+                    dragPreviewTab = null
+                    if (target != latestSelected) {
+                        latestOnSelect(target)
+                    }
+                    scope.launch {
+                        dragPosAnim.animateTo(target.toFloat(), animationSpec = settleSpring)
+                        useDragPosition = false
+                    }
+                },
+                onDragCancel = {
+                    dragPreviewTab = null
+                    scope.launch {
+                        dragPosAnim.animateTo(latestSelected.toFloat(), animationSpec = settleSpring)
+                        useDragPosition = false
+                    }
+                }
+            )
+        }
+    } else Modifier
+
+    val visualSelected = dragPreviewTab ?: selected
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -122,11 +217,11 @@ private fun StandardBottomBar(
                     .fillMaxWidth()
                     .height(68.dp)
                     .selectableGroup()
+                    .then(dragModifier)
                     .drawBehind {
-                        val count = mainDestinations.size
                         if (count == 0) return@drawBehind
                         val slotWidth = size.width / count
-                        val pos = pagePosition().coerceIn(0f, maxIndex)
+                        val pos = if (useDragPosition) dragPosAnim.value else pagePosition().coerceIn(0f, maxIndex)
                         val pillWidth = 56.dp.toPx().coerceAtMost(slotWidth - 8.dp.toPx())
                         val pillHeight = 30.dp.toPx()
                         val pillLeft = (pos + 0.5f) * slotWidth - pillWidth / 2f
@@ -140,7 +235,7 @@ private fun StandardBottomBar(
                     }
             ) {
                 mainDestinations.forEachIndexed { index, destination ->
-                    val isSelected = selected == index
+                    val isSelected = visualSelected == index
                     val contentColor by animateColorAsState(
                         targetValue = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer
                         else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -167,12 +262,14 @@ private fun StandardBottomBar(
                             .weight(1f)
                             .fillMaxHeight()
                             .selectable(
-                                selected = isSelected,
+                                selected = selected == index,
                                 interactionSource = interactionSource,
                                 indication = null,
                                 role = Role.Tab,
                                 onClick = {
-                                    if (!isSelected) {
+                                    useDragPosition = false
+                                    dragPreviewTab = null
+                                    if (selected != index) {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     }
                                     onSelect(index)
@@ -239,12 +336,82 @@ private fun FloatingCapsuleScrim() {
 private fun FloatingCapsuleBottomBar(
     selected: Int,
     onSelect: (Int) -> Unit,
+    swipeEnabled: Boolean,
     pagePosition: () -> Float,
     modifier: Modifier = Modifier,
 ) {
     val haptic = LocalHapticFeedback.current
     val pillColor = MaterialTheme.colorScheme.secondaryContainer
+    val count = mainDestinations.size
     val maxIndex = (mainDestinations.lastIndex).toFloat()
+    val dragPosAnim = remember { Animatable(selected.toFloat()) }
+    var useDragPosition by remember { mutableStateOf(false) }
+    var dragPreviewTab by remember { mutableStateOf<Int?>(null) }
+    val latestSelected by rememberUpdatedState(selected)
+    val latestOnSelect by rememberUpdatedState(onSelect)
+    val scope = rememberCoroutineScope()
+    val settleSpring = remember {
+        spring<Float>(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        )
+    }
+
+    LaunchedEffect(swipeEnabled) {
+        if (!swipeEnabled) {
+            dragPreviewTab = null
+            useDragPosition = false
+        }
+    }
+
+    val dragModifier = if (swipeEnabled) {
+        Modifier.pointerInput(swipeEnabled) {
+            detectHorizontalDragGestures(
+                onDragStart = { offset ->
+                    val width = size.width.toFloat()
+                    val pos = resolveBottomBarDragPosition(offset.x, width, count)
+                    val idx = resolveBottomBarDragIndex(offset.x, width, count)
+                    useDragPosition = true
+                    dragPreviewTab = idx
+                    scope.launch { dragPosAnim.snapTo(pos) }
+                    if (idx != latestSelected) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                },
+                onHorizontalDrag = { change, _ ->
+                    change.consume()
+                    val width = size.width.toFloat()
+                    val pos = resolveBottomBarDragPosition(change.position.x, width, count)
+                    val idx = resolveBottomBarDragIndex(change.position.x, width, count)
+                    scope.launch { dragPosAnim.snapTo(pos) }
+                    if (idx != dragPreviewTab) {
+                        dragPreviewTab = idx
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                },
+                onDragEnd = {
+                    val target = dragPreviewTab ?: latestSelected
+                    dragPreviewTab = null
+                    if (target != latestSelected) {
+                        latestOnSelect(target)
+                    }
+                    scope.launch {
+                        dragPosAnim.animateTo(target.toFloat(), animationSpec = settleSpring)
+                        useDragPosition = false
+                    }
+                },
+                onDragCancel = {
+                    dragPreviewTab = null
+                    scope.launch {
+                        dragPosAnim.animateTo(latestSelected.toFloat(), animationSpec = settleSpring)
+                        useDragPosition = false
+                    }
+                }
+            )
+        }
+    } else Modifier
+
+    val visualSelected = dragPreviewTab ?: selected
 
     Box(
         modifier = modifier.fillMaxWidth(),
@@ -268,11 +435,11 @@ private fun FloatingCapsuleBottomBar(
                     .height(64.dp)
                     .padding(horizontal = 6.dp)
                     .selectableGroup()
+                    .then(dragModifier)
                     .drawBehind {
-                        val count = mainDestinations.size
                         if (count == 0) return@drawBehind
                         val slotWidth = size.width / count
-                        val pos = pagePosition().coerceIn(0f, maxIndex)
+                        val pos = if (useDragPosition) dragPosAnim.value else pagePosition().coerceIn(0f, maxIndex)
                         val pillInsetY = 6.dp.toPx()
                         val pillHeight = size.height - pillInsetY * 2f
                         val pillWidth = (slotWidth - 4.dp.toPx()).coerceAtLeast(pillHeight)
@@ -287,7 +454,7 @@ private fun FloatingCapsuleBottomBar(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 mainDestinations.forEachIndexed { index, destination ->
-                    val isSelected = selected == index
+                    val isSelected = visualSelected == index
                     val contentColor by animateColorAsState(
                         targetValue = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer
                         else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -309,12 +476,14 @@ private fun FloatingCapsuleBottomBar(
                             .fillMaxHeight()
                             .clip(CircleShape)
                             .selectable(
-                                selected = isSelected,
+                                selected = selected == index,
                                 interactionSource = interactionSource,
                                 indication = null,
                                 role = Role.Tab,
                                 onClick = {
-                                    if (!isSelected) {
+                                    useDragPosition = false
+                                    dragPreviewTab = null
+                                    if (selected != index) {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     }
                                     onSelect(index)
@@ -360,9 +529,14 @@ private fun FloatingCapsuleBottomBar(
 private fun FloatingExpandingBottomBar(
     selected: Int,
     onSelect: (Int) -> Unit,
+    swipeEnabled: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val haptic = LocalHapticFeedback.current
+    val count = mainDestinations.size
+    var dragPreviewTab by remember { mutableStateOf<Int?>(null) }
+    val latestSelected by rememberUpdatedState(selected)
+    val latestOnSelect by rememberUpdatedState(onSelect)
     val sizeSpring = remember {
         spring<androidx.compose.ui.unit.IntSize>(
             dampingRatio = Spring.DampingRatioNoBouncy,
@@ -375,6 +549,46 @@ private fun FloatingExpandingBottomBar(
             stiffness = Spring.StiffnessMediumLow
         )
     }
+
+    LaunchedEffect(swipeEnabled) {
+        if (!swipeEnabled) {
+            dragPreviewTab = null
+        }
+    }
+
+    val dragModifier = if (swipeEnabled) {
+        Modifier.pointerInput(swipeEnabled) {
+            detectHorizontalDragGestures(
+                onDragStart = { offset ->
+                    val idx = resolveBottomBarDragIndex(offset.x, size.width.toFloat(), count)
+                    dragPreviewTab = idx
+                    if (idx != latestSelected) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                },
+                onHorizontalDrag = { change, _ ->
+                    change.consume()
+                    val idx = resolveBottomBarDragIndex(change.position.x, size.width.toFloat(), count)
+                    if (idx != dragPreviewTab) {
+                        dragPreviewTab = idx
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                },
+                onDragEnd = {
+                    val target = dragPreviewTab ?: latestSelected
+                    dragPreviewTab = null
+                    if (target != latestSelected) {
+                        latestOnSelect(target)
+                    }
+                },
+                onDragCancel = {
+                    dragPreviewTab = null
+                }
+            )
+        }
+    } else Modifier
+
+    val visualSelected = dragPreviewTab ?: selected
 
     Box(
         modifier = modifier.fillMaxWidth(),
@@ -394,12 +608,13 @@ private fun FloatingExpandingBottomBar(
                 modifier = Modifier
                     .height(58.dp)
                     .padding(horizontal = 6.dp)
-                    .selectableGroup(),
+                    .selectableGroup()
+                    .then(dragModifier),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 mainDestinations.forEachIndexed { index, destination ->
-                    val isSelected = selected == index
+                    val isSelected = visualSelected == index
                     val containerColor by animateColorAsState(
                         targetValue = if (isSelected) MaterialTheme.colorScheme.secondaryContainer
                         else Color.Transparent,
@@ -426,12 +641,13 @@ private fun FloatingExpandingBottomBar(
                             .height(46.dp)
                             .clip(CircleShape)
                             .selectable(
-                                selected = isSelected,
+                                selected = selected == index,
                                 interactionSource = interactionSource,
                                 indication = null,
                                 role = Role.Tab,
                                 onClick = {
-                                    if (!isSelected) {
+                                    dragPreviewTab = null
+                                    if (selected != index) {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     }
                                     onSelect(index)
