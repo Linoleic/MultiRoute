@@ -398,6 +398,11 @@
     <string name="topology_vpn_coverage_unknown">VPN 对此组应用的接管范围待确认</string>
     <string name="topology_vpn_gateway_supported">支持 VPN 网关导出</string>
     <string name="topology_offline">离线</string>
+    <string name="topology_blocked_title">已阻断</string>
+    <string name="topology_blocked_subtitle">内核断网 · %1$d 个应用</string>
+    <string name="topology_edge_blocked">已阻断</string>
+    <string name="topology_legend_blocked">已阻断</string>
+    <string name="topology_action_blocked_apps">查看已阻断应用</string>
     <string name="vpn_saved_target_label">VPN · %1$s</string>
     <string name="topology_default_badge">默认</string>
     <string name="topology_wifi_title">Wi-Fi</string>

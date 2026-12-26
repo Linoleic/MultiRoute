@@ -585,6 +585,17 @@ fun ChannelsTab(
                                     viewModel.openTopologyApps(FILTER_PROXY_EGRESS)
                                 })
                                 is TopologyNode.Offline -> emptyList()
+                                is TopologyNode.Blocked -> listOf(
+                                    TopologyShortcut(R.string.topology_action_blocked_apps) {
+                                        val filterTarget = activeNode.targets.singleOrNull()
+                                            ?: if (com.multiroute.model.CHANNEL_BLOCK in activeNode.targets) {
+                                                com.multiroute.model.CHANNEL_BLOCK
+                                            } else {
+                                                "configured"
+                                            }
+                                        viewModel.openTopologyApps(filterTarget)
+                                    }
+                                )
                             }
                             TopologyActionBar(
                                 node = activeNode,

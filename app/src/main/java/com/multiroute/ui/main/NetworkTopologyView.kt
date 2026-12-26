@@ -151,6 +151,7 @@ private data class TopologyPalette(
     val solid: Color,
     val cidr: Color,
     val warning: Color,
+    val blocked: Color,
     val dashed: Color,
     val healthGood: Color,
     val healthFair: Color,
@@ -162,6 +163,7 @@ private data class TopologyPalette(
         TopologyEdgeStyle.SOLID -> solid
         TopologyEdgeStyle.CIDR_PASSTHROUGH -> cidr
         TopologyEdgeStyle.WARNING -> warning
+        TopologyEdgeStyle.BLOCKED -> blocked
         TopologyEdgeStyle.DASHED -> dashed
     }
 }
@@ -175,6 +177,7 @@ private fun rememberTopologyPalette(): TopologyPalette {
             solid = scheme.primary,
             cidr = if (isDark) Color(0xFF26C6DA) else Color(0xFF00838F),
             warning = if (isDark) Color(0xFFFFB74D) else Color(0xFFEF6C00),
+            blocked = scheme.error,
             dashed = scheme.outline,
             healthGood = if (isDark) Color(0xFF66BB6A) else Color(0xFF2E7D32),
             healthFair = if (isDark) Color(0xFFFFB74D) else Color(0xFFEF6C00),
@@ -895,6 +898,7 @@ private fun TopologyGraph(
                 val lineWidth = (baseWidthDp + (2.6f - baseWidthDp).coerceAtLeast(0f) * focusProgress).dp
                 val pathEffect = when (edge.style) {
                     TopologyEdgeStyle.DASHED -> PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx()))
+                    TopologyEdgeStyle.BLOCKED -> PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx()))
                     TopologyEdgeStyle.CIDR_PASSTHROUGH -> PathEffect.dashPathEffect(
                         floatArrayOf(8.dp.toPx(), 4.dp.toPx(), 2.dp.toPx(), 4.dp.toPx())
                     )
@@ -1182,6 +1186,7 @@ private fun resolveEdgeLabel(edge: TopologyEdge): String = when (edge.reason) {
     TopologyEdgeReason.PROXY_SELECTED -> stringResource(R.string.topology_edge_proxy_outbound)
     TopologyEdgeReason.PROXY_DRAFT -> stringResource(R.string.topology_edge_draft)
     TopologyEdgeReason.OFFLINE -> stringResource(R.string.topology_edge_offline)
+    TopologyEdgeReason.BLOCKED -> stringResource(R.string.topology_edge_blocked)
 }
 
 private class TopologyAnchors {
@@ -1231,6 +1236,7 @@ private fun TopologyNodeCard(
     modifier: Modifier = Modifier
 ) {
     val offline = node is TopologyNode.Offline
+    val blocked = node is TopologyNode.Blocked
     val title = topologyCardTitle(node)
     val iface = when (node) {
         is TopologyNode.Physical -> node.channel.interfaceName
@@ -1258,6 +1264,7 @@ private fun TopologyNodeCard(
         (node is TopologyNode.Physical && node.activeFailoverTarget != null) ||
         (node is TopologyNode.Vpn && node.cidrInfo.status == TopologyCidrStatus.GLOBAL_PAUSED)
     val container = when {
+        blocked -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.78f)
         offline -> MaterialTheme.colorScheme.surfaceContainerLow
         warning -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.48f)
         node is TopologyNode.Physical && node.channel.isDefault -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.58f)
@@ -1265,7 +1272,9 @@ private fun TopologyNodeCard(
         else -> MaterialTheme.colorScheme.surfaceContainerLow
     }
     val border = when {
+        selected && blocked -> MaterialTheme.colorScheme.error
         selected -> MaterialTheme.colorScheme.primary
+        blocked -> MaterialTheme.colorScheme.error.copy(alpha = 0.8f)
         active -> MaterialTheme.colorScheme.secondary
         offline -> MaterialTheme.colorScheme.outlineVariant
         warning -> palette.warning.copy(alpha = 0.78f)
@@ -1317,6 +1326,7 @@ private fun TopologyNodeCard(
                     painter = painterResource(nodeIcon(node)),
                     contentDescription = null,
                     tint = when {
+                        blocked -> MaterialTheme.colorScheme.error
                         offline -> MaterialTheme.colorScheme.onSurfaceVariant
                         warning -> palette.warning
                         node is TopologyNode.Vpn && node.cidrInfo.status == TopologyCidrStatus.ACTIVE -> palette.cidr
@@ -1593,6 +1603,7 @@ internal fun topologyNodeTitle(node: TopologyNode): String = when (node) {
     is TopologyNode.ProxyApps -> pluralStringResource(R.plurals.topology_proxy_apps_count, node.appCount, node.appCount)
     is TopologyNode.Physical -> topologyChannelTitle(node.channel)
     is TopologyNode.Offline -> NetworkUtils.savedTargetLabel(LocalContext.current, node.target)
+    is TopologyNode.Blocked -> stringResource(R.string.topology_blocked_title)
 }
 
 @Composable
@@ -1602,9 +1613,17 @@ private fun nodeSubtitle(node: TopologyNode, title: String): String? = when (nod
         node.vpnCoverageUnknown -> stringResource(R.string.topology_vpn_coverage_unknown)
         else -> null
     }
-    is TopologyNode.RoutedApps -> node.channel?.let {
-        topologyChannelTitle(it)
-    } ?: stringResource(R.string.ui_channel_offline_short, NetworkUtils.savedTargetLabel(LocalContext.current, node.target))
+    is TopologyNode.RoutedApps -> when {
+        com.multiroute.model.PolicyTargets.isBlock(node.target) ->
+            stringResource(R.string.policy_block_internet)
+        com.multiroute.model.PolicyTargets.isWifiOnly(node.target) ->
+            node.channel?.let { topologyChannelTitle(it) } ?: stringResource(R.string.policy_wifi_only_blocked_short)
+        com.multiroute.model.PolicyTargets.isVpnOnly(node.target) ->
+            node.channel?.let { topologyChannelTitle(it) } ?: stringResource(R.string.policy_vpn_only_blocked_short)
+        else -> node.channel?.let {
+            topologyChannelTitle(it)
+        } ?: stringResource(R.string.ui_channel_offline_short, NetworkUtils.savedTargetLabel(LocalContext.current, node.target))
+    }
     is TopologyNode.Hotspot -> node.iface ?: stringResource(R.string.topology_hotspot_channel_unavailable)
     is TopologyNode.Vpn -> buildList {
         val hasOwnerTitle = compactVpnOwnerName(node.ownerName) != null ||
@@ -1617,6 +1636,7 @@ private fun nodeSubtitle(node: TopologyNode, title: String): String? = when (nod
     is TopologyNode.ProxyApps -> stringResource(R.string.topology_proxy_draft_pending)
     is TopologyNode.Physical -> node.channel.interfaceName.takeUnless { it == title }
     is TopologyNode.Offline -> stringResource(R.string.topology_offline)
+    is TopologyNode.Blocked -> stringResource(R.string.topology_blocked_subtitle, node.appCount)
 }
 
 @Composable
@@ -1648,6 +1668,7 @@ private fun TopologyLegend(
         Triple(TopologyEdgeStyle.SOLID, palette.solid, R.string.topology_legend_solid),
         Triple(TopologyEdgeStyle.CIDR_PASSTHROUGH, palette.cidr, R.string.topology_legend_cidr),
         Triple(TopologyEdgeStyle.WARNING, palette.warning, R.string.topology_legend_alert),
+        Triple(TopologyEdgeStyle.BLOCKED, palette.blocked, R.string.topology_legend_blocked),
         Triple(TopologyEdgeStyle.DASHED, palette.dashed, R.string.topology_legend_dashed)
     )
     val visibleEntries = allEntries.filter { it.first in presentStyles }
@@ -1670,7 +1691,7 @@ private fun TopologyLegend(
                     LegendEntry(
                         color = color,
                         label = label,
-                        dashed = style == TopologyEdgeStyle.DASHED,
+                        dashed = style == TopologyEdgeStyle.DASHED || style == TopologyEdgeStyle.BLOCKED,
                         dotDash = style == TopologyEdgeStyle.CIDR_PASSTHROUGH
                     )
                 }
@@ -1695,7 +1716,7 @@ private fun TopologyLegend(
                         LegendEntry(
                             color = color,
                             label = label,
-                            dashed = style == TopologyEdgeStyle.DASHED,
+                            dashed = style == TopologyEdgeStyle.DASHED || style == TopologyEdgeStyle.BLOCKED,
                             dotDash = style == TopologyEdgeStyle.CIDR_PASSTHROUGH
                         )
                     },
@@ -1734,6 +1755,7 @@ private fun nodeIcon(node: TopologyNode): Int = when (node) {
     is TopologyNode.ProxyGateway -> R.drawable.ic_symbol_dns
     is TopologyNode.Physical -> transportIcon(node.channel)
     is TopologyNode.Offline -> R.drawable.ic_symbol_cloud_off
+    is TopologyNode.Blocked -> R.drawable.ic_symbol_block
 }
 
 private fun transportIcon(channel: NetworkChannel): Int = when (channel.transportType.lowercase()) {

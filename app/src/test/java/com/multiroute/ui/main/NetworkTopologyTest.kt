@@ -963,6 +963,69 @@ class NetworkTopologyTest {
         )
     }
 
+    @Test
+    fun blockPolicyRoutesToDedicatedBlockedSinkNode() {
+        val graph = topology(
+            channels = listOf(wifi),
+            apps = listOf(app(1, com.multiroute.model.CHANNEL_BLOCK), app(2, com.multiroute.model.CHANNEL_BLOCK))
+        )
+        val blockedNode = graph.egresses.filterIsInstance<TopologyNode.Blocked>().single()
+        assertEquals(2, blockedNode.appCount)
+        assertEquals(setOf(com.multiroute.model.CHANNEL_BLOCK), blockedNode.targets)
+        assertTrue(graph.egresses.none { it is TopologyNode.Offline })
+        val routed = graph.sources.filterIsInstance<TopologyNode.RoutedApps>().single()
+        val edge = graph.edgeFrom(routed)
+        assertEquals(blockedNode.id, edge.to)
+        assertEquals(TopologyEdgeStyle.BLOCKED, edge.style)
+        assertEquals(TopologyEdgeReason.BLOCKED, edge.reason)
+    }
+
+    @Test
+    fun vpnOnlyAndWifiOnlyPoliciesMapToActiveRelayOrBlockedSink() {
+        val vpnChannel = channel("tun0").copy(id = "vpn:com.follow.clash", isVpn = true, isDefault = true)
+        val withVpn = topology(
+            channels = listOf(wifi, vpnChannel),
+            apps = listOf(app(1, com.multiroute.model.CHANNEL_VPN_ONLY))
+        )
+        val vpnNode = withVpn.relays.filterIsInstance<TopologyNode.Vpn>().single()
+        assertEquals(vpnNode.id, withVpn.edgeFrom(withVpn.sources.single()).to)
+        assertTrue(withVpn.egresses.none { it is TopologyNode.Blocked })
+
+        val withoutVpn = topology(
+            channels = listOf(wifi),
+            apps = listOf(app(1, com.multiroute.model.CHANNEL_VPN_ONLY))
+        )
+        val blockedNoVpn = withoutVpn.egresses.filterIsInstance<TopologyNode.Blocked>().single()
+        assertEquals(1, blockedNoVpn.appCount)
+        assertEquals(blockedNoVpn.id, withoutVpn.edgeFrom(withoutVpn.sources.single()).to)
+
+        val withoutWifi = topology(
+            channels = listOf(cellular),
+            apps = listOf(app(2, com.multiroute.model.CHANNEL_WIFI_ONLY))
+        )
+        val blockedNoWifi = withoutWifi.egresses.filterIsInstance<TopologyNode.Blocked>().single()
+        assertEquals(1, blockedNoWifi.appCount)
+        assertEquals(blockedNoWifi.id, withoutWifi.edgeFrom(withoutWifi.sources.single()).to)
+    }
+
+    @Test
+    fun offlineChannelWithBlockFailoverRoutesToBlockedSink() {
+        val graph = buildNetworkTopology(
+            channels = listOf(wifi),
+            apps = listOf(app(1, "rmnet_data9")),
+            vpnUpstreams = emptyMap(),
+            hotspotStatus = DualWifiStatus(),
+            proxyState = ProxyUpstreamUiState(),
+            transparentProxy = null,
+            supportedAndroidVpn = null,
+            activeFailovers = mapOf("rmnet_data9" to com.multiroute.util.ChannelFailoverResolver.BACKUP_BLOCK_OFFLINE)
+        )
+        val blocked = graph.egresses.filterIsInstance<TopologyNode.Blocked>().single()
+        assertEquals(1, blocked.appCount)
+        assertEquals(setOf("rmnet_data9"), blocked.targets)
+        assertEquals(blocked.id, graph.edgeFrom(graph.sources.single()).to)
+    }
+
     private fun channel(iface: String) = NetworkChannel(iface, iface, "WLAN", iface, ipAddress = null)
 
     private fun app(index: Int, target: String = CHANNEL_DEFAULT) = AppItem(

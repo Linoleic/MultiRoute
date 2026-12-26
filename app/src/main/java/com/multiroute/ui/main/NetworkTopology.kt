@@ -5,6 +5,7 @@ import com.multiroute.model.AppItem
 import com.multiroute.model.CHANNEL_DEFAULT
 import com.multiroute.model.NetworkChannel
 import com.multiroute.model.ScenarioObservation
+import com.multiroute.util.ChannelFailoverResolver
 import com.multiroute.util.ScenarioEngine
 import com.multiroute.util.TransparentProxyDiagnostics
 import com.multiroute.util.VpnIntranetPassthroughPolicy
@@ -184,15 +185,19 @@ internal sealed interface TopologyNode {
     data class Offline(val target: String) : TopologyNode {
         override val id = "offline:$target"
     }
+
+    data class Blocked(val appCount: Int, val targets: Set<String> = emptySet()) : TopologyNode {
+        override val id = "sink:blocked"
+    }
 }
 
 internal data class VpnUpstreamSnapshot(val configuredTarget: String?, val ownerName: String?)
 
-internal enum class TopologyEdgeStyle { SOLID, DASHED, WARNING, CIDR_PASSTHROUGH }
+internal enum class TopologyEdgeStyle { SOLID, DASHED, WARNING, CIDR_PASSTHROUGH, BLOCKED }
 
 internal enum class TopologyEdgeReason {
     SYSTEM_DEFAULT, VPN_DEFAULT, APP_RULE, CIDR_PASSTHROUGH, HOTSPOT_CIDR_PASSTHROUGH,
-    OFFLINE, HOTSPOT_ACTIVE, HOTSPOT_CONFIGURED,
+    OFFLINE, BLOCKED, HOTSPOT_ACTIVE, HOTSPOT_CONFIGURED,
     VPN_REPORTED, VPN_CONFIGURED, VPN_RECHECK, PROXY_SELECTED, PROXY_DRAFT,
     POSSIBLE_BYPASS, FAILOVER_ACTIVE
 }
@@ -288,6 +293,8 @@ internal fun buildNetworkTopology(
     vpns.forEach { vpnTargets[it.channel.id] = it }
     val physicalByInterface = physical.associateBy { it.channel.interfaceName }
     val offline = linkedMapOf<String, TopologyNode.Offline>()
+    var blockedAppCount = 0
+    val blockedTargets = linkedSetOf<String>()
     val sources = mutableListOf<TopologyNode>()
     val edges = linkedSetOf<TopologyEdge>()
 
@@ -297,6 +304,8 @@ internal fun buildNetworkTopology(
         val style = when (reason) {
             TopologyEdgeReason.CIDR_PASSTHROUGH, TopologyEdgeReason.HOTSPOT_CIDR_PASSTHROUGH ->
                 TopologyEdgeStyle.CIDR_PASSTHROUGH
+            TopologyEdgeReason.BLOCKED ->
+                TopologyEdgeStyle.BLOCKED
             TopologyEdgeReason.POSSIBLE_BYPASS, TopologyEdgeReason.FAILOVER_ACTIVE ->
                 TopologyEdgeStyle.WARNING
             TopologyEdgeReason.OFFLINE, TopologyEdgeReason.HOTSPOT_CONFIGURED, TopologyEdgeReason.VPN_CONFIGURED,
@@ -314,8 +323,7 @@ internal fun buildNetworkTopology(
     val groupedApps = apps.groupBy { app ->
         val target = appTargets?.get(app.ruleKey) ?: app.targetChannelId
         when {
-            com.multiroute.model.PolicyTargets.isWifiOnly(target) -> target
-            com.multiroute.model.PolicyTargets.isBlock(target) -> target
+            com.multiroute.model.PolicyTargets.isPolicyTarget(target) -> target
             else -> physicalTargets[target]?.channel?.id ?: vpnTargets[target]?.channel?.id ?: target
         }
     }
@@ -327,6 +335,7 @@ internal fun buildNetworkTopology(
                 (physical.none { it.channel.isDefault } && isGlobalRoute)
             )
     }
+    val primaryVpnNode = defaultVpn ?: vpns.firstOrNull()
     groupedApps[CHANNEL_DEFAULT]?.let { defaultGroup ->
         val defaultVpnLabel = defaultVpn?.let { vpn ->
             compactVpnOwnerName(vpn.ownerName)
@@ -352,9 +361,10 @@ internal fun buildNetworkTopology(
     groupedApps.keys.filter { it != CHANNEL_DEFAULT }.sorted().forEach { target ->
         val group = groupedApps.getValue(target)
         val isWifiOnly = com.multiroute.model.PolicyTargets.isWifiOnly(target)
+        val isVpnOnly = com.multiroute.model.PolicyTargets.isVpnOnly(target)
         val isBlock = com.multiroute.model.PolicyTargets.isBlock(target)
         val endpoint = if (isWifiOnly) primaryWifiNode else physicalTargets[target]
-        val vpn = vpnTargets[target]
+        val vpn = if (isVpnOnly) primaryVpnNode else vpnTargets[target]
         val previewNames = if (group.size in 1..3) {
             group.map { it.appName.ifBlank { it.packageName } }.distinct().sorted()
         } else {
@@ -363,11 +373,29 @@ internal fun buildNetworkTopology(
         val source = TopologyNode.RoutedApps(target, group.size, endpoint?.channel ?: vpn?.channel, previewNames)
         sources += source
         when {
-            isBlock -> connect(source, offlineTarget(target), TopologyEdgeReason.OFFLINE)
+            isBlock -> {
+                blockedAppCount += group.size
+                blockedTargets += target
+                edges += TopologyEdge(source.id, "sink:blocked", TopologyEdgeStyle.BLOCKED, TopologyEdgeReason.BLOCKED)
+            }
+            isWifiOnly && endpoint == null -> {
+                blockedAppCount += group.size
+                blockedTargets += target
+                edges += TopologyEdge(source.id, "sink:blocked", TopologyEdgeStyle.BLOCKED, TopologyEdgeReason.BLOCKED)
+            }
+            isVpnOnly && vpn == null -> {
+                blockedAppCount += group.size
+                blockedTargets += target
+                edges += TopologyEdge(source.id, "sink:blocked", TopologyEdgeStyle.BLOCKED, TopologyEdgeReason.BLOCKED)
+            }
             endpoint != null -> {
                 val failoverId = activeFailovers[endpoint.channel.id] ?: activeFailovers[endpoint.channel.interfaceName]
                 val failoverNode = failoverId?.let { physicalTargets[it] }?.takeIf { it != endpoint }
-                if (failoverNode != null) {
+                if (failoverId == ChannelFailoverResolver.BACKUP_BLOCK_OFFLINE) {
+                    blockedAppCount += group.size
+                    blockedTargets += target
+                    edges += TopologyEdge(source.id, "sink:blocked", TopologyEdgeStyle.BLOCKED, TopologyEdgeReason.BLOCKED)
+                } else if (failoverNode != null) {
                     connect(source, endpoint, TopologyEdgeReason.OFFLINE)
                     connect(source, failoverNode, TopologyEdgeReason.FAILOVER_ACTIVE)
                 } else {
@@ -384,10 +412,17 @@ internal fun buildNetworkTopology(
             }
             vpn != null -> connect(source, vpn, TopologyEdgeReason.APP_RULE)
             else -> {
-                connect(source, offlineTarget(target), TopologyEdgeReason.OFFLINE)
-                val failoverNode = activeFailovers[target]?.let { physicalTargets[it] }
-                if (failoverNode != null) {
-                    connect(source, failoverNode, TopologyEdgeReason.FAILOVER_ACTIVE)
+                val failoverId = activeFailovers[target]
+                val failoverNode = failoverId?.let { physicalTargets[it] }
+                if (failoverId == ChannelFailoverResolver.BACKUP_BLOCK_OFFLINE) {
+                    blockedAppCount += group.size
+                    blockedTargets += target
+                    edges += TopologyEdge(source.id, "sink:blocked", TopologyEdgeStyle.BLOCKED, TopologyEdgeReason.BLOCKED)
+                } else {
+                    connect(source, offlineTarget(target), TopologyEdgeReason.OFFLINE)
+                    if (failoverNode != null) {
+                        connect(source, failoverNode, TopologyEdgeReason.FAILOVER_ACTIVE)
+                    }
                 }
             }
         }
@@ -459,8 +494,9 @@ internal fun buildNetworkTopology(
         }
     }
 
+    val blockedSink = if (blockedAppCount > 0) listOf(TopologyNode.Blocked(blockedAppCount, blockedTargets)) else emptyList()
     return NetworkTopology(
-        sources.toList(), vpns + listOfNotNull(proxy), physical + offline.values, edges.toList(),
+        sources.toList(), vpns + listOfNotNull(proxy), physical + offline.values + blockedSink, edges.toList(),
         effectiveAppTargets?.activeScenarioNames.orEmpty()
     )
 }

@@ -401,6 +401,11 @@
     <string name="topology_vpn_coverage_unknown">VPN coverage for these apps is unknown</string>
     <string name="topology_vpn_gateway_supported">Supports VPN gateway export</string>
     <string name="topology_offline">Offline</string>
+    <string name="topology_blocked_title">Blocked</string>
+    <string name="topology_blocked_subtitle">Kernel blocked · %1$d apps</string>
+    <string name="topology_edge_blocked">Blocked</string>
+    <string name="topology_legend_blocked">Blocked</string>
+    <string name="topology_action_blocked_apps">View blocked apps</string>
     <string name="vpn_saved_target_label">VPN · %1$s</string>
     <string name="topology_default_badge">Default</string>
     <string name="topology_wifi_title">Wi-Fi</string>
