@@ -159,10 +159,18 @@ class ConfigTransferTest {
             .put("colorSpec", "SPEC_2021")
             .put("predictiveBack", true).put("language", "en")).toString())!!
         val extSettings = extended.rulesSettings.getValue(ConfigTransfer.Section.APPEARANCE)
-        assertEquals("amoled", extSettings[RouteConfigProvider.KEY_THEME_MODE])
+        assertEquals("dark", extSettings[RouteConfigProvider.KEY_THEME_MODE])
+        assertEquals(true, extSettings[RouteConfigProvider.KEY_THEME_AMOLED])
         assertEquals(0xFF009688.toInt(), extSettings[RouteConfigProvider.KEY_THEME_KEY_COLOR])
         assertEquals("Vibrant", extSettings[RouteConfigProvider.KEY_THEME_PALETTE_STYLE])
         assertEquals("SPEC_2021", extSettings[RouteConfigProvider.KEY_THEME_COLOR_SPEC])
+
+        val explicitAmoled = ConfigTransfer.parse(document().put("appearance", JSONObject()
+            .put("themeMode", "dark").put("amoled", true)
+            .put("dynamicColor", true).put("language", "zh-CN")).toString())!!
+        val amoledSettings = explicitAmoled.rulesSettings.getValue(ConfigTransfer.Section.APPEARANCE)
+        assertEquals("dark", amoledSettings[RouteConfigProvider.KEY_THEME_MODE])
+        assertEquals(true, amoledSettings[RouteConfigProvider.KEY_THEME_AMOLED])
 
         assertNull(ConfigTransfer.parse(document().put("appearance", JSONObject()
             .put("themeMode", "dark").put("dynamicColor", true)

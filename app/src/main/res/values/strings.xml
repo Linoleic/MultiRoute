@@ -7,7 +7,10 @@
     <string name="settings_theme_light">浅色</string>
     <string name="settings_theme_dark">深色</string>
     <string name="settings_theme_amoled">纯黑</string>
-    <string name="settings_theme_mode_system_short">系统</string>
+    <string name="settings_theme_page_title">主题与配色</string>
+    <string name="settings_theme_amoled_title">纯黑深色模式</string>
+    <string name="settings_theme_amoled_desc">真黑背景并保留暗灰卡片层次</string>
+    <string name="settings_theme_mode_system_short">跟随系统</string>
     <string name="settings_theme_colors_title">主题配色</string>
     <string name="settings_theme_dynamic_short">动态</string>
     <string name="settings_theme_custom_swatch">预设色板</string>

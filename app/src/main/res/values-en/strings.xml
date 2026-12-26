@@ -7,6 +7,9 @@
     <string name="settings_theme_light">Light</string>
     <string name="settings_theme_dark">Dark</string>
     <string name="settings_theme_amoled">AMOLED</string>
+    <string name="settings_theme_page_title">Theme &amp; colors</string>
+    <string name="settings_theme_amoled_title">Pure black (AMOLED)</string>
+    <string name="settings_theme_amoled_desc">True-black background with subtle dark card elevation</string>
     <string name="settings_theme_mode_system_short">System</string>
     <string name="settings_theme_colors_title">Theme colors</string>
     <string name="settings_theme_dynamic_short">Dynamic</string>

@@ -49,6 +49,7 @@ private val ExpressiveShapes = Shapes(
  */
 object ThemeSettings {
     var mode by mutableStateOf("system")
+    var amoled by mutableStateOf(false)
     var keyColor by mutableIntStateOf(0)
     var paletteStyle by mutableStateOf(ThemePaletteStyle.TonalSpot)
     var colorSpec by mutableStateOf(ThemeColorSpec.SPEC_2025)
@@ -57,6 +58,7 @@ object ThemeSettings {
 
     fun load(context: Context) {
         mode = RouteConfigProvider.getThemeMode(context)
+        amoled = RouteConfigProvider.isThemeAmoled(context)
         keyColor = RouteConfigProvider.getThemeKeyColor(context)
         paletteStyle = ThemePaletteStyle.fromName(RouteConfigProvider.getThemePaletteStyle(context))
         colorSpec = ThemeColorSpec.fromName(RouteConfigProvider.getThemeColorSpec(context))
@@ -71,10 +73,10 @@ fun MultiRouteTheme(
     // The stored preference wins; "system" (the default) follows the device.
     darkTheme: Boolean = when (ThemeSettings.mode) {
         "light" -> false
-        "dark", "amoled" -> true
+        "dark" -> true
         else -> isSystemInDarkTheme()
     },
-    isAmoled: Boolean = ThemeSettings.mode == "amoled",
+    isAmoled: Boolean = darkTheme && ThemeSettings.amoled,
     keyColor: Int = ThemeSettings.keyColor,
     paletteStyle: ThemePaletteStyle = ThemeSettings.paletteStyle,
     colorSpec: ThemeColorSpec = ThemeSettings.colorSpec,

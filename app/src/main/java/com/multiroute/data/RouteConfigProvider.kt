@@ -83,6 +83,7 @@ class RouteConfigProvider : ContentProvider() {
         // --- Appearance / language. Stored here so the settings survive a reinstall of the rules file
         // --- and so everything the app needs at startup is read from one place.
         const val KEY_THEME_MODE = "theme_mode"
+        const val KEY_THEME_AMOLED = "theme_amoled"
         const val KEY_DYNAMIC_COLOR = "dynamic_color"
         const val KEY_THEME_KEY_COLOR = "theme_key_color"
         const val KEY_THEME_PALETTE_STYLE = "theme_palette_style"
@@ -420,15 +421,31 @@ class RouteConfigProvider : ContentProvider() {
                 .edit().putInt(KEY_SECONDARY_CELLULAR_PREFERRED_MODE, mode).apply()
         }
 
-        /** `system` (default), `light`, `dark`, or `amoled`. */
+        /** `system` (default), `light`, or `dark` (migrates legacy `amoled` to `dark`). */
         fun getThemeMode(context: Context): String {
             val sp = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
-            return sp.getString(KEY_THEME_MODE, "system") ?: "system"
+            val raw = sp.getString(KEY_THEME_MODE, "system") ?: "system"
+            return if (raw == "amoled") "dark" else raw
         }
 
         fun setThemeMode(context: Context, mode: String) {
             context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
                 .edit().putString(KEY_THEME_MODE, mode).apply()
+        }
+
+        /** True-black AMOLED background applied whenever dark theme is active. */
+        fun isThemeAmoled(context: Context): Boolean {
+            val sp = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            return if (sp.contains(KEY_THEME_AMOLED)) {
+                sp.getBoolean(KEY_THEME_AMOLED, false)
+            } else {
+                sp.getString(KEY_THEME_MODE, "system") == "amoled"
+            }
+        }
+
+        fun setThemeAmoled(context: Context, enabled: Boolean) {
+            context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                .edit().putBoolean(KEY_THEME_AMOLED, enabled).apply()
         }
 
         /** Material You dynamic palette (Android 12+); on by default. */

@@ -286,158 +286,120 @@ internal fun isPredictiveBackSupported(sdkInt: Int = Build.VERSION.SDK_INT): Boo
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun AppearanceSettingsPanel(uiState: MainUiState, viewModel: MainScreenViewModel) {
-    // 外观与语言：色卡 + 4 档主题模式（系统/浅色/深色/纯黑）+ 调色风格 + 色彩规范 + 预测性返回 + 语言
+internal fun AppearanceSettingsPanel(
+    uiState: MainUiState,
+    viewModel: MainScreenViewModel,
+    onOpenThemeSettings: () -> Unit = {}
+) {
+    // 外观与语言：独立「主题与配色」入口 + 预测性返回 + 语言
     val ctx = LocalContext.current
     val host = ctx as? android.app.Activity
     val themeMode = com.multiroute.theme.ThemeSettings.mode
+    val amoled = com.multiroute.theme.ThemeSettings.amoled
     val keyColor = com.multiroute.theme.ThemeSettings.keyColor
-    val paletteStyle = com.multiroute.theme.ThemeSettings.paletteStyle
-    val colorSpec = com.multiroute.theme.ThemeSettings.colorSpec
-    val isDark = when (themeMode) {
-        "light" -> false
-        "dark", "amoled" -> true
-        else -> androidx.compose.foundation.isSystemInDarkTheme()
-    }
-    val isAmoled = themeMode == "amoled"
     val language = RouteConfigProvider.getLanguage(ctx)
     val predictiveBackSupported = isPredictiveBackSupported()
-    val effectiveSpec = colorSpec.effectiveFor(paletteStyle)
-    val spec2025Supported = paletteStyle.supportsSpec2025
+
+    val sourceLabel = stringResource(
+        if (keyColor == 0 && isDynamicColorSupported()) R.string.settings_dynamic_color
+        else R.string.settings_theme_custom_swatch
+    )
+    val modeLabel = stringResource(
+        when (themeMode) {
+            "light" -> R.string.settings_theme_light
+            "dark" -> R.string.settings_theme_dark
+            else -> R.string.settings_theme_mode_system_short
+        }
+    )
+    val summaryParts = buildList {
+        add(sourceLabel)
+        add(modeLabel)
+        if (amoled && themeMode != "light") {
+            add(stringResource(R.string.settings_theme_amoled))
+        }
+    }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)
     ) {
-        // KSU-style color swatches + 4-mode segmented selector card
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surfaceContainer
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
+        SegmentedListItem(
+            onClick = onOpenThemeSettings,
+            verticalAlignment = Alignment.CenterVertically,
+            shapes = ListItemDefaults.segmentedShapes(index = 0, count = 3),
+            colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+            leadingContent = {
+                Icon(
+                    painterResource(R.drawable.ic_symbol_palette),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(22.dp)
+                )
+            },
+            supportingContent = {
+                Text(
+                    summaryParts.joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            },
+            trailingContent = {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(
-                        text = stringResource(R.string.settings_theme_colors_title),
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = stringResource(
-                            if (keyColor == 0 && isDynamicColorSupported()) R.string.settings_dynamic_color
-                            else R.string.settings_theme_custom_swatch
-                        ),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary
+                    MiniThemeSwatchDot(size = 24.dp)
+                    Icon(
+                        painterResource(R.drawable.ic_symbol_chevron_right),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-
-                ThemeColorSwatchRow(
-                    selectedKeyColor = keyColor,
-                    isDark = isDark,
-                    isAmoled = isAmoled,
-                    paletteStyle = paletteStyle,
-                    colorSpec = colorSpec,
-                    onSelectKeyColor = { nextArgb ->
-                        RouteConfigProvider.setThemeKeyColor(ctx, nextArgb)
-                        com.multiroute.theme.ThemeSettings.keyColor = nextArgb
-                        com.multiroute.theme.ThemeSettings.dynamicColor = nextArgb == 0
-                    }
-                )
-
-                ThemeModeSelectorRow(
-                    selectedMode = themeMode,
-                    onSelectMode = { mode ->
-                        RouteConfigProvider.setThemeMode(ctx, mode)
-                        com.multiroute.theme.ThemeSettings.mode = mode
-                    }
+            },
+            content = {
+                Text(
+                    stringResource(R.string.settings_theme_page_title),
+                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium)
                 )
             }
-        }
+        )
 
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)
-        ) {
-            PreferenceChoiceRow(
-                title = stringResource(R.string.settings_palette_style),
-                choices = com.multiroute.theme.ThemePaletteStyle.entries.map {
-                    it.name to stringResource(paletteStyleLabelRes(it))
-                },
-                selected = paletteStyle.name,
-                icon = R.drawable.ic_symbol_palette,
-                index = 0,
-                count = 4,
-                segmented = true,
-                onSelect = { styleName ->
-                    val style = com.multiroute.theme.ThemePaletteStyle.fromName(styleName)
-                    RouteConfigProvider.setThemePaletteStyle(ctx, style.name)
-                    com.multiroute.theme.ThemeSettings.paletteStyle = style
-                }
-            )
+        SegmentedSwitchItem(
+            title = stringResource(com.multiroute.R.string.settings_predictive_back),
+            summary = if (predictiveBackSupported) null else stringResource(R.string.settings_predictive_back_unsupported),
+            checked = predictiveBackSupported && com.multiroute.theme.ThemeSettings.predictiveBack,
+            enabled = predictiveBackSupported,
+            icon = R.drawable.ic_symbol_swipe_right,
+            index = 1,
+            count = 3,
+            onCheckedChange = {
+                RouteConfigProvider.setPredictiveBackEnabled(ctx, it)
+                com.multiroute.theme.ThemeSettings.predictiveBack = it
+            }
+        )
 
-            PreferenceChoiceRow(
-                title = stringResource(R.string.settings_color_spec),
-                summary = if (spec2025Supported) null else stringResource(R.string.settings_color_spec_fallback_hint),
-                choices = listOf(
-                    com.multiroute.theme.ThemeColorSpec.SPEC_2025.wireName to stringResource(R.string.settings_color_spec_2025),
-                    com.multiroute.theme.ThemeColorSpec.SPEC_2021.wireName to stringResource(R.string.settings_color_spec_2021)
-                ),
-                selected = effectiveSpec.wireName,
-                enabled = spec2025Supported,
-                icon = R.drawable.ic_symbol_contrast,
-                index = 1,
-                count = 4,
-                segmented = true,
-                onSelect = { specName ->
-                    val spec = com.multiroute.theme.ThemeColorSpec.fromName(specName)
-                    RouteConfigProvider.setThemeColorSpec(ctx, spec.wireName)
-                    com.multiroute.theme.ThemeSettings.colorSpec = spec
+        PreferenceChoiceRow(
+            title = stringResource(com.multiroute.R.string.settings_language),
+            choices = listOf(
+                "" to stringResource(com.multiroute.R.string.settings_follow_system),
+                "zh-CN" to stringResource(com.multiroute.R.string.settings_language_zh),
+                "en" to stringResource(com.multiroute.R.string.settings_language_en)
+            ),
+            selected = language,
+            icon = R.drawable.ic_symbol_translate,
+            index = 2,
+            count = 3,
+            segmented = true,
+            onSelect = { tag ->
+                if (language != tag) {
+                    RouteConfigProvider.setLanguage(ctx, tag)
+                    com.multiroute.util.AppLocaleHelper.applyLanguage(ctx, tag)
+                    host?.recreate()
                 }
-            )
-
-            SegmentedSwitchItem(
-                title = stringResource(com.multiroute.R.string.settings_predictive_back),
-                summary = if (predictiveBackSupported) null else stringResource(R.string.settings_predictive_back_unsupported),
-                checked = predictiveBackSupported && com.multiroute.theme.ThemeSettings.predictiveBack,
-                enabled = predictiveBackSupported,
-                icon = R.drawable.ic_symbol_swipe_right,
-                index = 2,
-                count = 4,
-                onCheckedChange = {
-                    RouteConfigProvider.setPredictiveBackEnabled(ctx, it)
-                    com.multiroute.theme.ThemeSettings.predictiveBack = it
-                }
-            )
-
-            PreferenceChoiceRow(
-                title = stringResource(com.multiroute.R.string.settings_language),
-                choices = listOf(
-                    "" to stringResource(com.multiroute.R.string.settings_follow_system),
-                    "zh-CN" to stringResource(com.multiroute.R.string.settings_language_zh),
-                    "en" to stringResource(com.multiroute.R.string.settings_language_en)
-                ),
-                selected = language,
-                icon = R.drawable.ic_symbol_translate,
-                index = 3,
-                count = 4,
-                segmented = true,
-                onSelect = { tag ->
-                    if (language != tag) {
-                        RouteConfigProvider.setLanguage(ctx, tag)
-                        com.multiroute.util.AppLocaleHelper.applyLanguage(ctx, tag)
-                        host?.recreate()
-                    }
-                }
-            )
-        }
+            }
+        )
     }
 }
 

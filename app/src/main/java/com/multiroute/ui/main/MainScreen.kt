@@ -132,6 +132,7 @@ fun MainScreen(
     var inToolDetail by remember { mutableStateOf(false) }
     var isWideContent by remember { mutableStateOf(false) }
     var selectedToolName by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    var showThemeSettings by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var vpnForUpstreamPicker by remember { mutableStateOf<NetworkChannel?>(null) }
     var showHotspotUpstreamPicker by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var backupSourceChannel by remember { mutableStateOf<NetworkChannel?>(null) }
@@ -397,7 +398,8 @@ fun MainScreen(
                                     4 -> SettingsTab(
                                         uiState = uiState,
                                         viewModel = viewModel,
-                                        onNavigate = onItemClick
+                                        onNavigate = onItemClick,
+                                        onOpenThemeSettings = { showThemeSettings = true }
                                     )
                                 }
                             }
@@ -789,6 +791,10 @@ fun MainScreen(
                 }
             )
         }
+        ThemeSettingsOverlay(
+            visible = showThemeSettings && !isWideContent,
+            onClose = { showThemeSettings = false }
+        )
         val editedScenarioProfile = uiState.scenarioOverridesId?.let { editId ->
             uiState.scenarioProfiles.firstOrNull { it.id == editId }
         }
@@ -811,9 +817,18 @@ fun MainScreen(
  * Tab 2: 模块设置与维护（聚焦模块激活检测、网络运行设置与诊断日志）
  */
 @Composable
-fun SettingsTab(uiState: MainUiState, viewModel: MainScreenViewModel,
-    onNavigate: (androidx.navigation3.runtime.NavKey) -> Unit = {}) {
-    SettingsToolsHub(uiState, viewModel, tools = false)
+fun SettingsTab(
+    uiState: MainUiState,
+    viewModel: MainScreenViewModel,
+    onNavigate: (androidx.navigation3.runtime.NavKey) -> Unit = {},
+    onOpenThemeSettings: () -> Unit = {}
+) {
+    SettingsToolsHub(
+        uiState = uiState,
+        viewModel = viewModel,
+        tools = false,
+        onOpenThemeSettings = onOpenThemeSettings
+    )
 }
 
 @Composable

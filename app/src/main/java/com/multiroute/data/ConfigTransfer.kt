@@ -151,6 +151,7 @@ object ConfigTransfer {
         root.put("settings", settingsObj)
         root.put("appearance", JSONObject()
             .put("themeMode", RouteConfigProvider.getThemeMode(context))
+            .put("amoled", RouteConfigProvider.isThemeAmoled(context))
             .put("dynamicColor", RouteConfigProvider.isDynamicColor(context))
             .put("keyColor", RouteConfigProvider.getThemeKeyColor(context))
             .put("paletteStyle", RouteConfigProvider.getThemePaletteStyle(context))
@@ -309,7 +310,14 @@ object ConfigTransfer {
             if (root.has("appearance")) {
                 val a = root.obj("appearance")
                 ruleSettings[Section.APPEARANCE] = buildMap {
-                    put(RouteConfigProvider.KEY_THEME_MODE, a.string("themeMode").also { require(it in setOf("system", "light", "dark", "amoled")) })
+                    val rawMode = a.string("themeMode").also { require(it in setOf("system", "light", "dark", "amoled")) }
+                    val migratedMode = if (rawMode == "amoled") "dark" else rawMode
+                    put(RouteConfigProvider.KEY_THEME_MODE, migratedMode)
+                    if (a.has("amoled")) {
+                        put(RouteConfigProvider.KEY_THEME_AMOLED, a.boolean("amoled"))
+                    } else if (rawMode == "amoled") {
+                        put(RouteConfigProvider.KEY_THEME_AMOLED, true)
+                    }
                     put(RouteConfigProvider.KEY_DYNAMIC_COLOR, a.boolean("dynamicColor"))
                     if (a.has("keyColor")) {
                         val kc = a.get("keyColor")

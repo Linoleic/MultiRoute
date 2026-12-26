@@ -170,6 +170,7 @@ internal fun SettingsToolsHub(
     onDetailOpenChanged: (Boolean) -> Unit = {},
     controlledSelection: String? = null,
     onControlledSelectionChange: ((String?) -> Unit)? = null,
+    onOpenThemeSettings: () -> Unit = {},
     isActiveTab: Boolean = true
 ) {
     var localSelected by rememberSaveable { mutableStateOf<String?>(null) }
@@ -221,6 +222,7 @@ internal fun SettingsToolsHub(
 
         val overview: @Composable () -> Unit = {
             PreferenceOverview(uiState, viewModel, tools, pages, current, dualPane, leftPaneWidth, overviewScroll,
+                onOpenThemeSettings = onOpenThemeSettings,
                 onSelect = {
                     when (it) {
                         PreferencePage.LOGS -> viewModel.openLogsDialog()
@@ -230,7 +232,7 @@ internal fun SettingsToolsHub(
         }
         val detail: @Composable (PreferencePage) -> Unit = { page ->
             details.SaveableStateProvider(page.name) {
-                PreferenceDetail(uiState, viewModel, page, dualPane && !returningToChannels, closeDetail, wifiScroll, wifiViewModel)
+                PreferenceDetail(uiState, viewModel, page, dualPane && !returningToChannels, closeDetail, wifiScroll, wifiViewModel, onOpenThemeSettings)
             }
         }
         if (dualPane) {
@@ -411,6 +413,7 @@ private fun PreferenceOverview(
     pages: List<PreferencePage>, current: PreferencePage?, dualPane: Boolean,
     leftPaneWidth: androidx.compose.ui.unit.Dp,
     overviewScroll: androidx.compose.foundation.lazy.LazyListState,
+    onOpenThemeSettings: () -> Unit = {},
     onSelect: (PreferencePage) -> Unit
 ) {
     val groupBounds = remember(pages, tools) {
@@ -443,18 +446,21 @@ private fun PreferenceOverview(
                 }
                 val summary = when (page) {
                     PreferencePage.APPEARANCE -> {
-                        val theme = when (ThemeSettings.mode) {
-                            "light" -> R.string.settings_theme_light
-                            "dark" -> R.string.settings_theme_dark
-                            "amoled" -> R.string.settings_theme_amoled
-                            else -> R.string.settings_follow_system
+                        val themeLabel = when (ThemeSettings.mode) {
+                            "light" -> stringResource(R.string.settings_theme_light)
+                            "dark" -> if (ThemeSettings.amoled) {
+                                "${stringResource(R.string.settings_theme_dark)} (${stringResource(R.string.settings_theme_amoled)})"
+                            } else stringResource(R.string.settings_theme_dark)
+                            else -> if (ThemeSettings.amoled) {
+                                "${stringResource(R.string.settings_follow_system)} (${stringResource(R.string.settings_theme_amoled)})"
+                            } else stringResource(R.string.settings_follow_system)
                         }
                         val language = when (RouteConfigProvider.getLanguage(LocalContext.current)) {
                             "zh-CN" -> R.string.settings_language_zh
                             "en" -> R.string.settings_language_en
                             else -> R.string.settings_follow_system
                         }
-                        stringResource(R.string.settings_appearance_current, stringResource(theme), stringResource(language))
+                        stringResource(R.string.settings_appearance_current, themeLabel, stringResource(language))
                     }
                     PreferencePage.CELLULAR -> networkToolSummary(NetworkTool.CELLULAR, viewModel)
                     PreferencePage.DUAL_WIFI -> networkToolSummary(NetworkTool.DUAL_WIFI, viewModel)
@@ -483,7 +489,7 @@ private fun PreferenceOverview(
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             SettingsSectionLabel(page.title)
                             when (page) {
-                                PreferencePage.APPEARANCE -> AppearanceSettingsPanel(uiState, viewModel)
+                                PreferencePage.APPEARANCE -> AppearanceSettingsPanel(uiState, viewModel, onOpenThemeSettings = onOpenThemeSettings)
                                 PreferencePage.BACKUP -> BackupSettingsPanel(uiState, viewModel, showTitle = false)
                                 PreferencePage.ABOUT -> AboutSettingsPanel(uiState, viewModel, showTitle = false)
                                 else -> Unit
@@ -523,8 +529,10 @@ private fun PreferenceDetail(
     uiState: MainUiState, viewModel: MainScreenViewModel, page: PreferencePage,
     dualPane: Boolean, onBack: () -> Unit,
     wifiScroll: androidx.compose.foundation.lazy.LazyListState,
-    sharedWifiViewModel: com.multiroute.ui.wifi.DualWifiViewModel?
+    sharedWifiViewModel: com.multiroute.ui.wifi.DualWifiViewModel?,
+    onOpenThemeSettings: () -> Unit = {}
 ) {
+    var showThemeSubpage by rememberSaveable(page) { mutableStateOf(false) }
     LaunchedEffect(page) {
         if (shouldRefreshTransparentProxyForPreferencePage(page)) {
             viewModel.refreshTransparentProxyDiagnostics()
@@ -532,15 +540,21 @@ private fun PreferenceDetail(
     }
     val wifiViewModel = if (page == PreferencePage.DUAL_WIFI) sharedWifiViewModel else null
     val wifiState = wifiViewModel?.uiState?.collectAsState()?.value
+    val showingThemeSubpage = page == PreferencePage.APPEARANCE && dualPane && showThemeSubpage
     Column(Modifier.widthIn(max = 760.dp).fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            if (!dualPane) IconButton(onClick = { onBack() }) {
+            if (showingThemeSubpage) IconButton(onClick = { showThemeSubpage = false }) {
+                Icon(painterResource(R.drawable.ic_symbol_arrow_back), stringResource(R.string.settings_back))
+            } else if (!dualPane) IconButton(onClick = { onBack() }) {
                 Icon(painterResource(R.drawable.ic_symbol_arrow_back), stringResource(
                         if (uiState.networkToolReturnTab != null) R.string.channels_back else R.string.settings_back))
             }
-            Text(stringResource(page.title), style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.weight(1f))
+            Text(
+                stringResource(if (showingThemeSubpage) R.string.settings_theme_page_title else page.title),
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.weight(1f)
+            )
             if (wifiViewModel != null) IconButton(onClick = wifiViewModel::checkCapability,
                 enabled = wifiState?.status?.isScanning != true) {
                 if (wifiState?.status?.isScanning == true) LoadingIndicator(Modifier.size(24.dp))
@@ -562,7 +576,19 @@ private fun PreferenceDetail(
                         }
                     }
                 }
-                PreferencePage.APPEARANCE -> item { AppearanceSettingsPanel(uiState, viewModel) }
+                PreferencePage.APPEARANCE -> item(key = if (showingThemeSubpage) "theme_subpage" else "appearance") {
+                    if (showingThemeSubpage) {
+                        ThemeSettingsContent()
+                    } else {
+                        AppearanceSettingsPanel(
+                            uiState = uiState,
+                            viewModel = viewModel,
+                            onOpenThemeSettings = {
+                                if (dualPane) showThemeSubpage = true else onOpenThemeSettings()
+                            }
+                        )
+                    }
+                }
                 PreferencePage.BACKUP -> item { BackupSettingsPanel(uiState, viewModel) }
                 PreferencePage.ABOUT -> item { AboutSettingsPanel(uiState, viewModel) }
                 PreferencePage.WIRELESS -> item { WirelessAdbCard(showTitle = false) }
