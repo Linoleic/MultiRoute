@@ -30,13 +30,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SegmentedListItem
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import com.multiroute.ui.common.ExpressiveSegmentedRow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -176,57 +174,19 @@ internal fun TestServerConfigDialog(
                 title = stringResource(R.string.ui_test_server),
                 subtitle = stringResource(R.string.ui_egress_diag_desc)
             )
-            SingleChoiceSegmentedButtonRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 8.dp)
-            ) {
-                SegmentedButton(
-                    selected = selectedTab == TestServerDialogTab.DIRECT,
-                    onClick = {
-                        selectedTab = TestServerDialogTab.DIRECT
-                        probeResult = null
-                    },
-                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 3),
-                    label = {
-                        Text(
-                            text = stringResource(R.string.test_server_tab_direct_short),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                )
-                SegmentedButton(
-                    selected = selectedTab == TestServerDialogTab.VPN,
-                    onClick = {
-                        selectedTab = TestServerDialogTab.VPN
-                        probeResult = null
-                    },
-                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 3),
-                    label = {
-                        Text(
-                            text = stringResource(R.string.test_server_tab_vpn_short),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                )
-                SegmentedButton(
-                    selected = selectedTab == TestServerDialogTab.PROBE_204,
-                    onClick = {
-                        selectedTab = TestServerDialogTab.PROBE_204
-                        probeResult = null
-                    },
-                    shape = SegmentedButtonDefaults.itemShape(index = 2, count = 3),
-                    label = {
-                        Text(
-                            text = stringResource(R.string.test_server_tab_probe204),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                )
-            }
+            ExpressiveSegmentedRow(
+                options = listOf(
+                    TestServerDialogTab.DIRECT to stringResource(R.string.test_server_tab_direct_short),
+                    TestServerDialogTab.VPN to stringResource(R.string.test_server_tab_vpn_short),
+                    TestServerDialogTab.PROBE_204 to stringResource(R.string.test_server_tab_probe204),
+                ),
+                selected = selectedTab,
+                onSelect = {
+                    selectedTab = it
+                    probeResult = null
+                },
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
         }
 
         if (selectedTab == TestServerDialogTab.PROBE_204) {

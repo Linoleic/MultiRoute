@@ -36,6 +36,7 @@ import com.multiroute.automation.AutomationProtocol
 import com.multiroute.automation.AutomationTemplateBuilder
 import com.multiroute.automation.ParseCommandResult
 import com.multiroute.automation.parseAutomationCommand
+import com.multiroute.ui.common.ExpressiveSegmentedRow
 import com.multiroute.ui.common.SegmentedSwitchItem
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -716,29 +717,18 @@ internal fun AutomationControlPanel(uiState: MainUiState) {
                     else -> Unit
                 }
 
-                // 3-format segmented switcher
-                val formats = AutomationOutputFormat.entries
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    formats.forEachIndexed { index, fmt ->
-                        val labelRes = when (fmt) {
-                            AutomationOutputFormat.SHELL -> R.string.automation_format_shell
-                            AutomationOutputFormat.ADB -> R.string.automation_format_adb
-                            AutomationOutputFormat.TASKER -> R.string.automation_format_tasker
-                        }
-                        SegmentedButton(
-                            selected = outputFormat == fmt,
-                            onClick = { outputFormat = fmt },
-                            shape = SegmentedButtonDefaults.itemShape(index = index, count = formats.size),
-                            label = {
-                                Text(
-                                    text = stringResource(labelRes),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        )
-                    }
-                }
+                // 3-format expressive segmented switcher
+                val formatOptions = listOf(
+                    AutomationOutputFormat.SHELL to stringResource(R.string.automation_format_shell),
+                    AutomationOutputFormat.ADB to stringResource(R.string.automation_format_adb),
+                    AutomationOutputFormat.TASKER to stringResource(R.string.automation_format_tasker),
+                )
+                ExpressiveSegmentedRow(
+                    options = formatOptions,
+                    selected = outputFormat,
+                    onSelect = { outputFormat = it },
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
+                )
 
                 // Single preview box
                 Surface(

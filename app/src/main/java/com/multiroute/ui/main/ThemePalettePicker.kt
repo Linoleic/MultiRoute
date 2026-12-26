@@ -33,6 +33,7 @@ import com.multiroute.theme.ThemePaletteStyle
 import com.multiroute.theme.computeColorButtonPalette
 import com.multiroute.theme.keyColorOptions
 import com.multiroute.theme.resolveEffectiveSeedArgb
+import com.multiroute.ui.common.ExpressiveSegmentedRow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -217,34 +218,22 @@ private fun ColorSwatchButton(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ThemeModeSelectorRow(
     selectedMode: String,
     onSelectMode: (String) -> Unit,
 ) {
     val options = listOf(
-        "system" to R.string.settings_theme_mode_system_short,
-        "light" to R.string.settings_theme_light,
-        "dark" to R.string.settings_theme_dark,
-        "amoled" to R.string.settings_theme_amoled,
+        "system" to stringResource(R.string.settings_theme_mode_system_short),
+        "light" to stringResource(R.string.settings_theme_light),
+        "dark" to stringResource(R.string.settings_theme_dark),
+        "amoled" to stringResource(R.string.settings_theme_amoled),
     )
-    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-        options.forEachIndexed { index, (mode, labelRes) ->
-            SegmentedButton(
-                selected = selectedMode == mode,
-                onClick = { onSelectMode(mode) },
-                shape = SegmentedButtonDefaults.itemShape(index = index, count = options.size),
-                label = {
-                    Text(
-                        text = stringResource(labelRes),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            )
-        }
-    }
+    ExpressiveSegmentedRow(
+        options = options,
+        selected = selectedMode,
+        onSelect = onSelectMode,
+    )
 }
 
 internal fun paletteStyleLabelRes(style: ThemePaletteStyle): Int = when (style) {

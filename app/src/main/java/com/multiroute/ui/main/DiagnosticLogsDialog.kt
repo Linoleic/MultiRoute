@@ -1,6 +1,7 @@
 package com.multiroute.ui.main
 
 import android.content.Intent
+import com.multiroute.ui.common.ExpressiveSegmentedRow
 import com.multiroute.ui.common.InlineSwitchRow
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -180,22 +181,14 @@ fun DiagnosticLogsDialog(
                 } else {
                     stringResource(R.string.diag_tab_timeline)
                 }
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    SegmentedButton(
-                        selected = selectedTab == 0,
-                        onClick = { selectedTab = 0 },
-                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2)
-                    ) {
-                        Text(stringResource(R.string.diag_tab_full_log))
-                    }
-                    SegmentedButton(
-                        selected = selectedTab == 1,
-                        onClick = { selectedTab = 1 },
-                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2)
-                    ) {
-                        Text(timelineTabLabel)
-                    }
-                }
+                ExpressiveSegmentedRow(
+                    options = listOf(
+                        0 to stringResource(R.string.diag_tab_full_log),
+                        1 to timelineTabLabel
+                    ),
+                    selected = selectedTab,
+                    onSelect = { selectedTab = it }
+                )
 
                 if (selectedTab == 0) {
                     InlineSwitchRow(
