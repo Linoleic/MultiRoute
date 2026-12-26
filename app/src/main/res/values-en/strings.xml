@@ -11,12 +11,10 @@
     <string name="settings_theme_amoled_title">Pure black (AMOLED)</string>
     <string name="settings_theme_amoled_desc">True-black background with subtle dark card elevation</string>
     <string name="settings_bottom_bar_style">Bottom navigation bar</string>
-    <string name="settings_bottom_bar_standard">Standard</string>
-    <string name="settings_bottom_bar_floating_capsule">Capsule</string>
-    <string name="settings_bottom_bar_floating_expanding">Compact</string>
-    <string name="settings_bottom_bar_standard_desc">Full-width docked bar with pager-tracking pill and subtle divider</string>
-    <string name="settings_bottom_bar_floating_capsule_desc">Floating rounded capsule over scrolling content with smooth sliding pill</string>
-    <string name="settings_bottom_bar_floating_expanding_desc">Minimal floating pill that expands the active tab label inline</string>
+    <string name="settings_bottom_bar_standard">Docked</string>
+    <string name="settings_bottom_bar_floating_capsule">Floating</string>
+    <string name="settings_bottom_bar_compact_title">Compact mode</string>
+    <string name="settings_bottom_bar_compact_desc">Show label for the active tab only</string>
     <string name="settings_theme_mode_system_short">System</string>
     <string name="settings_theme_colors_title">Theme colors</string>
     <string name="settings_theme_dynamic_short">Dynamic</string>

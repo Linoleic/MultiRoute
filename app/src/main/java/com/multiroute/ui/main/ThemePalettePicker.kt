@@ -32,6 +32,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -356,6 +357,14 @@ internal fun ThemeSettingsContent() {
     val paletteStyle = ThemeSettings.paletteStyle
     val colorSpec = ThemeSettings.colorSpec
     val bottomBarStyle = ThemeSettings.bottomBarStyle
+    var compactFloating by rememberSaveable {
+        mutableStateOf(bottomBarStyle == BottomBarStyle.FLOATING_EXPANDING)
+    }
+    LaunchedEffect(bottomBarStyle) {
+        if (bottomBarStyle.isFloating) {
+            compactFloating = bottomBarStyle == BottomBarStyle.FLOATING_EXPANDING
+        }
+    }
     val isDark = when (themeMode) {
         "light" -> false
         "dark" -> true
@@ -478,34 +487,80 @@ internal fun ThemeSettingsContent() {
             shape = RoundedCornerShape(20.dp),
             color = MaterialTheme.colorScheme.surfaceContainer
         ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
                         text = stringResource(R.string.settings_bottom_bar_style),
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    Text(
-                        text = stringResource(bottomBarStyleDescRes(bottomBarStyle)),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    ExpressiveSegmentedRow(
+                        options = listOf(
+                            false to stringResource(R.string.settings_bottom_bar_standard),
+                            true to stringResource(R.string.settings_bottom_bar_floating_capsule)
+                        ),
+                        selected = bottomBarStyle.isFloating,
+                        onSelect = { floating ->
+                            val next = when {
+                                !floating -> BottomBarStyle.STANDARD
+                                compactFloating -> BottomBarStyle.FLOATING_EXPANDING
+                                else -> BottomBarStyle.FLOATING_CAPSULE
+                            }
+                            RouteConfigProvider.setThemeBottomBarStyle(ctx, next.wireName)
+                            ThemeSettings.bottomBarStyle = next
+                        }
                     )
                 }
-                ExpressiveSegmentedRow(
-                    options = listOf(
-                        BottomBarStyle.STANDARD to stringResource(R.string.settings_bottom_bar_standard),
-                        BottomBarStyle.FLOATING_CAPSULE to stringResource(R.string.settings_bottom_bar_floating_capsule),
-                        BottomBarStyle.FLOATING_EXPANDING to stringResource(R.string.settings_bottom_bar_floating_expanding)
-                    ),
-                    selected = bottomBarStyle,
-                    onSelect = { next ->
-                        RouteConfigProvider.setThemeBottomBarStyle(ctx, next.wireName)
-                        ThemeSettings.bottomBarStyle = next
+
+                AnimatedVisibility(
+                    visible = bottomBarStyle.isFloating,
+                    enter = expandVertically(sizeSpring, expandFrom = Alignment.Top) + fadeIn(tween(220)),
+                    exit = shrinkVertically(sizeSpring, shrinkTowards = Alignment.Top) + fadeOut(tween(180))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(top = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    val nextCompact = !compactFloating
+                                    compactFloating = nextCompact
+                                    val nextStyle = if (nextCompact) BottomBarStyle.FLOATING_EXPANDING else BottomBarStyle.FLOATING_CAPSULE
+                                    RouteConfigProvider.setThemeBottomBarStyle(ctx, nextStyle.wireName)
+                                    ThemeSettings.bottomBarStyle = nextStyle
+                                }
+                                .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = stringResource(R.string.settings_bottom_bar_compact_title),
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = stringResource(R.string.settings_bottom_bar_compact_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = compactFloating,
+                                onCheckedChange = { nextCompact ->
+                                    compactFloating = nextCompact
+                                    val nextStyle = if (nextCompact) BottomBarStyle.FLOATING_EXPANDING else BottomBarStyle.FLOATING_CAPSULE
+                                    RouteConfigProvider.setThemeBottomBarStyle(ctx, nextStyle.wireName)
+                                    ThemeSettings.bottomBarStyle = nextStyle
+                                }
+                            )
+                        }
                     }
-                )
+                }
             }
         }
 
@@ -697,12 +752,6 @@ internal fun ThemeSettingsOverlay(
             }
         }
     }
-}
-
-internal fun bottomBarStyleDescRes(style: BottomBarStyle): Int = when (style) {
-    BottomBarStyle.STANDARD -> R.string.settings_bottom_bar_standard_desc
-    BottomBarStyle.FLOATING_CAPSULE -> R.string.settings_bottom_bar_floating_capsule_desc
-    BottomBarStyle.FLOATING_EXPANDING -> R.string.settings_bottom_bar_floating_expanding_desc
 }
 
 internal fun paletteStyleLabelRes(style: ThemePaletteStyle): Int = when (style) {
