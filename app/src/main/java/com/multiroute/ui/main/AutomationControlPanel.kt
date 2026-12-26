@@ -328,7 +328,7 @@ internal fun AutomationControlPanel(uiState: MainUiState) {
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilledTonalButton(
-                        onClick = { copyWithToast("MultiRoute Token", token, R.string.automation_token_copied) }
+                        onClick = { copyWithToast("MultiRoute API Key", token, R.string.automation_token_copied) }
                     ) {
                         Icon(painterResource(R.drawable.ic_symbol_content_copy), contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
