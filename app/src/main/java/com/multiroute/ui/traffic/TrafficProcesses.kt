@@ -34,6 +34,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -231,6 +232,9 @@ internal fun LiveTrafficProcessesView(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        // Keep the toolbar and collapsible search bar inside a spacing-free Column so the 8dp gap
+        // animates together with the search bar height instead of snapping when removed.
+        Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -434,10 +438,13 @@ internal fun LiveTrafficProcessesView(
         }
 
         val searchFocusRequester = remember { FocusRequester() }
+        val focusManager = LocalFocusManager.current
         if (!layoutSpec.showInlineSearch) {
             LaunchedEffect(searchExpanded) {
                 if (searchExpanded) {
                     runCatching { searchFocusRequester.requestFocus() }
+                } else {
+                    focusManager.clearFocus()
                 }
             }
             AnimatedVisibility(
@@ -449,6 +456,7 @@ internal fun LiveTrafficProcessesView(
             ) {
                 Surface(
                     modifier = Modifier
+                        .padding(top = 8.dp)
                         .fillMaxWidth()
                         .height(40.dp),
                     shape = RoundedCornerShape(12.dp),
@@ -510,6 +518,7 @@ internal fun LiveTrafficProcessesView(
                     }
                 }
             }
+        }
         }
 
         when {
