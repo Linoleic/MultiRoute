@@ -1,6 +1,7 @@
 package com.multiroute.ui.main
 
 import com.multiroute.model.CHANNEL_BLOCK
+import com.multiroute.model.CHANNEL_VPN_ONLY
 import com.multiroute.model.CHANNEL_WIFI_ONLY
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -10,22 +11,28 @@ class AppRoutingFilterTest {
 
     @Test
     fun resolvePolicyFilterClearsEmptyBasePolicyFilters() {
-        assertNull(resolvePolicyFilter(CHANNEL_WIFI_ONLY, wifiOnlyCount = 0, blockedCount = 1))
-        assertEquals(CHANNEL_WIFI_ONLY, resolvePolicyFilter(CHANNEL_WIFI_ONLY, wifiOnlyCount = 1, blockedCount = 0))
-        assertNull(resolvePolicyFilter(CHANNEL_BLOCK, wifiOnlyCount = 1, blockedCount = 0))
-        assertEquals(CHANNEL_BLOCK, resolvePolicyFilter(CHANNEL_BLOCK, wifiOnlyCount = 0, blockedCount = 2))
-        assertEquals("wlan0", resolvePolicyFilter("wlan0", wifiOnlyCount = 0, blockedCount = 0))
+        assertNull(resolvePolicyFilter(CHANNEL_WIFI_ONLY, wifiOnlyCount = 0, vpnOnlyCount = 1, blockedCount = 1))
+        assertEquals(CHANNEL_WIFI_ONLY, resolvePolicyFilter(CHANNEL_WIFI_ONLY, wifiOnlyCount = 1, vpnOnlyCount = 0, blockedCount = 0))
+        assertNull(resolvePolicyFilter(CHANNEL_VPN_ONLY, wifiOnlyCount = 1, vpnOnlyCount = 0, blockedCount = 1))
+        assertEquals(CHANNEL_VPN_ONLY, resolvePolicyFilter(CHANNEL_VPN_ONLY, wifiOnlyCount = 0, vpnOnlyCount = 1, blockedCount = 0))
+        assertNull(resolvePolicyFilter(CHANNEL_BLOCK, wifiOnlyCount = 1, vpnOnlyCount = 1, blockedCount = 0))
+        assertEquals(CHANNEL_BLOCK, resolvePolicyFilter(CHANNEL_BLOCK, wifiOnlyCount = 0, vpnOnlyCount = 0, blockedCount = 2))
+        assertEquals("wlan0", resolvePolicyFilter("wlan0", wifiOnlyCount = 0, vpnOnlyCount = 0, blockedCount = 0))
     }
 
     @Test
     fun resolvePolicyFilterPreservesEffectiveChannelFilter() {
         assertEquals(
             CHANNEL_BLOCK,
-            resolvePolicyFilter(CHANNEL_BLOCK, wifiOnlyCount = 0, blockedCount = 0, byEffectiveChannel = true)
+            resolvePolicyFilter(CHANNEL_BLOCK, wifiOnlyCount = 0, vpnOnlyCount = 0, blockedCount = 0, byEffectiveChannel = true)
         )
         assertEquals(
             CHANNEL_WIFI_ONLY,
-            resolvePolicyFilter(CHANNEL_WIFI_ONLY, wifiOnlyCount = 0, blockedCount = 0, byEffectiveChannel = true)
+            resolvePolicyFilter(CHANNEL_WIFI_ONLY, wifiOnlyCount = 0, vpnOnlyCount = 0, blockedCount = 0, byEffectiveChannel = true)
+        )
+        assertEquals(
+            CHANNEL_VPN_ONLY,
+            resolvePolicyFilter(CHANNEL_VPN_ONLY, wifiOnlyCount = 0, vpnOnlyCount = 0, blockedCount = 0, byEffectiveChannel = true)
         )
     }
 

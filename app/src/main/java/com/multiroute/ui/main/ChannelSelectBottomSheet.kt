@@ -38,6 +38,7 @@ import com.multiroute.ui.common.AutoSizeDialogTitle
 import com.multiroute.model.AppItem
 import com.multiroute.model.CHANNEL_BLOCK
 import com.multiroute.model.CHANNEL_DEFAULT
+import com.multiroute.model.CHANNEL_VPN_ONLY
 import com.multiroute.model.CHANNEL_WIFI_ONLY
 import com.multiroute.model.NetworkChannel
 import com.multiroute.model.PolicyTargets
@@ -252,9 +253,14 @@ internal fun ChannelSelectBottomSheet(
         item(key = "quick-policies-row") {
             QuickPolicyRow(
                 wifiOnlySelected = PolicyTargets.isWifiOnly(app.targetChannelId),
+                vpnOnlySelected = PolicyTargets.isVpnOnly(app.targetChannelId),
                 blockSelected = blockedByPolicy,
+                vpnOnlyEnabled = !isVpnOwner,
                 onWifiOnlyClick = {
                     onSelectChannel(PolicyTargets.toggleSelection(app.targetChannelId, CHANNEL_WIFI_ONLY))
+                },
+                onVpnOnlyClick = {
+                    onSelectChannel(PolicyTargets.toggleSelection(app.targetChannelId, CHANNEL_VPN_ONLY))
                 },
                 onBlockClick = {
                     onSelectChannel(PolicyTargets.toggleSelection(app.targetChannelId, CHANNEL_BLOCK))
@@ -860,8 +866,10 @@ internal fun BatchChannelSelectBottomSheet(
         item(key = "batch-quick-policies-row") {
             QuickPolicyRow(
                 wifiOnlySelected = null,
+                vpnOnlySelected = null,
                 blockSelected = null,
                 onWifiOnlyClick = { onSelectChannel(CHANNEL_WIFI_ONLY) },
+                onVpnOnlyClick = { onSelectChannel(CHANNEL_VPN_ONLY) },
                 onBlockClick = { onSelectChannel(CHANNEL_BLOCK) }
             )
         }
@@ -898,12 +906,17 @@ internal fun CompactBypassNotice(
     }
 }
 
+private enum class QuickPolicyTone { PRIMARY, TERTIARY, DESTRUCTIVE }
+
 @Composable
 internal fun QuickPolicyRow(
     wifiOnlySelected: Boolean?,
+    vpnOnlySelected: Boolean? = null,
     blockSelected: Boolean?,
     onWifiOnlyClick: () -> Unit,
+    onVpnOnlyClick: () -> Unit = {},
     onBlockClick: () -> Unit,
+    vpnOnlyEnabled: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     Row(
@@ -917,8 +930,21 @@ internal fun QuickPolicyRow(
             subtitle = stringResource(R.string.policy_wifi_only_short_desc),
             icon = R.drawable.ic_symbol_wifi,
             selected = wifiOnlySelected,
-            destructive = false,
+            tone = QuickPolicyTone.PRIMARY,
             onClick = onWifiOnlyClick,
+            modifier = Modifier.weight(1f).fillMaxHeight()
+        )
+        QuickPolicyTile(
+            title = stringResource(R.string.policy_vpn_only),
+            subtitle = stringResource(
+                if (vpnOnlyEnabled) R.string.policy_vpn_only_short_desc
+                else R.string.policy_vpn_only_self_disabled
+            ),
+            icon = R.drawable.ic_symbol_vpn_key,
+            selected = vpnOnlySelected,
+            tone = QuickPolicyTone.TERTIARY,
+            enabled = vpnOnlyEnabled,
+            onClick = onVpnOnlyClick,
             modifier = Modifier.weight(1f).fillMaxHeight()
         )
         QuickPolicyTile(
@@ -926,7 +952,7 @@ internal fun QuickPolicyRow(
             subtitle = stringResource(R.string.policy_block_internet_short_desc),
             icon = R.drawable.ic_symbol_block,
             selected = blockSelected,
-            destructive = true,
+            tone = QuickPolicyTone.DESTRUCTIVE,
             onClick = onBlockClick,
             modifier = Modifier.weight(1f).fillMaxHeight()
         )
@@ -939,41 +965,58 @@ private fun QuickPolicyTile(
     subtitle: String,
     @DrawableRes icon: Int,
     selected: Boolean?,
-    destructive: Boolean,
+    tone: QuickPolicyTone,
     onClick: () -> Unit,
+    enabled: Boolean = true,
     modifier: Modifier = Modifier
 ) {
-    val isSelected = selected == true
+    val isSelected = selected == true && enabled
     val containerColor = when {
-        isSelected && destructive -> MaterialTheme.colorScheme.errorContainer
+        !enabled -> MaterialTheme.colorScheme.surfaceContainerLowest
+        isSelected && tone == QuickPolicyTone.DESTRUCTIVE -> MaterialTheme.colorScheme.errorContainer
+        isSelected && tone == QuickPolicyTone.TERTIARY -> MaterialTheme.colorScheme.tertiaryContainer
         isSelected -> MaterialTheme.colorScheme.secondaryContainer
         else -> MaterialTheme.colorScheme.surfaceContainerHigh
     }
     val border = when {
-        isSelected && destructive -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.error)
+        !enabled -> null
+        isSelected && tone == QuickPolicyTone.DESTRUCTIVE -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.error)
+        isSelected && tone == QuickPolicyTone.TERTIARY -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.tertiary)
         isSelected -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
         else -> null
     }
     val iconTint = when {
-        isSelected && destructive -> MaterialTheme.colorScheme.error
+        !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+        isSelected && tone == QuickPolicyTone.DESTRUCTIVE -> MaterialTheme.colorScheme.error
+        isSelected && tone == QuickPolicyTone.TERTIARY -> MaterialTheme.colorScheme.tertiary
         isSelected -> MaterialTheme.colorScheme.onSecondaryContainer
-        destructive -> MaterialTheme.colorScheme.error.copy(alpha = 0.85f)
+        tone == QuickPolicyTone.DESTRUCTIVE -> MaterialTheme.colorScheme.error.copy(alpha = 0.85f)
+        tone == QuickPolicyTone.TERTIARY -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.9f)
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     val titleColor = when {
-        isSelected && destructive -> MaterialTheme.colorScheme.onErrorContainer
+        !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+        isSelected && tone == QuickPolicyTone.DESTRUCTIVE -> MaterialTheme.colorScheme.onErrorContainer
+        isSelected && tone == QuickPolicyTone.TERTIARY -> MaterialTheme.colorScheme.onTertiaryContainer
         isSelected -> MaterialTheme.colorScheme.onSecondaryContainer
         else -> MaterialTheme.colorScheme.onSurface
     }
     val subtitleColor = when {
-        isSelected && destructive -> MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f)
+        !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+        isSelected && tone == QuickPolicyTone.DESTRUCTIVE -> MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f)
+        isSelected && tone == QuickPolicyTone.TERTIARY -> MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.85f)
         isSelected -> MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
-    val checkTint = if (destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+    val checkTint = when (tone) {
+        QuickPolicyTone.DESTRUCTIVE -> MaterialTheme.colorScheme.error
+        QuickPolicyTone.TERTIARY -> MaterialTheme.colorScheme.tertiary
+        QuickPolicyTone.PRIMARY -> MaterialTheme.colorScheme.primary
+    }
 
     Surface(
         onClick = onClick,
+        enabled = enabled,
         modifier = modifier.semantics {
             role = Role.RadioButton
             if (selected != null) {
@@ -987,7 +1030,7 @@ private fun QuickPolicyTile(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(horizontal = 10.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(

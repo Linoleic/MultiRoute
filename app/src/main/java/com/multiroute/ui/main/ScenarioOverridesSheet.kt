@@ -1091,6 +1091,7 @@ private fun ScenarioChannelPickerSheet(
         item(key = "scenario-quick-policies-row") {
             QuickPolicyRow(
                 wifiOnlySelected = if (isSingle) request.currentTarget == com.multiroute.model.CHANNEL_WIFI_ONLY else null,
+                vpnOnlySelected = if (isSingle) request.currentTarget == com.multiroute.model.CHANNEL_VPN_ONLY else null,
                 blockSelected = if (isSingle) request.currentTarget == com.multiroute.model.CHANNEL_BLOCK else null,
                 onWifiOnlyClick = {
                     val target = if (isSingle) {
@@ -1100,6 +1101,17 @@ private fun ScenarioChannelPickerSheet(
                         )
                     } else {
                         com.multiroute.model.CHANNEL_WIFI_ONLY
+                    }
+                    onSelect(target)
+                },
+                onVpnOnlyClick = {
+                    val target = if (isSingle) {
+                        com.multiroute.model.PolicyTargets.toggleSelection(
+                            request.currentTarget,
+                            com.multiroute.model.CHANNEL_VPN_ONLY
+                        )
+                    } else {
+                        com.multiroute.model.CHANNEL_VPN_ONLY
                     }
                     onSelect(target)
                 },

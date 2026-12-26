@@ -5,6 +5,7 @@ import android.graphics.drawable.Drawable
 const val CHANNEL_DEFAULT = "default"
 const val CHANNEL_BLOCK = "policy:block"
 const val CHANNEL_WIFI_ONLY = "policy:wifi_only"
+const val CHANNEL_VPN_ONLY = "policy:vpn_only"
 
 object PolicyTargets {
     /** Published into `rules_cache` for blocked UIDs so VPN hooks exclude them without pinning cellular. */
@@ -12,7 +13,8 @@ object PolicyTargets {
 
     fun isBlock(target: String?): Boolean = target == CHANNEL_BLOCK
     fun isWifiOnly(target: String?): Boolean = target == CHANNEL_WIFI_ONLY
-    fun isPolicyTarget(target: String?): Boolean = isBlock(target) || isWifiOnly(target)
+    fun isVpnOnly(target: String?): Boolean = target == CHANNEL_VPN_ONLY
+    fun isPolicyTarget(target: String?): Boolean = isBlock(target) || isWifiOnly(target) || isVpnOnly(target)
 
     /** Tapping an already-selected quick policy tile restores [CHANNEL_DEFAULT]. */
     fun toggleSelection(currentTarget: String?, policyTarget: String): String =

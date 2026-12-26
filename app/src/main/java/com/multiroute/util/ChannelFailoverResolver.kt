@@ -167,7 +167,8 @@ object ChannelFailoverResolver {
         hotspotInterfaces: Set<String> = emptySet(),
         isVpnLoop: (uid: Int, iface: String) -> Boolean = { _, _ -> false },
         vpnInterfaces: Map<String, List<String>> = emptyMap(),
-        wifiInterfaces: List<String> = emptyList()
+        wifiInterfaces: List<String> = emptyList(),
+        vpnChannelInterfaces: List<String> = emptyList()
     ): FailoverResolution {
         val activeMap = linkedMapOf<String, MutableList<Int>>()
         val fallbacks = linkedMapOf<String, String>()
@@ -188,6 +189,21 @@ object ChannelFailoverResolver {
                 }
                 if (wifiIface != null) {
                     activeMap.getOrPut(wifiIface) { mutableListOf() }.add(uid)
+                    strictFailClosed.add(uid)
+                } else {
+                    blocked.add(uid)
+                }
+                continue
+            }
+            if (PolicyTargets.isVpnOnly(originalTarget)) {
+                val vpnIface = vpnChannelInterfaces.firstOrNull {
+                    RouteRuleBuilder.isValidInterfaceName(it) &&
+                        it in onlineInterfaces &&
+                        it !in hotspotInterfaces &&
+                        !isVpnLoop(uid, it)
+                }
+                if (vpnIface != null) {
+                    activeMap.getOrPut(vpnIface) { mutableListOf() }.add(uid)
                     strictFailClosed.add(uid)
                 } else {
                     blocked.add(uid)

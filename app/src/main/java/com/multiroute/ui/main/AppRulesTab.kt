@@ -55,6 +55,7 @@ import com.multiroute.R
 import com.multiroute.model.AppItem
 import com.multiroute.model.CHANNEL_BLOCK
 import com.multiroute.model.CHANNEL_DEFAULT
+import com.multiroute.model.CHANNEL_VPN_ONLY
 import com.multiroute.model.CHANNEL_WIFI_ONLY
 import com.multiroute.model.NetworkChannel
 import com.multiroute.theme.AppMotion
@@ -278,6 +279,7 @@ private fun AppRulesContent(
                             selectedTarget != FILTER_IPV6_DISABLED &&
                             selectedTarget != "configured" &&
                             !(selectedTarget == CHANNEL_WIFI_ONLY && uiState.routing.wifiOnlyAppsCount > 0) &&
+                            !(selectedTarget == CHANNEL_VPN_ONLY && uiState.routing.vpnOnlyAppsCount > 0) &&
                             !(selectedTarget == CHANNEL_BLOCK && uiState.routing.blockedAppsCount > 0) &&
                             uiState.channels.none { !it.isHotspot && (it.id == selectedTarget || it.interfaceName == selectedTarget) }
                         ) {
@@ -339,6 +341,30 @@ private fun AppRulesContent(
                                 )
                                 Spacer(Modifier.width(6.dp))
                                 Text(stringResource(R.string.ui_filter_wifi_only, uiState.routing.wifiOnlyAppsCount))
+                            }
+                        }
+                        if (uiState.routing.vpnOnlyAppsCount > 0) {
+                            ToggleButton(
+                                checked = uiState.filterChannelId == CHANNEL_VPN_ONLY,
+                                onCheckedChange = {
+                                    viewModel.setFilterChannelId(
+                                        if (uiState.filterChannelId == CHANNEL_VPN_ONLY) null else CHANNEL_VPN_ONLY
+                                    )
+                                },
+                                shapes = toggleShapes,
+                                colors = toggleColors,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                            ) {
+                                Icon(
+                                    painter = painterResource(
+                                        if (uiState.filterChannelId == CHANNEL_VPN_ONLY) R.drawable.ic_symbol_check
+                                        else R.drawable.ic_symbol_vpn_key
+                                    ),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(stringResource(R.string.ui_filter_vpn_only, uiState.routing.vpnOnlyAppsCount))
                             }
                         }
                         if (uiState.routing.blockedAppsCount > 0) {
@@ -927,6 +953,35 @@ private fun AppChannelBadge(
                     Text(
                         text = stringResource(
                             if (wifiOnline) R.string.policy_wifi_only else R.string.policy_wifi_only_blocked_short
+                        ),
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        } else if (com.multiroute.model.PolicyTargets.isVpnOnly(targetChannelId)) {
+            val vpnOnline = channels.any { it.isVpn && !it.isHotspot }
+            Surface(
+                shape = CircleShape,
+                color = if (vpnOnline) MaterialTheme.colorScheme.tertiaryContainer
+                else MaterialTheme.colorScheme.errorContainer,
+                contentColor = if (vpnOnline) MaterialTheme.colorScheme.onTertiaryContainer
+                else MaterialTheme.colorScheme.onErrorContainer
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_symbol_vpn_key),
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = stringResource(
+                            if (vpnOnline) R.string.policy_vpn_only else R.string.policy_vpn_only_blocked_short
                         ),
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                         maxLines = 1,

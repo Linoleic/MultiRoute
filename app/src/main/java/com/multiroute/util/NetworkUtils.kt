@@ -1661,6 +1661,8 @@ object NetworkUtils {
             context.getString(com.multiroute.R.string.policy_block_internet)
         com.multiroute.model.PolicyTargets.isWifiOnly(target) ->
             context.getString(com.multiroute.R.string.policy_wifi_only)
+        com.multiroute.model.PolicyTargets.isVpnOnly(target) ->
+            context.getString(com.multiroute.R.string.policy_vpn_only)
         com.multiroute.cellular.CellularTargets.isSim(target) ->
             context.getString(com.multiroute.R.string.cellular_saved_unavailable)
         else -> VpnTargets.packageOf(target)?.let { pkg ->

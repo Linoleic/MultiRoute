@@ -11,6 +11,7 @@ import com.multiroute.data.RuleTarget
 import com.multiroute.model.AppItem
 import com.multiroute.model.CHANNEL_BLOCK
 import com.multiroute.model.CHANNEL_DEFAULT
+import com.multiroute.model.CHANNEL_VPN_ONLY
 import com.multiroute.model.CHANNEL_WIFI_ONLY
 import com.multiroute.model.NetworkChannel
 import com.multiroute.model.PolicyTargets
@@ -597,6 +598,7 @@ internal class AppRoutingDelegate(
             val showSys = routing.showSystemApps
             val ipv6DisabledCount = allApps.count { it.ipv6Disabled }
             val wifiOnlyCount = allApps.count { PolicyTargets.isWifiOnly(it.targetChannelId) }
+            val vpnOnlyCount = allApps.count { PolicyTargets.isVpnOnly(it.targetChannelId) }
             val blockedCount = allApps.count { PolicyTargets.isBlock(it.targetChannelId) }
             val filterChannel = resolvePolicyFilter(
                 resolveIpv6DisabledFilter(
@@ -604,6 +606,7 @@ internal class AppRoutingDelegate(
                     ipv6DisabledCount
                 ),
                 wifiOnlyCount = wifiOnlyCount,
+                vpnOnlyCount = vpnOnlyCount,
                 blockedCount = blockedCount,
                 byEffectiveChannel = routing.filterByEffectiveChannel
             )
@@ -642,6 +645,7 @@ internal class AppRoutingDelegate(
                     proxyGatewayRuleCount = proxyGatewayRuleKeys.size,
                     ipv6DisabledAppsCount = ipv6DisabledCount,
                     wifiOnlyAppsCount = wifiOnlyCount,
+                    vpnOnlyAppsCount = vpnOnlyCount,
                     blockedAppsCount = blockedCount,
                     totalAppsCount = allApps.size,
                     configuredAppsCount = configuredCount
@@ -663,12 +667,14 @@ internal fun resolveIpv6DisabledFilter(filter: String?, ipv6DisabledCount: Int):
 internal fun resolvePolicyFilter(
     filter: String?,
     wifiOnlyCount: Int,
+    vpnOnlyCount: Int = 0,
     blockedCount: Int,
     byEffectiveChannel: Boolean = false
 ): String? {
     if (byEffectiveChannel) return filter
     return when {
         filter == CHANNEL_WIFI_ONLY && wifiOnlyCount <= 0 -> null
+        filter == CHANNEL_VPN_ONLY && vpnOnlyCount <= 0 -> null
         filter == CHANNEL_BLOCK && blockedCount <= 0 -> null
         else -> filter
     }

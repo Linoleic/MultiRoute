@@ -224,12 +224,50 @@ class ChannelFailoverResolverTest {
         val default = com.multiroute.model.CHANNEL_DEFAULT
         val block = com.multiroute.model.CHANNEL_BLOCK
         val wifiOnly = com.multiroute.model.CHANNEL_WIFI_ONLY
+        val vpnOnly = com.multiroute.model.CHANNEL_VPN_ONLY
 
         assertEquals(block, com.multiroute.model.PolicyTargets.toggleSelection(default, block))
         assertEquals(default, com.multiroute.model.PolicyTargets.toggleSelection(block, block))
         assertEquals(wifiOnly, com.multiroute.model.PolicyTargets.toggleSelection(null, wifiOnly))
         assertEquals(default, com.multiroute.model.PolicyTargets.toggleSelection(wifiOnly, wifiOnly))
+        assertEquals(vpnOnly, com.multiroute.model.PolicyTargets.toggleSelection(default, vpnOnly))
+        assertEquals(default, com.multiroute.model.PolicyTargets.toggleSelection(vpnOnly, vpnOnly))
         assertEquals(block, com.multiroute.model.PolicyTargets.toggleSelection(wifiOnly, block))
         assertEquals(wifiOnly, com.multiroute.model.PolicyTargets.toggleSelection(block, wifiOnly))
+        assertEquals(vpnOnly, com.multiroute.model.PolicyTargets.toggleSelection(wifiOnly, vpnOnly))
+    }
+
+    @Test
+    fun vpnOnlyPolicyIsStrictFailClosedAndNeverFallsBackToPhysicalLinks() {
+        val raw = mapOf(
+            10400 to com.multiroute.model.CHANNEL_VPN_ONLY,
+            10401 to com.multiroute.model.CHANNEL_VPN_ONLY // simulates VPN owner UID (self-loop)
+        )
+
+        // With tun0 online: 10400 pins tun0 with strict fail-closed; 10401 skips self-loop and blocks
+        val withVpn = ChannelFailoverResolver.resolveAssignments(
+            rawUidTargets = raw,
+            simInterfaces = emptyMap(),
+            onlineInterfaces = setOf("tun0", "wlan0", "rmnet_data0"),
+            backupMap = emptyMap(),
+            autoFailoverEnabled = true,
+            isVpnLoop = { uid, iface -> uid == 10401 && iface == "tun0" },
+            vpnChannelInterfaces = listOf("tun0")
+        )
+        assertEquals(mapOf("tun0" to listOf(10400)), withVpn.activeChannelMap)
+        assertEquals(setOf(10400), withVpn.strictFailClosedUids)
+        assertEquals(setOf(10401), withVpn.blockedUids)
+
+        // With no VPN online (only Wi-Fi + cellular): BOTH blocked, never falls back!
+        val withoutVpn = ChannelFailoverResolver.resolveAssignments(
+            rawUidTargets = raw,
+            simInterfaces = emptyMap(),
+            onlineInterfaces = setOf("wlan0", "rmnet_data0"),
+            backupMap = emptyMap(),
+            autoFailoverEnabled = true,
+            vpnChannelInterfaces = emptyList()
+        )
+        assertTrue(withoutVpn.activeChannelMap.isEmpty())
+        assertEquals(setOf(10400, 10401), withoutVpn.blockedUids)
     }
 }
