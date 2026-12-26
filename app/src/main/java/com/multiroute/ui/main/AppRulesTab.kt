@@ -1036,7 +1036,7 @@ private fun AppChannelBadge(
 @Preview(name = "Routing rows, tablet dark", widthDp = 760, uiMode = android.content.res.Configuration.UI_MODE_NIGHT_YES, showBackground = true)
 @Composable
 private fun AppItemRowPreview() {
-    MultiRouteTheme(dynamicColor = false) {
+    MultiRouteTheme(keyColor = com.multiroute.theme.DEFAULT_STATIC_SEED_ARGB) {
         Surface {
             BoxWithConstraints {
                 val stackChannel = maxWidth < 360.dp || LocalDensity.current.fontScale >= 1.5f

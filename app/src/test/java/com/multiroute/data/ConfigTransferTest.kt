@@ -151,6 +151,25 @@ class ConfigTransferTest {
             false,
             withPredictiveBack.rulesSettings.getValue(ConfigTransfer.Section.APPEARANCE)[RouteConfigProvider.KEY_PREDICTIVE_BACK]
         )
+
+        val extended = ConfigTransfer.parse(document().put("appearance", JSONObject()
+            .put("themeMode", "amoled").put("dynamicColor", false)
+            .put("keyColor", 0xFF009688.toInt())
+            .put("paletteStyle", "Vibrant")
+            .put("colorSpec", "SPEC_2021")
+            .put("predictiveBack", true).put("language", "en")).toString())!!
+        val extSettings = extended.rulesSettings.getValue(ConfigTransfer.Section.APPEARANCE)
+        assertEquals("amoled", extSettings[RouteConfigProvider.KEY_THEME_MODE])
+        assertEquals(0xFF009688.toInt(), extSettings[RouteConfigProvider.KEY_THEME_KEY_COLOR])
+        assertEquals("Vibrant", extSettings[RouteConfigProvider.KEY_THEME_PALETTE_STYLE])
+        assertEquals("SPEC_2021", extSettings[RouteConfigProvider.KEY_THEME_COLOR_SPEC])
+
+        assertNull(ConfigTransfer.parse(document().put("appearance", JSONObject()
+            .put("themeMode", "dark").put("dynamicColor", true)
+            .put("paletteStyle", "Bogus").put("language", "en")).toString()))
+        assertNull(ConfigTransfer.parse(document().put("appearance", JSONObject()
+            .put("themeMode", "dark").put("dynamicColor", true)
+            .put("colorSpec", "SPEC_9999").put("language", "en")).toString()))
     }
 
     @Test

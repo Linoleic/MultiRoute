@@ -18,9 +18,12 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
@@ -46,12 +49,18 @@ private val ExpressiveShapes = Shapes(
  */
 object ThemeSettings {
     var mode by mutableStateOf("system")
+    var keyColor by mutableIntStateOf(0)
+    var paletteStyle by mutableStateOf(ThemePaletteStyle.TonalSpot)
+    var colorSpec by mutableStateOf(ThemeColorSpec.SPEC_2025)
     var dynamicColor by mutableStateOf(true)
     var predictiveBack by mutableStateOf(true)
 
     fun load(context: Context) {
         mode = RouteConfigProvider.getThemeMode(context)
-        dynamicColor = RouteConfigProvider.isDynamicColor(context)
+        keyColor = RouteConfigProvider.getThemeKeyColor(context)
+        paletteStyle = ThemePaletteStyle.fromName(RouteConfigProvider.getThemePaletteStyle(context))
+        colorSpec = ThemeColorSpec.fromName(RouteConfigProvider.getThemeColorSpec(context))
+        dynamicColor = keyColor == 0
         predictiveBack = RouteConfigProvider.isPredictiveBackEnabled(context)
     }
 }
@@ -62,10 +71,13 @@ fun MultiRouteTheme(
     // The stored preference wins; "system" (the default) follows the device.
     darkTheme: Boolean = when (ThemeSettings.mode) {
         "light" -> false
-        "dark" -> true
+        "dark", "amoled" -> true
         else -> isSystemInDarkTheme()
     },
-    dynamicColor: Boolean = ThemeSettings.dynamicColor,
+    isAmoled: Boolean = ThemeSettings.mode == "amoled",
+    keyColor: Int = ThemeSettings.keyColor,
+    paletteStyle: ThemePaletteStyle = ThemeSettings.paletteStyle,
+    colorSpec: ThemeColorSpec = ThemeSettings.colorSpec,
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
@@ -73,12 +85,25 @@ fun MultiRouteTheme(
     if (!view.isInEditMode) {
         SideEffect {
             val window = (view.context as? Activity)?.window ?: return@SideEffect
-            WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !darkTheme
+            WindowCompat.getInsetsController(window, view).apply {
+                isAppearanceLightStatusBars = !darkTheme
+                isAppearanceLightNavigationBars = !darkTheme
+            }
         }
+    }
+    val seedArgb = resolveEffectiveSeedArgb(context, darkTheme, keyColor)
+    val targetScheme = remember(seedArgb, darkTheme, isAmoled, paletteStyle, colorSpec) {
+        buildColorScheme(
+            seedArgb = seedArgb,
+            isDark = darkTheme,
+            isAmoled = isAmoled,
+            style = paletteStyle,
+            spec = colorSpec
+        )
     }
     // Animate colors, not the application subtree: theme changes must preserve navigation and scroll state.
     MaterialExpressiveTheme(
-        colorScheme = animatedScheme(colorSchemeFor(context, darkTheme, dynamicColor)),
+        colorScheme = animatedScheme(targetScheme),
         motionScheme = MotionScheme.expressive(),
         shapes = ExpressiveShapes,
         typography = Typography,
@@ -86,13 +111,16 @@ fun MultiRouteTheme(
     )
 }
 
-private fun colorSchemeFor(context: Context, darkTheme: Boolean, dynamicColor: Boolean): ColorScheme =
-    when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        darkTheme -> DarkColorScheme
-        else -> LightColorScheme
+internal fun resolveEffectiveSeedArgb(context: Context, darkTheme: Boolean, keyColor: Int): Int {
+    if (keyColor != 0) return keyColor
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        runCatching {
+            (if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)).primary.toArgb()
+        }.getOrDefault(DEFAULT_SEED_COLOR.toArgb())
+    } else {
+        DEFAULT_SEED_COLOR.toArgb()
     }
+}
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -140,4 +168,16 @@ private fun animatedScheme(target: ColorScheme): ColorScheme = target.copy(
     surfaceContainerHighest = themeColor(target.surfaceContainerHighest),
     surfaceContainerLow = themeColor(target.surfaceContainerLow),
     surfaceContainerLowest = themeColor(target.surfaceContainerLowest),
+    primaryFixed = themeColor(target.primaryFixed),
+    primaryFixedDim = themeColor(target.primaryFixedDim),
+    onPrimaryFixed = themeColor(target.onPrimaryFixed),
+    onPrimaryFixedVariant = themeColor(target.onPrimaryFixedVariant),
+    secondaryFixed = themeColor(target.secondaryFixed),
+    secondaryFixedDim = themeColor(target.secondaryFixedDim),
+    onSecondaryFixed = themeColor(target.onSecondaryFixed),
+    onSecondaryFixedVariant = themeColor(target.onSecondaryFixedVariant),
+    tertiaryFixed = themeColor(target.tertiaryFixed),
+    tertiaryFixedDim = themeColor(target.tertiaryFixedDim),
+    onTertiaryFixed = themeColor(target.onTertiaryFixed),
+    onTertiaryFixedVariant = themeColor(target.onTertiaryFixedVariant),
 )

@@ -84,6 +84,9 @@ class RouteConfigProvider : ContentProvider() {
         // --- and so everything the app needs at startup is read from one place.
         const val KEY_THEME_MODE = "theme_mode"
         const val KEY_DYNAMIC_COLOR = "dynamic_color"
+        const val KEY_THEME_KEY_COLOR = "theme_key_color"
+        const val KEY_THEME_PALETTE_STYLE = "theme_palette_style"
+        const val KEY_THEME_COLOR_SPEC = "theme_color_spec"
         const val KEY_PREDICTIVE_BACK = "predictive_back_enabled"
         const val KEY_LANGUAGE = "language"
 
@@ -417,7 +420,7 @@ class RouteConfigProvider : ContentProvider() {
                 .edit().putInt(KEY_SECONDARY_CELLULAR_PREFERRED_MODE, mode).apply()
         }
 
-        /** `system` (default), `light` or `dark`. */
+        /** `system` (default), `light`, `dark`, or `amoled`. */
         fun getThemeMode(context: Context): String {
             val sp = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
             return sp.getString(KEY_THEME_MODE, "system") ?: "system"
@@ -437,6 +440,48 @@ class RouteConfigProvider : ContentProvider() {
         fun setDynamicColor(context: Context, enabled: Boolean) {
             context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
                 .edit().putBoolean(KEY_DYNAMIC_COLOR, enabled).apply()
+        }
+
+        /** `0` = dynamic wallpaper color (Android 12+); non-zero = ARGB seed color. */
+        fun getThemeKeyColor(context: Context): Int {
+            val sp = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            return if (sp.contains(KEY_THEME_KEY_COLOR)) {
+                sp.getInt(KEY_THEME_KEY_COLOR, 0)
+            } else if (!isDynamicColor(context)) {
+                com.multiroute.theme.DEFAULT_STATIC_SEED_ARGB
+            } else {
+                0
+            }
+        }
+
+        fun setThemeKeyColor(context: Context, argb: Int) {
+            context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putInt(KEY_THEME_KEY_COLOR, argb)
+                .putBoolean(KEY_DYNAMIC_COLOR, argb == 0)
+                .apply()
+        }
+
+        fun getThemePaletteStyle(context: Context): String {
+            val sp = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            return sp.getString(KEY_THEME_PALETTE_STYLE, com.multiroute.theme.ThemePaletteStyle.TonalSpot.name)
+                ?: com.multiroute.theme.ThemePaletteStyle.TonalSpot.name
+        }
+
+        fun setThemePaletteStyle(context: Context, styleName: String) {
+            context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                .edit().putString(KEY_THEME_PALETTE_STYLE, styleName).apply()
+        }
+
+        fun getThemeColorSpec(context: Context): String {
+            val sp = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            return sp.getString(KEY_THEME_COLOR_SPEC, com.multiroute.theme.ThemeColorSpec.SPEC_2025.wireName)
+                ?: com.multiroute.theme.ThemeColorSpec.SPEC_2025.wireName
+        }
+
+        fun setThemeColorSpec(context: Context, specName: String) {
+            context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                .edit().putString(KEY_THEME_COLOR_SPEC, specName).apply()
         }
 
         /** Predictive back animations and edge-swipe previews (Android 13+); on by default. */

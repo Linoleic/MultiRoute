@@ -104,6 +104,7 @@ fun MainScreen(
     LaunchedEffect(uiState.configAppearanceImported) {
         if (uiState.configAppearanceImported) {
             viewModel.consumeConfigAppearanceImport()
+            com.multiroute.theme.ThemeSettings.load(importContext)
             com.multiroute.util.AppLocaleHelper.applyLanguage(
                 importContext,
                 RouteConfigProvider.getLanguage(importContext)

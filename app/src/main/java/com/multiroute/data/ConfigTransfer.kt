@@ -152,6 +152,9 @@ object ConfigTransfer {
         root.put("appearance", JSONObject()
             .put("themeMode", RouteConfigProvider.getThemeMode(context))
             .put("dynamicColor", RouteConfigProvider.isDynamicColor(context))
+            .put("keyColor", RouteConfigProvider.getThemeKeyColor(context))
+            .put("paletteStyle", RouteConfigProvider.getThemePaletteStyle(context))
+            .put("colorSpec", RouteConfigProvider.getThemeColorSpec(context))
             .put("predictiveBack", RouteConfigProvider.isPredictiveBackEnabled(context))
             .put("language", RouteConfigProvider.getLanguage(context)))
         val last = RouteConfigProvider.getLastSecondaryWifi(context)
@@ -306,8 +309,25 @@ object ConfigTransfer {
             if (root.has("appearance")) {
                 val a = root.obj("appearance")
                 ruleSettings[Section.APPEARANCE] = buildMap {
-                    put(RouteConfigProvider.KEY_THEME_MODE, a.string("themeMode").also { require(it in setOf("system", "light", "dark")) })
+                    put(RouteConfigProvider.KEY_THEME_MODE, a.string("themeMode").also { require(it in setOf("system", "light", "dark", "amoled")) })
                     put(RouteConfigProvider.KEY_DYNAMIC_COLOR, a.boolean("dynamicColor"))
+                    if (a.has("keyColor")) {
+                        val kc = a.get("keyColor")
+                        require(kc is Int)
+                        put(RouteConfigProvider.KEY_THEME_KEY_COLOR, kc)
+                    }
+                    if (a.has("paletteStyle")) {
+                        val style = a.string("paletteStyle")
+                        val validStyles = com.multiroute.theme.ThemePaletteStyle.entries.map { it.name }.toSet()
+                        require(style in validStyles)
+                        put(RouteConfigProvider.KEY_THEME_PALETTE_STYLE, style)
+                    }
+                    if (a.has("colorSpec")) {
+                        val spec = a.string("colorSpec")
+                        val validSpecs = com.multiroute.theme.ThemeColorSpec.entries.map { it.wireName }.toSet()
+                        require(spec in validSpecs)
+                        put(RouteConfigProvider.KEY_THEME_COLOR_SPEC, spec)
+                    }
                     if (a.has("predictiveBack")) {
                         put(RouteConfigProvider.KEY_PREDICTIVE_BACK, a.boolean("predictiveBack"))
                     }
