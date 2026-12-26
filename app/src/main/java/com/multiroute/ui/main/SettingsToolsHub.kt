@@ -576,17 +576,23 @@ private fun PreferenceDetail(
                         }
                     }
                 }
-                PreferencePage.APPEARANCE -> item(key = if (showingThemeSubpage) "theme_subpage" else "appearance") {
-                    if (showingThemeSubpage) {
-                        ThemeSettingsContent()
-                    } else {
-                        AppearanceSettingsPanel(
-                            uiState = uiState,
-                            viewModel = viewModel,
-                            onOpenThemeSettings = {
-                                if (dualPane) showThemeSubpage = true else onOpenThemeSettings()
-                            }
-                        )
+                PreferencePage.APPEARANCE -> item(key = "appearance_pane") {
+                    AnimatedContent(
+                        targetState = showingThemeSubpage,
+                        transitionSpec = { AppMotion.hierarchy(forward = targetState) },
+                        label = "appearanceSubpage"
+                    ) { inThemePage ->
+                        if (inThemePage) {
+                            ThemeSettingsContent()
+                        } else {
+                            AppearanceSettingsPanel(
+                                uiState = uiState,
+                                viewModel = viewModel,
+                                onOpenThemeSettings = {
+                                    if (dualPane) showThemeSubpage = true else onOpenThemeSettings()
+                                }
+                            )
+                        }
                     }
                 }
                 PreferencePage.BACKUP -> item { BackupSettingsPanel(uiState, viewModel) }

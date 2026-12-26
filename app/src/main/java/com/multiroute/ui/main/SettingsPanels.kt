@@ -291,14 +291,13 @@ internal fun AppearanceSettingsPanel(
     viewModel: MainScreenViewModel,
     onOpenThemeSettings: () -> Unit = {}
 ) {
-    // 外观与语言：独立「主题与配色」入口 + 预测性返回 + 语言
+    // 外观与语言：独立「主题与配色」入口 + 语言
     val ctx = LocalContext.current
     val host = ctx as? android.app.Activity
     val themeMode = com.multiroute.theme.ThemeSettings.mode
     val amoled = com.multiroute.theme.ThemeSettings.amoled
     val keyColor = com.multiroute.theme.ThemeSettings.keyColor
     val language = RouteConfigProvider.getLanguage(ctx)
-    val predictiveBackSupported = isPredictiveBackSupported()
 
     val sourceLabel = stringResource(
         if (keyColor == 0 && isDynamicColorSupported()) R.string.settings_dynamic_color
@@ -326,7 +325,7 @@ internal fun AppearanceSettingsPanel(
         SegmentedListItem(
             onClick = onOpenThemeSettings,
             verticalAlignment = Alignment.CenterVertically,
-            shapes = ListItemDefaults.segmentedShapes(index = 0, count = 3),
+            shapes = ListItemDefaults.segmentedShapes(index = 0, count = 2),
             colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
             leadingContent = {
                 Icon(
@@ -366,20 +365,6 @@ internal fun AppearanceSettingsPanel(
             }
         )
 
-        SegmentedSwitchItem(
-            title = stringResource(com.multiroute.R.string.settings_predictive_back),
-            summary = if (predictiveBackSupported) null else stringResource(R.string.settings_predictive_back_unsupported),
-            checked = predictiveBackSupported && com.multiroute.theme.ThemeSettings.predictiveBack,
-            enabled = predictiveBackSupported,
-            icon = R.drawable.ic_symbol_swipe_right,
-            index = 1,
-            count = 3,
-            onCheckedChange = {
-                RouteConfigProvider.setPredictiveBackEnabled(ctx, it)
-                com.multiroute.theme.ThemeSettings.predictiveBack = it
-            }
-        )
-
         PreferenceChoiceRow(
             title = stringResource(com.multiroute.R.string.settings_language),
             choices = listOf(
@@ -389,8 +374,8 @@ internal fun AppearanceSettingsPanel(
             ),
             selected = language,
             icon = R.drawable.ic_symbol_translate,
-            index = 2,
-            count = 3,
+            index = 1,
+            count = 2,
             segmented = true,
             onSelect = { tag ->
                 if (language != tag) {

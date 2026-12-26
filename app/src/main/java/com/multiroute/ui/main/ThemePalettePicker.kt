@@ -4,9 +4,23 @@ import android.os.Build
 import androidx.activity.BackEventCompat
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -33,10 +47,12 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.multiroute.R
 import com.multiroute.data.RouteConfigProvider
-import com.multiroute.theme.AppMotion
 import com.multiroute.theme.ColorButtonPalette
 import com.multiroute.theme.RoutingDimensions
 import com.multiroute.theme.ThemeColorSpec
@@ -46,6 +62,7 @@ import com.multiroute.theme.computeColorButtonPalette
 import com.multiroute.theme.keyColorOptions
 import com.multiroute.theme.resolveEffectiveSeedArgb
 import com.multiroute.ui.common.ExpressiveSegmentedRow
+import com.multiroute.ui.common.SegmentedSwitchItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -93,37 +110,50 @@ internal fun ThemeColorSwatchRow(
     }
 
     LazyRow(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().height(68.dp),
         contentPadding = PaddingValues(horizontal = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (dynamicSupported) {
             item(key = 0) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                Box(
+                    modifier = Modifier.height(68.dp),
+                    contentAlignment = Alignment.TopCenter
                 ) {
                     ColorSwatchButton(
                         palette = swatches[0],
                         isSelected = selectedKeyColor == 0,
                         onClick = { onSelectKeyColor(0) }
                     )
-                    Text(
-                        text = stringResource(R.string.settings_theme_dynamic_short),
-                        style = MaterialTheme.typography.labelSmall,
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
                         color = if (selectedKeyColor == 0) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1
-                    )
+                        else MaterialTheme.colorScheme.surfaceContainerHighest,
+                        modifier = Modifier.align(Alignment.BottomCenter)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_theme_dynamic_short),
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 12.sp),
+                            color = if (selectedKeyColor == 0) MaterialTheme.colorScheme.onPrimary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                        )
+                    }
                 }
             }
         }
         items(keyColorOptions, key = { it }) { seedArgb ->
-            ColorSwatchButton(
-                palette = swatches[seedArgb],
-                isSelected = selectedKeyColor == seedArgb,
-                onClick = { onSelectKeyColor(seedArgb) }
-            )
+            Box(
+                modifier = Modifier.height(68.dp),
+                contentAlignment = Alignment.TopCenter
+            ) {
+                ColorSwatchButton(
+                    palette = swatches[seedArgb],
+                    isSelected = selectedKeyColor == seedArgb,
+                    onClick = { onSelectKeyColor(seedArgb) }
+                )
+            }
         }
     }
 }
@@ -299,6 +329,13 @@ internal fun ThemeSettingsContent() {
     val isAmoledEffective = isDark && amoled
     val effectiveSpec = colorSpec.effectiveFor(paletteStyle)
     val spec2025Supported = paletteStyle.supportsSpec2025
+    val predictiveBackSupported = isPredictiveBackSupported()
+    val sizeSpring = remember {
+        spring<IntSize>(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMedium
+        )
+    }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -309,57 +346,60 @@ internal fun ThemeSettingsContent() {
             shape = RoundedCornerShape(20.dp),
             color = MaterialTheme.colorScheme.surfaceContainer
         ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = stringResource(R.string.settings_theme_colors_title),
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.onSurface
+            // No spacedBy on the outer Column so AnimatedVisibility smoothly grows from exact 0dp.
+            Column(modifier = Modifier.padding(16.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_theme_colors_title),
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = stringResource(
+                                if (keyColor == 0 && isDynamicColorSupported()) R.string.settings_dynamic_color
+                                else R.string.settings_theme_custom_swatch
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+
+                    ThemeColorSwatchRow(
+                        selectedKeyColor = keyColor,
+                        isDark = isDark,
+                        isAmoled = isAmoledEffective,
+                        paletteStyle = paletteStyle,
+                        colorSpec = colorSpec,
+                        onSelectKeyColor = { nextArgb ->
+                            RouteConfigProvider.setThemeKeyColor(ctx, nextArgb)
+                            ThemeSettings.keyColor = nextArgb
+                            ThemeSettings.dynamicColor = nextArgb == 0
+                        }
                     )
-                    Text(
-                        text = stringResource(
-                            if (keyColor == 0 && isDynamicColorSupported()) R.string.settings_dynamic_color
-                            else R.string.settings_theme_custom_swatch
-                        ),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary
+
+                    ThemeModeSelectorRow(
+                        selectedMode = themeMode,
+                        onSelectMode = { mode ->
+                            RouteConfigProvider.setThemeMode(ctx, mode)
+                            ThemeSettings.mode = mode
+                        }
                     )
                 }
 
-                ThemeColorSwatchRow(
-                    selectedKeyColor = keyColor,
-                    isDark = isDark,
-                    isAmoled = isAmoledEffective,
-                    paletteStyle = paletteStyle,
-                    colorSpec = colorSpec,
-                    onSelectKeyColor = { nextArgb ->
-                        RouteConfigProvider.setThemeKeyColor(ctx, nextArgb)
-                        ThemeSettings.keyColor = nextArgb
-                        ThemeSettings.dynamicColor = nextArgb == 0
-                    }
-                )
-
-                ThemeModeSelectorRow(
-                    selectedMode = themeMode,
-                    onSelectMode = { mode ->
-                        RouteConfigProvider.setThemeMode(ctx, mode)
-                        ThemeSettings.mode = mode
-                    }
-                )
-
                 AnimatedVisibility(
                     visible = isDark,
-                    enter = AppMotion.expand(),
-                    exit = AppMotion.collapse()
+                    enter = expandVertically(sizeSpring, expandFrom = Alignment.Top) + fadeIn(tween(180)),
+                    exit = shrinkVertically(sizeSpring, shrinkTowards = Alignment.Top) + fadeOut(tween(150))
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(
+                        modifier = Modifier.padding(top = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                         Row(
                             modifier = Modifier
@@ -411,7 +451,7 @@ internal fun ThemeSettingsContent() {
                 selected = paletteStyle.name,
                 icon = R.drawable.ic_symbol_palette,
                 index = 0,
-                count = 2,
+                count = 3,
                 segmented = true,
                 onSelect = { styleName ->
                     val style = ThemePaletteStyle.fromName(styleName)
@@ -431,12 +471,26 @@ internal fun ThemeSettingsContent() {
                 enabled = spec2025Supported,
                 icon = R.drawable.ic_symbol_contrast,
                 index = 1,
-                count = 2,
+                count = 3,
                 segmented = true,
                 onSelect = { specName ->
                     val spec = ThemeColorSpec.fromName(specName)
                     RouteConfigProvider.setThemeColorSpec(ctx, spec.wireName)
                     ThemeSettings.colorSpec = spec
+                }
+            )
+
+            SegmentedSwitchItem(
+                title = stringResource(R.string.settings_predictive_back),
+                summary = if (predictiveBackSupported) null else stringResource(R.string.settings_predictive_back_unsupported),
+                checked = predictiveBackSupported && ThemeSettings.predictiveBack,
+                enabled = predictiveBackSupported,
+                icon = R.drawable.ic_symbol_swipe_right,
+                index = 2,
+                count = 3,
+                onCheckedChange = {
+                    RouteConfigProvider.setPredictiveBackEnabled(ctx, it)
+                    ThemeSettings.predictiveBack = it
                 }
             )
         }
@@ -452,23 +506,31 @@ internal fun ThemeSettingsOverlay(
     val usePredictive = isPredictiveBackSupported() && ThemeSettings.predictiveBack
     val backProgress = remember { Animatable(0f) }
     var backEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
+    var exitedViaPredictiveSwipe by remember { mutableStateOf(false) }
     val backScope = rememberCoroutineScope()
     val settleSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
 
     LaunchedEffect(visible) {
-        if (visible && backProgress.value != 0f) backProgress.snapTo(0f)
+        if (visible) {
+            exitedViaPredictiveSwipe = false
+            if (backProgress.value != 0f) backProgress.snapTo(0f)
+        }
     }
     LaunchedEffect(usePredictive) {
         if (!usePredictive && backProgress.value != 0f) backProgress.snapTo(0f)
     }
 
-    BackHandler(enabled = visible && !usePredictive) { onClose() }
+    BackHandler(enabled = visible && !usePredictive) {
+        exitedViaPredictiveSwipe = false
+        onClose()
+    }
     PredictiveBackHandler(enabled = visible && usePredictive) { events ->
         try {
             events.collect { event ->
                 backEdge = event.swipeEdge
                 backProgress.snapTo(event.progress.coerceIn(0f, 1f))
             }
+            exitedViaPredictiveSwipe = true
             onClose()
         } catch (e: CancellationException) {
             backScope.launch { backProgress.animateTo(0f, animationSpec = settleSpec) }
@@ -476,57 +538,79 @@ internal fun ThemeSettingsOverlay(
         }
     }
 
-    AnimatedVisibility(
-        visible = visible,
-        enter = AppMotion.hierarchy(forward = true).targetContentEnter,
-        exit = if (usePredictive) AppMotion.predictivePop().initialContentExit
-        else AppMotion.hierarchy(forward = false).initialContentExit,
-        modifier = Modifier.fillMaxSize()
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    val p = backProgress.value
-                    if (p > 0f) {
-                        val scale = 1f - 0.12f * p
-                        scaleX = scale
-                        scaleY = scale
-                        val edgeDir = if (backEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
-                        translationX = edgeDir * 24.dp.toPx() * p
-                        shape = RoundedCornerShape(28.dp * p)
-                        clip = true
-                        shadowElevation = (12.dp * p).toPx()
+    val spatial = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
+    val defaultEffects = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+
+    AnimatedContent(
+        targetState = visible,
+        modifier = Modifier.fillMaxSize(),
+        transitionSpec = {
+            val transform = if (targetState) {
+                (slideInHorizontally(spatial) { it / 3 } + fadeIn(defaultEffects)) togetherWith ExitTransition.None
+            } else if (exitedViaPredictiveSwipe) {
+                EnterTransition.None togetherWith (
+                    scaleOut(targetScale = 0.86f, animationSpec = settleSpec) +
+                        slideOutHorizontally(spatial) { if (backEdge == BackEventCompat.EDGE_RIGHT) -it / 4 else it / 4 } +
+                        fadeOut(defaultEffects)
+                    )
+            } else {
+                EnterTransition.None togetherWith (
+                    slideOutHorizontally(spatial) { it / 3 } + fadeOut(defaultEffects)
+                    )
+            }
+            transform using null
+        },
+        label = "themeSettingsOverlay"
+    ) { shown ->
+        if (shown) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val p = backProgress.value
+                        if (p > 0f) {
+                            val scale = 1f - 0.12f * p
+                            scaleX = scale
+                            scaleY = scale
+                            val edgeDir = if (backEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
+                            translationX = edgeDir * 24.dp.toPx() * p
+                            shape = RoundedCornerShape(28.dp * p)
+                            clip = true
+                            shadowElevation = (12.dp * p).toPx()
+                        }
                     }
-                }
-                .background(MaterialTheme.colorScheme.background)
-                .statusBarsPadding()
-                .navigationBarsPadding(),
-            contentAlignment = Alignment.TopCenter
-        ) {
-            Column(Modifier.widthIn(max = RoutingDimensions.contentMaxWidth).fillMaxSize()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(onClick = onClose) {
-                        Icon(
-                            painterResource(R.drawable.ic_symbol_arrow_back),
-                            contentDescription = stringResource(R.string.settings_back)
+                    .background(MaterialTheme.colorScheme.background)
+                    .statusBarsPadding()
+                    .navigationBarsPadding(),
+                contentAlignment = Alignment.TopCenter
+            ) {
+                Column(Modifier.widthIn(max = RoutingDimensions.contentMaxWidth).fillMaxSize()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(onClick = {
+                            exitedViaPredictiveSwipe = false
+                            onClose()
+                        }) {
+                            Icon(
+                                painterResource(R.drawable.ic_symbol_arrow_back),
+                                contentDescription = stringResource(R.string.settings_back)
+                            )
+                        }
+                        Text(
+                            text = stringResource(R.string.settings_theme_page_title),
+                            style = MaterialTheme.typography.titleLarge,
+                            modifier = Modifier.weight(1f)
                         )
                     }
-                    Text(
-                        text = stringResource(R.string.settings_theme_page_title),
-                        style = MaterialTheme.typography.titleLarge,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                LazyColumn(
-                    modifier = Modifier.fillMaxWidth().weight(1f),
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    item(key = "theme_settings") { ThemeSettingsContent() }
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        contentPadding = PaddingValues(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        item(key = "theme_settings") { ThemeSettingsContent() }
+                    }
                 }
             }
         }
