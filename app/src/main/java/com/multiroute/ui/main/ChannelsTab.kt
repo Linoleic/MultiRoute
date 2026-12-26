@@ -140,7 +140,7 @@ fun ChannelsTab(
         var topologyOrientationOverride by rememberSaveable(defaultTopologyOrientation) {
             mutableStateOf<String?>(null)
         }
-        val dockTopologyDetail = maxWidth >= RoutingDimensions.dualPaneMinWidth + 360.dp
+        val dockTopologyDetail = maxWidth >= RoutingDimensions.topologyDockedDetailMinWidth
         val leftPaneWidth = RoutingDimensions.dualPaneLeftWidth(
             availableWidth = maxWidth,
             minWidth = 310.dp,

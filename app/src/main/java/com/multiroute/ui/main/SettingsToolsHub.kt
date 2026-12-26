@@ -305,7 +305,8 @@ internal fun ToolDetailOverlay(
         PreferencePage.HOTSPOT,
         PreferencePage.VPN_MANAGEMENT,
         PreferencePage.PROXY_UPSTREAM,
-        PreferencePage.WIRELESS
+        PreferencePage.WIRELESS,
+        PreferencePage.AUTOMATION
     )
     val current = pages.firstOrNull { it.name == selectedToolName }
     val returningToChannels = uiState.networkToolReturnTab != null
@@ -420,84 +421,94 @@ private fun PreferenceOverview(
             PreferencePage.HOTSPOT to (2 to 5),
             PreferencePage.VPN_MANAGEMENT to (3 to 5),
             PreferencePage.PROXY_UPSTREAM to (4 to 5),
-            PreferencePage.WIRELESS to (0 to 2),
-            PreferencePage.LOGS to (1 to 2)
+            PreferencePage.WIRELESS to (0 to 3),
+            PreferencePage.AUTOMATION to (1 to 3),
+            PreferencePage.LOGS to (2 to 3)
         )
     }
-    LazyColumn(
-        state = overviewScroll,
-        modifier = if (dualPane) Modifier.width(leftPaneWidth).fillMaxHeight() else Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(if (!dualPane && !tools) 12.dp else ListItemDefaults.SegmentedGap)
-    ) {
-        itemsIndexed(pages, key = { _, page -> page.name }) { _, page ->
-            if (tools && page == PreferencePage.CELLULAR) {
-                SettingsSectionLabel(R.string.tools_network_management)
-            }
-            if (tools && page == PreferencePage.WIRELESS) {
-                Spacer(Modifier.height(10.dp))
-                SettingsSectionLabel(R.string.tools_debugging)
-            }
-            val summary = when (page) {
-                PreferencePage.APPEARANCE -> {
-                    val theme = when (ThemeSettings.mode) {
-                        "light" -> R.string.settings_theme_light
-                        "dark" -> R.string.settings_theme_dark
-                        else -> R.string.settings_follow_system
-                    }
-                    val language = when (RouteConfigProvider.getLanguage(LocalContext.current)) {
-                        "zh-CN" -> R.string.settings_language_zh
-                        "en" -> R.string.settings_language_en
-                        else -> R.string.settings_follow_system
-                    }
-                    stringResource(R.string.settings_appearance_current, stringResource(theme), stringResource(language))
+    val listContent: @Composable (Modifier) -> Unit = { listModifier ->
+        LazyColumn(
+            state = overviewScroll,
+            modifier = listModifier,
+            contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(if (!dualPane && !tools) 12.dp else ListItemDefaults.SegmentedGap)
+        ) {
+            itemsIndexed(pages, key = { _, page -> page.name }) { _, page ->
+                if (tools && page == PreferencePage.CELLULAR) {
+                    SettingsSectionLabel(R.string.tools_network_management)
                 }
-                PreferencePage.CELLULAR -> networkToolSummary(NetworkTool.CELLULAR, viewModel)
-                PreferencePage.DUAL_WIFI -> networkToolSummary(NetworkTool.DUAL_WIFI, viewModel)
-                PreferencePage.HOTSPOT -> networkToolSummary(NetworkTool.HOTSPOT, viewModel)
-                PreferencePage.VPN_MANAGEMENT -> {
-                    val parts = buildList {
-                        if (uiState.isMultiVpnEnabled) {
-                            add(stringResource(R.string.vpn_mgmt_summary_multi_on, uiState.multiVpnSecondaryPackages.size))
-                        }
-                        if (uiState.isVpnHideEnabled) {
-                            add(stringResource(R.string.vpn_mgmt_summary_hide_on, uiState.vpnHidePackages.size))
-                        }
-                    }
-                    if (parts.isEmpty()) stringResource(page.summary) else parts.joinToString(" · ")
+                if (tools && page == PreferencePage.WIRELESS) {
+                    Spacer(Modifier.height(10.dp))
+                    SettingsSectionLabel(R.string.tools_debugging)
                 }
-                PreferencePage.ABOUT -> "v${BuildConfig.VERSION_NAME}"
-                else -> stringResource(page.summary)
-            }
-            if (!dualPane && !tools && page != PreferencePage.LOGS) {
-                if (page == PreferencePage.NETWORK) {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        NetworkSettingsPanel(uiState, viewModel)
-                        TestNodeSettingsPanel(uiState, viewModel)
+                val summary = when (page) {
+                    PreferencePage.APPEARANCE -> {
+                        val theme = when (ThemeSettings.mode) {
+                            "light" -> R.string.settings_theme_light
+                            "dark" -> R.string.settings_theme_dark
+                            else -> R.string.settings_follow_system
+                        }
+                        val language = when (RouteConfigProvider.getLanguage(LocalContext.current)) {
+                            "zh-CN" -> R.string.settings_language_zh
+                            "en" -> R.string.settings_language_en
+                            else -> R.string.settings_follow_system
+                        }
+                        stringResource(R.string.settings_appearance_current, stringResource(theme), stringResource(language))
+                    }
+                    PreferencePage.CELLULAR -> networkToolSummary(NetworkTool.CELLULAR, viewModel)
+                    PreferencePage.DUAL_WIFI -> networkToolSummary(NetworkTool.DUAL_WIFI, viewModel)
+                    PreferencePage.HOTSPOT -> networkToolSummary(NetworkTool.HOTSPOT, viewModel)
+                    PreferencePage.VPN_MANAGEMENT -> {
+                        val parts = buildList {
+                            if (uiState.isMultiVpnEnabled) {
+                                add(stringResource(R.string.vpn_mgmt_summary_multi_on, uiState.multiVpnSecondaryPackages.size))
+                            }
+                            if (uiState.isVpnHideEnabled) {
+                                add(stringResource(R.string.vpn_mgmt_summary_hide_on, uiState.vpnHidePackages.size))
+                            }
+                        }
+                        if (parts.isEmpty()) stringResource(page.summary) else parts.joinToString(" · ")
+                    }
+                    PreferencePage.ABOUT -> "v${BuildConfig.VERSION_NAME}"
+                    else -> stringResource(page.summary)
+                }
+                if (!dualPane && !tools && page != PreferencePage.LOGS) {
+                    if (page == PreferencePage.NETWORK) {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            NetworkSettingsPanel(uiState, viewModel)
+                            TestNodeSettingsPanel(uiState, viewModel)
+                        }
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SettingsSectionLabel(page.title)
+                            when (page) {
+                                PreferencePage.APPEARANCE -> AppearanceSettingsPanel(uiState, viewModel)
+                                PreferencePage.BACKUP -> BackupSettingsPanel(uiState, viewModel, showTitle = false)
+                                PreferencePage.ABOUT -> AboutSettingsPanel(uiState, viewModel, showTitle = false)
+                                else -> Unit
+                            }
+                        }
                     }
                 } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SettingsSectionLabel(page.title)
-                        when (page) {
-                            PreferencePage.APPEARANCE -> AppearanceSettingsPanel(uiState, viewModel)
-                            PreferencePage.BACKUP -> BackupSettingsPanel(uiState, viewModel, showTitle = false)
-                            PreferencePage.ABOUT -> AboutSettingsPanel(uiState, viewModel, showTitle = false)
-                            else -> Unit
-                        }
-                    }
+                    val (groupIndex, groupCount) = groupBounds[page] ?: (0 to 1)
+                    SettingsEntry(
+                        title = stringResource(page.title),
+                        summary = summary,
+                        icon = page.icon,
+                        selected = current == page,
+                        index = groupIndex,
+                        count = groupCount,
+                        onClick = { onSelect(page) }
+                    )
                 }
-            } else {
-                val (groupIndex, groupCount) = groupBounds[page] ?: (0 to 1)
-                SettingsEntry(
-                    title = stringResource(page.title),
-                    summary = summary,
-                    icon = page.icon,
-                    selected = current == page,
-                    index = groupIndex,
-                    count = groupCount,
-                    onClick = { onSelect(page) }
-                )
             }
+        }
+    }
+    if (dualPane) {
+        listContent(Modifier.width(leftPaneWidth).fillMaxHeight())
+    } else {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+            listContent(Modifier.widthIn(max = RoutingDimensions.contentMaxWidth).fillMaxSize())
         }
     }
 }

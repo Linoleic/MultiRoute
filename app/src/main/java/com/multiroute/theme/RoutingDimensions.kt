@@ -10,7 +10,8 @@ internal object RoutingDimensions {
     val contentPadding = 16.dp
     val touchTarget = 48.dp
     val contentMaxWidth = 760.dp
-    val dualPaneMinWidth = 760.dp
+    val dualPaneMinWidth = 840.dp
+    val topologyDockedDetailMinWidth = 1120.dp
 
     fun dualPaneLeftWidth(
         availableWidth: Dp,

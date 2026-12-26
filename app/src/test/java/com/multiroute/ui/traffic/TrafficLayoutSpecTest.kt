@@ -8,7 +8,7 @@ import org.junit.Test
 class TrafficLayoutSpecTest {
     @Test
     fun portraitWidthsKeepSingleColumnLayout() {
-        for (width in listOf(360f, 412f, 759f)) {
+        for (width in listOf(360f, 412f, 759f, 813f, 839f)) {
             val spec = resolveTrafficLayoutSpec(width)
             assertFalse("Expected portrait for $width dp", spec.isWide)
             assertEquals(1, spec.gridColumns)
@@ -21,7 +21,7 @@ class TrafficLayoutSpecTest {
 
     @Test
     fun tabletLandscapeWidthsUseTwoColumnWideLayout() {
-        for (width in listOf(760f, 960f, 1016f)) {
+        for (width in listOf(840f, 960f, 1016f, 1139f)) {
             val spec = resolveTrafficLayoutSpec(width)
             assertTrue("Expected wide layout for $width dp", spec.isWide)
             assertEquals(2, spec.gridColumns)

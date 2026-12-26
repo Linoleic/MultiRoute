@@ -79,7 +79,7 @@ internal data class TrafficLayoutSpec(
 )
 
 internal fun resolveTrafficLayoutSpec(availableWidthDp: Float): TrafficLayoutSpec {
-    val isWide = availableWidthDp >= 760f
+    val isWide = availableWidthDp >= 840f
     val cols = when {
         availableWidthDp >= 1200f -> 3
         isWide -> 2
