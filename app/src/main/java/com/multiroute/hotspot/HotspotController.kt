@@ -1,6 +1,7 @@
 package com.multiroute.hotspot
 
 import android.app.Application
+import android.content.Context
 import android.os.SystemClock
 import android.util.Base64
 import com.multiroute.R
@@ -39,6 +40,42 @@ internal class HotspotController(
         private const val MARKER_TTL_START = "__MR_TTL_START__"
         private const val MARKER_WIFI_CAPS_START = "__MR_WIFI_CAPS_START__"
         private const val MARKER_STATS_START = "__MR_STATS_START__"
+
+        suspend fun setTetheringEnabledHeadless(
+            context: Context,
+            type: TetherType,
+            enabled: Boolean
+        ): Result<Unit> = withContext(Dispatchers.IO) {
+            val action = if (enabled) "start-tethering" else "stop-tethering"
+            val result = runHotspotBridge(context.applicationContext, action, type.wireName, timeoutSeconds = 12)
+            result.map { Unit }
+        }
+
+        internal fun runHotspotBridge(
+            context: Context,
+            vararg args: String,
+            timeoutSeconds: Long
+        ): Result<List<String>> {
+            val apkPath = context.applicationInfo.sourceDir
+            if (apkPath.contains('\'')) {
+                return Result.failure(IllegalStateException("Unsupported APK path"))
+            }
+            val escapedArgs = args.joinToString(" ") { arg ->
+                "'" + arg.replace("'", "'\"'\"'") + "'"
+            }
+            val cmd = "/system/bin/env CLASSPATH='$apkPath' /system/bin/app_process /system/bin " +
+                "com.multiroute.hotspot.HotspotBridge $escapedArgs 2>&1"
+            val lines = runCatching {
+                SuHelper.executeShellWithOutput(cmd, timeoutSeconds = timeoutSeconds)
+            }.getOrElse { t ->
+                return Result.failure(t)
+            }
+            val errLine = lines.firstOrNull { it.trim().startsWith("ERR:") }
+            if (errLine != null) {
+                return Result.failure(IllegalStateException(errLine.trim().removePrefix("ERR:")))
+            }
+            return Result.success(lines)
+        }
     }
 
     @Volatile
@@ -623,27 +660,8 @@ internal class HotspotController(
         return HotspotClientParser.parseSoftApConfigJson(line)
     }
 
-    private fun runHotspotBridge(vararg args: String, timeoutSeconds: Long): Result<List<String>> {
-        val apkPath = application.applicationInfo.sourceDir
-        if (apkPath.contains('\'')) {
-            return Result.failure(IllegalStateException("Unsupported APK path"))
-        }
-        val escapedArgs = args.joinToString(" ") { arg ->
-            "'" + arg.replace("'", "'\"'\"'") + "'"
-        }
-        val cmd = "/system/bin/env CLASSPATH='$apkPath' /system/bin/app_process /system/bin " +
-            "com.multiroute.hotspot.HotspotBridge $escapedArgs 2>&1"
-        val lines = runCatching {
-            SuHelper.executeShellWithOutput(cmd, timeoutSeconds = timeoutSeconds)
-        }.getOrElse { t ->
-            return Result.failure(t)
-        }
-        val errLine = lines.firstOrNull { it.trim().startsWith("ERR:") }
-        if (errLine != null) {
-            return Result.failure(IllegalStateException(errLine.trim().removePrefix("ERR:")))
-        }
-        return Result.success(lines)
-    }
+    private fun runHotspotBridge(vararg args: String, timeoutSeconds: Long): Result<List<String>> =
+        Companion.runHotspotBridge(application, *args, timeoutSeconds = timeoutSeconds)
 
     private fun parseRadioInfoSections(
         discoveryLines: List<String>,

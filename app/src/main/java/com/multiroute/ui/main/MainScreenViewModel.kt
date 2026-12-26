@@ -208,6 +208,14 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
             }
         }
         viewModelScope.launch {
+            com.multiroute.automation.AutomationEvents.mutations.collect {
+                scenarioDelegate.refreshScenarioState()
+                appRoutingDelegate.reloadStoredTargets()
+                envDelegate.refreshEnvironment()
+                hotspotController.refresh(includeConfig = false)
+            }
+        }
+        viewModelScope.launch {
             SuHelper.activeFailoverMap.collect { failovers ->
                 _uiState.update { state ->
                     state.copy(channelProbe = state.channelProbe.copy(activeFailovers = failovers))

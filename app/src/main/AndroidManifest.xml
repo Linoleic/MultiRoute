@@ -68,6 +68,20 @@
             android:authorities="com.multiroute.provider"
             android:exported="false" />
 
+        <!-- Exported automation API (disabled by default; gated by master switch + token / root UID) -->
+        <provider
+            android:name=".automation.AutomationProvider"
+            android:authorities="io.github.linoleic.multiroute.automation"
+            android:exported="true" />
+
+        <receiver
+            android:name=".automation.AutomationReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="io.github.linoleic.multiroute.ACTION_AUTOMATION" />
+            </intent-filter>
+        </receiver>
+
         <!-- Receiver to automatically restore routing rules on device reboot -->
         <receiver
             android:name=".receiver.BootCompletedReceiver"
