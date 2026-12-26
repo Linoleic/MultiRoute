@@ -2,8 +2,8 @@ package com.multiroute.ui.main
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -369,6 +369,12 @@ private fun FloatingExpandingBottomBar(
             stiffness = Spring.StiffnessMediumLow
         )
     }
+    val paddingSpring = remember {
+        spring<Dp>(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        )
+    }
 
     Box(
         modifier = modifier.fillMaxWidth(),
@@ -407,13 +413,17 @@ private fun FloatingExpandingBottomBar(
                         label = "expandingContent"
                     )
                     val shortLabel = stringResource(destination.shortLabel)
+                    val horizontalPadding by animateDpAsState(
+                        targetValue = if (isSelected) 15.dp else 13.dp,
+                        animationSpec = paddingSpring,
+                        label = "expandingPadding"
+                    )
                     val interactionSource = remember { MutableInteractionSource() }
                     Surface(
                         shape = CircleShape,
                         color = containerColor,
                         modifier = Modifier
                             .height(46.dp)
-                            .animateContentSize(sizeSpring)
                             .clip(CircleShape)
                             .selectable(
                                 selected = isSelected,
@@ -429,7 +439,7 @@ private fun FloatingExpandingBottomBar(
                             )
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = if (isSelected) 15.dp else 13.dp),
+                            modifier = Modifier.padding(horizontal = horizontalPadding),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.Center
                         ) {
@@ -443,8 +453,8 @@ private fun FloatingExpandingBottomBar(
                             )
                             AnimatedVisibility(
                                 visible = isSelected,
-                                enter = expandHorizontally(expandFrom = Alignment.Start) + fadeIn(tween(180)),
-                                exit = shrinkHorizontally(shrinkTowards = Alignment.Start) + fadeOut(tween(120))
+                                enter = expandHorizontally(animationSpec = sizeSpring, expandFrom = Alignment.Start) + fadeIn(tween(180)),
+                                exit = shrinkHorizontally(animationSpec = sizeSpring, shrinkTowards = Alignment.Start) + fadeOut(tween(120))
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Spacer(Modifier.width(6.dp))
