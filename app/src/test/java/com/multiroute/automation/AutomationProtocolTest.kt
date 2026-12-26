@@ -169,7 +169,43 @@ class AutomationProtocolTest {
     @Test
     fun parseDeveloperCommandsAndSafetyGuards() {
         assertEquals(9, AutomationProtocol.TEMPLATE_COMMANDS.size)
+        assertEquals(7, AutomationProtocol.DEV_COMMANDS.size)
         assertEquals(16, AutomationProtocol.ALL_COMMANDS.size)
+
+        val expectedReadOnly = setOf(
+            "get_status",
+            "list_channels",
+            "list_rules",
+            "list_scenarios",
+            "get_diagnostics",
+            "probe_channel",
+            "get_app_traffic"
+        )
+        assertEquals(7, AutomationProtocol.ALL_COMMANDS.count { AutomationProtocol.isReadOnlyCommand(it) })
+        AutomationProtocol.ALL_COMMANDS.forEach { cmd ->
+            assertEquals(cmd in expectedReadOnly, AutomationProtocol.isReadOnlyCommand(cmd))
+        }
+
+        val adbNoToken = AutomationTemplateBuilder.buildAdbShellCommand(
+            "list_channels",
+            emptyMap(),
+            includeToken = false,
+            token = "secret"
+        )
+        assertEquals(
+            "adb shell su -c \"content call --uri content://io.github.linoleic.multiroute.automation --method list_channels\"",
+            adbNoToken
+        )
+        val adbEscaped = AutomationTemplateBuilder.buildAdbShellCommand(
+            "set_scenario",
+            mapOf("name" to "Office \"A\" \$1"),
+            includeToken = true,
+            token = "tok123"
+        )
+        assertTrue(adbEscaped.startsWith("adb shell su -c \""))
+        assertTrue(adbEscaped.endsWith("\""))
+        assertTrue(adbEscaped.contains("--extra name:s:'Office \\\"A\\\" \\$1'"))
+        assertTrue(adbEscaped.contains("--extra token:s:tok123"))
 
         assertEquals(
             AutomationCommand.ListChannels,

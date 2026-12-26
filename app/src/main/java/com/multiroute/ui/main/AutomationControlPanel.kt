@@ -6,10 +6,12 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -19,23 +21,34 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.multiroute.R
 import com.multiroute.automation.AutomationAuditEntry
+import com.multiroute.automation.AutomationCommand
+import com.multiroute.automation.AutomationCommandExecutor
 import com.multiroute.automation.AutomationConfigStore
 import com.multiroute.automation.AutomationEvents
+import com.multiroute.automation.AutomationExecutionResult
 import com.multiroute.automation.AutomationProtocol
 import com.multiroute.automation.AutomationTemplateBuilder
+import com.multiroute.automation.ParseCommandResult
+import com.multiroute.automation.parseAutomationCommand
 import com.multiroute.ui.common.SegmentedSwitchItem
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-@OptIn(ExperimentalLayoutApi::class)
+private enum class AutomationOutputFormat { SHELL, ADB, TASKER }
+
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 internal fun AutomationControlPanel(uiState: MainUiState) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
     var enabled by remember { mutableStateOf(AutomationConfigStore.isEnabled(context)) }
     var allowRootNoToken by remember { mutableStateOf(AutomationConfigStore.isAllowRootWithoutToken(context)) }
     var token by remember { mutableStateOf(AutomationConfigStore.getOrCreateToken(context)) }
@@ -44,8 +57,13 @@ internal fun AutomationControlPanel(uiState: MainUiState) {
     var auditEntries by remember { mutableStateOf(AutomationConfigStore.loadAuditEntries(context)) }
 
     var selectedCmd by remember { mutableStateOf(AutomationProtocol.CMD_GET_STATUS) }
+    var showCommandPicker by remember { mutableStateOf(false) }
+    var showAppPicker by remember { mutableStateOf(false) }
+    var outputFormat by remember { mutableStateOf(AutomationOutputFormat.SHELL) }
+
     var pauseValue by remember { mutableStateOf("toggle") }
     var scenarioMode by remember { mutableStateOf("manual") }
+    var scenarioAction by remember { mutableStateOf("replace") }
     var scenarioName by remember(uiState.scenario.scenarioProfiles) {
         mutableStateOf(uiState.scenario.scenarioProfiles.firstOrNull()?.name.orEmpty())
     }
@@ -53,8 +71,19 @@ internal fun AutomationControlPanel(uiState: MainUiState) {
     var routeTarget by remember { mutableStateOf("block") }
     var ipv6Disabled by remember { mutableStateOf(true) }
     var toggleEnabled by remember { mutableStateOf(true) }
+    var adbMode by remember { mutableStateOf("") } // "" = keep current, "tls", "tcp"
+    var adbPort by remember { mutableStateOf("5555") }
     var tetherType by remember { mutableStateOf("wifi") }
     var hotspotUpstream by remember { mutableStateOf("default") }
+    var hotspotKillSwitch by remember { mutableStateOf("") } // "" = default, "true", "false"
+    var listRulesFilterApp by remember { mutableStateOf(false) }
+    var listRulesEffective by remember { mutableStateOf(true) }
+    var probeTarget by remember { mutableStateOf("") } // "" = all non-hotspot channels
+
+    var isRunningTest by remember { mutableStateOf(false) }
+    var testResult by remember { mutableStateOf<AutomationExecutionResult?>(null) }
+    var testRanWhileDisabled by remember { mutableStateOf(false) }
+    var pendingMutatingCommand by remember { mutableStateOf<AutomationCommand?>(null) }
 
     LaunchedEffect(Unit) {
         AutomationEvents.mutations.collect {
@@ -68,17 +97,32 @@ internal fun AutomationControlPanel(uiState: MainUiState) {
         Toast.makeText(context, context.getString(toastRes), Toast.LENGTH_SHORT).show()
     }
 
+    val onlineChannels = remember(uiState.channels) {
+        uiState.channels.filterNot { it.isHotspot }
+    }
+    val isVpnUpstreamSelected = remember(hotspotUpstream, onlineChannels) {
+        hotspotUpstream.startsWith("vpn:") || onlineChannels.any { it.isVpn && (it.id == hotspotUpstream || it.interfaceName == hotspotUpstream) }
+    }
+
     val params = remember(
         selectedCmd,
         pauseValue,
         scenarioMode,
+        scenarioAction,
         scenarioName,
         targetPkg,
         routeTarget,
         ipv6Disabled,
         toggleEnabled,
+        adbMode,
+        adbPort,
         tetherType,
-        hotspotUpstream
+        hotspotUpstream,
+        hotspotKillSwitch,
+        listRulesFilterApp,
+        listRulesEffective,
+        probeTarget,
+        isVpnUpstreamSelected
     ) {
         when (selectedCmd) {
             AutomationProtocol.CMD_SET_PAUSE -> {
@@ -87,8 +131,9 @@ internal fun AutomationControlPanel(uiState: MainUiState) {
             }
             AutomationProtocol.CMD_SET_SCENARIO -> buildMap {
                 put(AutomationProtocol.KEY_MODE, scenarioMode)
-                if (scenarioMode == "manual" && scenarioName.isNotBlank()) {
-                    put(AutomationProtocol.KEY_NAME, scenarioName)
+                if (scenarioMode == "manual") {
+                    if (scenarioName.isNotBlank()) put(AutomationProtocol.KEY_NAME, scenarioName.trim())
+                    if (scenarioAction != "replace") put(AutomationProtocol.KEY_ACTION, scenarioAction)
                 }
             }
             AutomationProtocol.CMD_SET_APP_ROUTE -> mapOf(
@@ -99,52 +144,102 @@ internal fun AutomationControlPanel(uiState: MainUiState) {
                 AutomationProtocol.KEY_PACKAGE to targetPkg.trim(),
                 AutomationProtocol.KEY_DISABLED to ipv6Disabled.toString()
             )
-            AutomationProtocol.CMD_SET_WIRELESS_ADB -> mapOf(
-                AutomationProtocol.KEY_ENABLED to toggleEnabled.toString()
-            )
+            AutomationProtocol.CMD_SET_WIRELESS_ADB -> buildMap {
+                put(AutomationProtocol.KEY_ENABLED, toggleEnabled.toString())
+                if (adbMode.isNotEmpty()) put(AutomationProtocol.KEY_MODE, adbMode)
+                if (adbMode == "tcp" && adbPort.isNotBlank()) put(AutomationProtocol.KEY_PORT, adbPort.trim())
+            }
             AutomationProtocol.CMD_SET_HOTSPOT -> mapOf(
                 AutomationProtocol.KEY_ENABLED to toggleEnabled.toString(),
                 AutomationProtocol.KEY_TYPE to tetherType
             )
-            AutomationProtocol.CMD_SET_HOTSPOT_UPSTREAM -> mapOf(
-                AutomationProtocol.KEY_TARGET to hotspotUpstream
+            AutomationProtocol.CMD_SET_HOTSPOT_UPSTREAM -> buildMap {
+                put(AutomationProtocol.KEY_TARGET, hotspotUpstream)
+                if (isVpnUpstreamSelected && hotspotKillSwitch.isNotEmpty()) {
+                    put(AutomationProtocol.KEY_VPN_KILL_SWITCH, hotspotKillSwitch)
+                }
+            }
+            AutomationProtocol.CMD_LIST_RULES -> buildMap {
+                if (listRulesFilterApp && targetPkg.isNotBlank()) {
+                    put(AutomationProtocol.KEY_PACKAGE, targetPkg.trim())
+                }
+                if (!listRulesEffective) {
+                    put(AutomationProtocol.KEY_EFFECTIVE, "false")
+                }
+            }
+            AutomationProtocol.CMD_PROBE_CHANNEL -> buildMap {
+                if (probeTarget.isNotBlank()) put(AutomationProtocol.KEY_TARGET, probeTarget)
+            }
+            AutomationProtocol.CMD_RESET_APP,
+            AutomationProtocol.CMD_GET_APP_TRAFFIC -> mapOf(
+                AutomationProtocol.KEY_PACKAGE to targetPkg.trim()
             )
             else -> emptyMap()
         }
     }
 
+    LaunchedEffect(selectedCmd, params) {
+        testResult = null
+    }
+
     val displayToken = remember(showToken, token) {
         if (showToken) token else AutomationConfigStore.maskedToken(token)
     }
-    val shellDisplaySnippet = remember(selectedCmd, params, allowRootNoToken, displayToken) {
-        AutomationTemplateBuilder.buildContentCallCommand(
-            command = selectedCmd,
-            params = params,
-            includeToken = !allowRootNoToken,
-            token = displayToken
-        )
+    val displaySnippet = remember(outputFormat, selectedCmd, params, allowRootNoToken, displayToken) {
+        when (outputFormat) {
+            AutomationOutputFormat.SHELL -> AutomationTemplateBuilder.buildContentCallCommand(
+                command = selectedCmd,
+                params = params,
+                includeToken = !allowRootNoToken,
+                token = displayToken
+            )
+            AutomationOutputFormat.ADB -> AutomationTemplateBuilder.buildAdbShellCommand(
+                command = selectedCmd,
+                params = params,
+                includeToken = !allowRootNoToken,
+                token = displayToken
+            )
+            AutomationOutputFormat.TASKER -> AutomationTemplateBuilder.buildTaskerIntentSpec(
+                command = selectedCmd,
+                params = params,
+                token = displayToken
+            )
+        }
     }
-    val shellCopySnippet = remember(selectedCmd, params, allowRootNoToken, token) {
-        AutomationTemplateBuilder.buildContentCallCommand(
-            command = selectedCmd,
-            params = params,
-            includeToken = !allowRootNoToken,
-            token = token
-        )
+    val copySnippet = remember(outputFormat, selectedCmd, params, allowRootNoToken, token) {
+        when (outputFormat) {
+            AutomationOutputFormat.SHELL -> AutomationTemplateBuilder.buildContentCallCommand(
+                command = selectedCmd,
+                params = params,
+                includeToken = !allowRootNoToken,
+                token = token
+            )
+            AutomationOutputFormat.ADB -> AutomationTemplateBuilder.buildAdbShellCommand(
+                command = selectedCmd,
+                params = params,
+                includeToken = !allowRootNoToken,
+                token = token
+            )
+            AutomationOutputFormat.TASKER -> AutomationTemplateBuilder.buildTaskerIntentSpec(
+                command = selectedCmd,
+                params = params,
+                token = token
+            )
+        }
     }
-    val intentDisplaySnippet = remember(selectedCmd, params, displayToken) {
-        AutomationTemplateBuilder.buildTaskerIntentSpec(
-            command = selectedCmd,
-            params = params,
-            token = displayToken
-        )
-    }
-    val intentCopySnippet = remember(selectedCmd, params, token) {
-        AutomationTemplateBuilder.buildTaskerIntentSpec(
-            command = selectedCmd,
-            params = params,
-            token = token
-        )
+
+    fun executeTestCommand(cmd: AutomationCommand) {
+        isRunningTest = true
+        testRanWhileDisabled = !enabled
+        scope.launch {
+            try {
+                testResult = AutomationCommandExecutor.execute(context, cmd)
+            } catch (e: Exception) {
+                testResult = AutomationExecutionResult(false, "error", e.message ?: "Execution failed")
+            } finally {
+                isRunningTest = false
+            }
+        }
     }
 
     Column(
@@ -266,126 +361,453 @@ internal fun AutomationControlPanel(uiState: MainUiState) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                // Grouped command picker row
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    modifier = Modifier.fillMaxWidth().clickable { showCommandPicker = true }
                 ) {
-                    AutomationProtocol.TEMPLATE_COMMANDS.forEach { cmd ->
-                        FilterChip(
-                            selected = selectedCmd == cmd,
-                            onClick = { selectedCmd = cmd },
-                            label = { Text(stringResource(commandLabelRes(cmd))) }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(commandLabelRes(selectedCmd)),
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                CommandWireBadge(selectedCmd)
+                            }
+                            Text(
+                                text = stringResource(commandDescRes(selectedCmd)),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Icon(
+                            painter = painterResource(R.drawable.ic_symbol_expand_more),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
 
+                // Dynamic parameter controls
                 when (selectedCmd) {
                     AutomationProtocol.CMD_SET_PAUSE -> FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        listOf("toggle", "true", "false").forEach { value ->
+                        listOf(
+                            "toggle" to R.string.automation_opt_toggle,
+                            "true" to R.string.automation_opt_pause,
+                            "false" to R.string.automation_opt_resume
+                        ).forEach { (value, labelRes) ->
                             FilterChip(
                                 selected = pauseValue == value,
                                 onClick = { pauseValue = value },
-                                label = { Text(value) }
+                                label = { Text(stringResource(labelRes)) }
                             )
                         }
                     }
+
                     AutomationProtocol.CMD_SET_SCENARIO -> {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf("auto", "manual", "disabled").forEach { m ->
+                            listOf(
+                                "auto" to R.string.automation_opt_auto,
+                                "manual" to R.string.automation_opt_manual,
+                                "disabled" to R.string.automation_opt_disabled
+                            ).forEach { (m, labelRes) ->
                                 FilterChip(
                                     selected = scenarioMode == m,
                                     onClick = { scenarioMode = m },
-                                    label = { Text(m) }
+                                    label = { Text(stringResource(labelRes)) }
                                 )
                             }
                         }
-                        if (scenarioMode == "manual" && uiState.scenario.scenarioProfiles.isNotEmpty()) {
+                        if (scenarioMode == "manual") {
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                uiState.scenario.scenarioProfiles.forEach { profile ->
+                                listOf(
+                                    "replace" to R.string.automation_opt_action_replace,
+                                    "add" to R.string.automation_opt_action_add,
+                                    "remove" to R.string.automation_opt_action_remove,
+                                    "toggle" to R.string.automation_opt_action_toggle
+                                ).forEach { (act, labelRes) ->
                                     FilterChip(
-                                        selected = scenarioName == profile.name,
-                                        onClick = { scenarioName = profile.name },
-                                        label = { Text(profile.name) }
+                                        selected = scenarioAction == act,
+                                        onClick = { scenarioAction = act },
+                                        label = { Text(stringResource(labelRes)) }
+                                    )
+                                }
+                            }
+                            if (uiState.scenario.scenarioProfiles.isNotEmpty()) {
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    uiState.scenario.scenarioProfiles.forEach { profile ->
+                                        FilterChip(
+                                            selected = scenarioName == profile.name,
+                                            onClick = { scenarioName = profile.name },
+                                            label = { Text(profile.name) }
+                                        )
+                                    }
+                                }
+                            } else {
+                                Text(
+                                    text = stringResource(R.string.automation_opt_no_scenarios),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                OutlinedTextField(
+                                    value = scenarioName,
+                                    onValueChange = { scenarioName = it },
+                                    label = { Text(stringResource(R.string.automation_opt_scenario_name)) },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+                    }
+
+                    AutomationProtocol.CMD_SET_APP_ROUTE -> {
+                        PackageInputWithPicker(
+                            value = targetPkg,
+                            onValueChange = { targetPkg = it },
+                            onOpenPicker = { showAppPicker = true }
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            listOf(
+                                "block" to R.string.automation_opt_policy_block,
+                                "wifi_only" to R.string.automation_opt_policy_wifi_only,
+                                "vpn_only" to R.string.automation_opt_policy_vpn_only,
+                                "default" to R.string.automation_opt_policy_default
+                            ).forEach { (t, labelRes) ->
+                                FilterChip(
+                                    selected = routeTarget == t,
+                                    onClick = { routeTarget = t },
+                                    label = { Text(stringResource(labelRes)) }
+                                )
+                            }
+                            onlineChannels.forEach { ch ->
+                                val label = if (ch.isVpn) "VPN · ${ch.vpnAppLabel ?: ch.interfaceName}" else ch.shortName
+                                FilterChip(
+                                    selected = routeTarget == ch.id,
+                                    onClick = { routeTarget = ch.id },
+                                    label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                )
+                            }
+                        }
+                    }
+
+                    AutomationProtocol.CMD_SET_APP_IPV6 -> {
+                        PackageInputWithPicker(
+                            value = targetPkg,
+                            onValueChange = { targetPkg = it },
+                            onOpenPicker = { showAppPicker = true }
+                        )
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FilterChip(
+                                selected = ipv6Disabled,
+                                onClick = { ipv6Disabled = true },
+                                label = { Text(stringResource(R.string.automation_opt_ipv6_disable)) }
+                            )
+                            FilterChip(
+                                selected = !ipv6Disabled,
+                                onClick = { ipv6Disabled = false },
+                                label = { Text(stringResource(R.string.automation_opt_ipv6_enable)) }
+                            )
+                        }
+                    }
+
+                    AutomationProtocol.CMD_SET_WIRELESS_ADB -> {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FilterChip(
+                                selected = toggleEnabled,
+                                onClick = { toggleEnabled = true },
+                                label = { Text(stringResource(R.string.automation_opt_on)) }
+                            )
+                            FilterChip(
+                                selected = !toggleEnabled,
+                                onClick = { toggleEnabled = false },
+                                label = { Text(stringResource(R.string.automation_opt_off)) }
+                            )
+                        }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(
+                                "" to stringResource(R.string.automation_opt_keep_current),
+                                "tls" to "TLS",
+                                "tcp" to "TCP"
+                            ).forEach { (modeVal, label) ->
+                                FilterChip(
+                                    selected = adbMode == modeVal,
+                                    onClick = { adbMode = modeVal },
+                                    label = { Text(label) }
+                                )
+                            }
+                        }
+                        if (adbMode == "tcp") {
+                            OutlinedTextField(
+                                value = adbPort,
+                                onValueChange = { input -> adbPort = input.filter { it.isDigit() }.take(5) },
+                                label = { Text(stringResource(R.string.automation_opt_adb_port)) },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+
+                    AutomationProtocol.CMD_SET_HOTSPOT -> {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FilterChip(
+                                selected = toggleEnabled,
+                                onClick = { toggleEnabled = true },
+                                label = { Text(stringResource(R.string.automation_opt_on)) }
+                            )
+                            FilterChip(
+                                selected = !toggleEnabled,
+                                onClick = { toggleEnabled = false },
+                                label = { Text(stringResource(R.string.automation_opt_off)) }
+                            )
+                        }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FilterChip(
+                                selected = tetherType == "wifi",
+                                onClick = { tetherType = "wifi" },
+                                label = { Text(stringResource(R.string.automation_opt_tether_wifi)) }
+                            )
+                            FilterChip(
+                                selected = tetherType == "usb",
+                                onClick = { tetherType = "usb" },
+                                label = { Text(stringResource(R.string.automation_opt_tether_usb)) }
+                            )
+                        }
+                    }
+
+                    AutomationProtocol.CMD_SET_HOTSPOT_UPSTREAM -> {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            FilterChip(
+                                selected = hotspotUpstream == "default",
+                                onClick = { hotspotUpstream = "default" },
+                                label = { Text(stringResource(R.string.automation_opt_policy_default)) }
+                            )
+                            FilterChip(
+                                selected = hotspotUpstream == "cellular",
+                                onClick = { hotspotUpstream = "cellular" },
+                                label = { Text(stringResource(R.string.automation_opt_upstream_cellular)) }
+                            )
+                            onlineChannels.forEach { ch ->
+                                val label = if (ch.isVpn) "VPN · ${ch.vpnAppLabel ?: ch.interfaceName}" else ch.shortName
+                                FilterChip(
+                                    selected = hotspotUpstream == ch.id,
+                                    onClick = { hotspotUpstream = ch.id },
+                                    label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                )
+                            }
+                        }
+                        if (isVpnUpstreamSelected) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.automation_opt_kill_switch),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf(
+                                    "" to R.string.automation_opt_default,
+                                    "true" to R.string.automation_opt_on,
+                                    "false" to R.string.automation_opt_off
+                                ).forEach { (ksVal, labelRes) ->
+                                    FilterChip(
+                                        selected = hotspotKillSwitch == ksVal,
+                                        onClick = { hotspotKillSwitch = ksVal },
+                                        label = { Text(stringResource(labelRes)) }
                                     )
                                 }
                             }
                         }
                     }
-                    AutomationProtocol.CMD_SET_APP_ROUTE -> {
-                        OutlinedTextField(
-                            value = targetPkg,
-                            onValueChange = { targetPkg = it },
-                            label = { Text(stringResource(R.string.automation_param_package)) },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
+
+                    AutomationProtocol.CMD_LIST_RULES -> {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf("block", "wifi_only", "vpn_only", "default").forEach { t ->
-                                FilterChip(
-                                    selected = routeTarget == t,
-                                    onClick = { routeTarget = t },
-                                    label = { Text(t) }
-                                )
-                            }
-                        }
-                    }
-                    AutomationProtocol.CMD_SET_APP_IPV6 -> {
-                        OutlinedTextField(
-                            value = targetPkg,
-                            onValueChange = { targetPkg = it },
-                            label = { Text(stringResource(R.string.automation_param_package)) },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            FilterChip(selected = ipv6Disabled, onClick = { ipv6Disabled = true }, label = { Text("disabled=true") })
-                            FilterChip(selected = !ipv6Disabled, onClick = { ipv6Disabled = false }, label = { Text("disabled=false") })
-                        }
-                    }
-                    AutomationProtocol.CMD_SET_WIRELESS_ADB -> FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilterChip(selected = toggleEnabled, onClick = { toggleEnabled = true }, label = { Text("enabled=true") })
-                        FilterChip(selected = !toggleEnabled, onClick = { toggleEnabled = false }, label = { Text("enabled=false") })
-                    }
-                    AutomationProtocol.CMD_SET_HOTSPOT -> {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            FilterChip(selected = toggleEnabled, onClick = { toggleEnabled = true }, label = { Text("enabled=true") })
-                            FilterChip(selected = !toggleEnabled, onClick = { toggleEnabled = false }, label = { Text("enabled=false") })
-                        }
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            FilterChip(selected = tetherType == "wifi", onClick = { tetherType = "wifi" }, label = { Text("type=wifi") })
-                            FilterChip(selected = tetherType == "usb", onClick = { tetherType = "usb" }, label = { Text("type=usb") })
-                        }
-                    }
-                    AutomationProtocol.CMD_SET_HOTSPOT_UPSTREAM -> FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        val candidates = buildList {
-                            add("default")
-                            add("cellular")
-                            uiState.channels.filterNot { it.isHotspot }.forEach { add(it.id) }
-                        }.distinct()
-                        candidates.forEach { t ->
                             FilterChip(
-                                selected = hotspotUpstream == t,
-                                onClick = { hotspotUpstream = t },
-                                label = { Text(t) }
+                                selected = !listRulesFilterApp,
+                                onClick = { listRulesFilterApp = false },
+                                label = { Text(stringResource(R.string.automation_opt_scope_all_rules)) }
+                            )
+                            FilterChip(
+                                selected = listRulesFilterApp,
+                                onClick = { listRulesFilterApp = true },
+                                label = { Text(stringResource(R.string.automation_opt_scope_single_app)) }
+                            )
+                            FilterChip(
+                                selected = listRulesEffective,
+                                onClick = { listRulesEffective = !listRulesEffective },
+                                label = { Text(stringResource(R.string.automation_opt_effective_overlay)) }
+                            )
+                        }
+                        if (listRulesFilterApp) {
+                            PackageInputWithPicker(
+                                value = targetPkg,
+                                onValueChange = { targetPkg = it },
+                                onOpenPicker = { showAppPicker = true }
                             )
                         }
                     }
+
+                    AutomationProtocol.CMD_PROBE_CHANNEL -> FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        FilterChip(
+                            selected = probeTarget.isEmpty(),
+                            onClick = { probeTarget = "" },
+                            label = { Text(stringResource(R.string.automation_opt_all_channels)) }
+                        )
+                        onlineChannels.forEach { ch ->
+                            val label = if (ch.isVpn) "VPN · ${ch.vpnAppLabel ?: ch.interfaceName}" else ch.shortName
+                            FilterChip(
+                                selected = probeTarget == ch.id,
+                                onClick = { probeTarget = ch.id },
+                                label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                            )
+                        }
+                    }
+
+                    AutomationProtocol.CMD_RESET_APP -> {
+                        PackageInputWithPicker(
+                            value = targetPkg,
+                            onValueChange = { targetPkg = it },
+                            onOpenPicker = { showAppPicker = true }
+                        )
+                        Text(
+                            text = stringResource(R.string.automation_opt_reset_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    AutomationProtocol.CMD_GET_APP_TRAFFIC -> {
+                        PackageInputWithPicker(
+                            value = targetPkg,
+                            onValueChange = { targetPkg = it },
+                            onOpenPicker = { showAppPicker = true }
+                        )
+                    }
+
                     else -> Unit
                 }
 
-                TemplateSnippetBox(
-                    title = stringResource(R.string.automation_template_shell_title),
-                    snippet = shellDisplaySnippet,
-                    onCopy = { copyWithToast("MultiRoute Shell Command", shellCopySnippet, R.string.automation_template_copied) }
-                )
-                TemplateSnippetBox(
-                    title = stringResource(R.string.automation_template_intent_title),
-                    snippet = intentDisplaySnippet,
-                    onCopy = { copyWithToast("MultiRoute Intent Spec", intentCopySnippet, R.string.automation_template_copied) }
-                )
+                // 3-format segmented switcher
+                val formats = AutomationOutputFormat.entries
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    formats.forEachIndexed { index, fmt ->
+                        val labelRes = when (fmt) {
+                            AutomationOutputFormat.SHELL -> R.string.automation_format_shell
+                            AutomationOutputFormat.ADB -> R.string.automation_format_adb
+                            AutomationOutputFormat.TASKER -> R.string.automation_format_tasker
+                        }
+                        SegmentedButton(
+                            selected = outputFormat == fmt,
+                            onClick = { outputFormat = fmt },
+                            shape = SegmentedButtonDefaults.itemShape(index = index, count = formats.size),
+                            label = {
+                                Text(
+                                    text = stringResource(labelRes),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        )
+                    }
+                }
+
+                // Single preview box
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest
+                ) {
+                    Text(
+                        text = displaySnippet,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        modifier = Modifier.fillMaxWidth().padding(10.dp)
+                    )
+                }
+
+                // Action row: Copy + Test run
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilledTonalButton(
+                        onClick = { copyWithToast("MultiRoute Automation Command", copySnippet, R.string.automation_template_copied) },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(painterResource(R.drawable.ic_symbol_content_copy), contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.automation_copy_command), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    OutlinedButton(
+                        enabled = !isRunningTest,
+                        onClick = {
+                            when (val parsed = parseAutomationCommand(selectedCmd, params)) {
+                                is ParseCommandResult.Invalid -> {
+                                    testRanWhileDisabled = false
+                                    testResult = AutomationExecutionResult(false, parsed.code, parsed.message)
+                                }
+                                is ParseCommandResult.Valid -> {
+                                    if (AutomationProtocol.isReadOnlyCommand(selectedCmd)) {
+                                        executeTestCommand(parsed.command)
+                                    } else {
+                                        pendingMutatingCommand = parsed.command
+                                    }
+                                }
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        if (isRunningTest) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(15.dp),
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(R.string.automation_test_running), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        } else {
+                            Icon(painterResource(R.drawable.ic_symbol_play_arrow), contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(R.string.automation_test_run), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+
+                testResult?.let { result ->
+                    AutomationTestResultBox(
+                        result = result,
+                        apiDisabledNote = testRanWhileDisabled,
+                        onCopy = { payload ->
+                            copyWithToast("MultiRoute Automation Result", payload, R.string.automation_test_result_copied)
+                        },
+                        onClose = { testResult = null }
+                    )
+                }
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 Text(
@@ -470,6 +892,53 @@ internal fun AutomationControlPanel(uiState: MainUiState) {
         }
     }
 
+    if (showCommandPicker) {
+        AutomationCommandPickerDialog(
+            selectedCmd = selectedCmd,
+            onSelect = { selectedCmd = it },
+            onDismiss = { showCommandPicker = false }
+        )
+    }
+
+    if (showAppPicker) {
+        AutomationAppPickerDialog(
+            apps = uiState.routing.baseApps,
+            onSelect = { targetPkg = it },
+            onDismiss = { showAppPicker = false }
+        )
+    }
+
+    pendingMutatingCommand?.let { cmd ->
+        AlertDialog(
+            onDismissRequest = { pendingMutatingCommand = null },
+            title = { Text(stringResource(R.string.automation_test_confirm_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.automation_test_confirm_message,
+                        stringResource(commandLabelRes(cmd.name)),
+                        cmd.name
+                    )
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingMutatingCommand = null
+                        executeTestCommand(cmd)
+                    }
+                ) {
+                    Text(stringResource(R.string.automation_test_confirm_ok))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingMutatingCommand = null }) {
+                    Text(stringResource(R.string.ui_cancel))
+                }
+            }
+        )
+    }
+
     if (confirmResetToken) {
         AlertDialog(
             onDismissRequest = { confirmResetToken = false },
@@ -496,35 +965,26 @@ internal fun AutomationControlPanel(uiState: MainUiState) {
 }
 
 @Composable
-private fun TemplateSnippetBox(title: String, snippet: String, onCopy: () -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary
-            )
-            TextButton(onClick = onCopy, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
-                Icon(painterResource(R.drawable.ic_symbol_content_copy), contentDescription = null, modifier = Modifier.size(14.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(stringResource(R.string.automation_template_copy), style = MaterialTheme.typography.labelMedium)
+private fun PackageInputWithPicker(
+    value: String,
+    onValueChange: (String) -> Unit,
+    onOpenPicker: () -> Unit
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = { Text(stringResource(R.string.automation_param_package)) },
+        singleLine = true,
+        trailingIcon = {
+            TextButton(
+                onClick = onOpenPicker,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+            ) {
+                Text(stringResource(R.string.automation_pick_app), style = MaterialTheme.typography.labelMedium)
             }
-        }
-        Surface(
-            shape = RoundedCornerShape(10.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLowest
-        ) {
-            Text(
-                text = snippet,
-                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                modifier = Modifier.fillMaxWidth().padding(10.dp)
-            )
-        }
-    }
+        },
+        modifier = Modifier.fillMaxWidth()
+    )
 }
 
 @Composable
@@ -571,16 +1031,4 @@ private fun AuditEntryRow(entry: AutomationAuditEntry) {
             }
         }
     }
-}
-
-private fun commandLabelRes(cmd: String): Int = when (cmd) {
-    AutomationProtocol.CMD_SET_PAUSE -> R.string.automation_cmd_set_pause
-    AutomationProtocol.CMD_SET_SCENARIO -> R.string.automation_cmd_set_scenario
-    AutomationProtocol.CMD_SET_APP_ROUTE -> R.string.automation_cmd_set_app_route
-    AutomationProtocol.CMD_SET_APP_IPV6 -> R.string.automation_cmd_set_app_ipv6
-    AutomationProtocol.CMD_SYNC_RULES -> R.string.automation_cmd_sync_rules
-    AutomationProtocol.CMD_SET_WIRELESS_ADB -> R.string.automation_cmd_set_wireless_adb
-    AutomationProtocol.CMD_SET_HOTSPOT -> R.string.automation_cmd_set_hotspot
-    AutomationProtocol.CMD_SET_HOTSPOT_UPSTREAM -> R.string.automation_cmd_set_hotspot_upstream
-    else -> R.string.automation_cmd_get_status
 }

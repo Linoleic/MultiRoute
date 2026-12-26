@@ -60,7 +60,7 @@ object AutomationProtocol {
     const val CMD_RESET_APP = "reset_app"
     const val CMD_GET_APP_TRAFFIC = "get_app_traffic"
 
-    /** User-facing commands surfaced as interactive chips inside the in-app template builder. */
+    /** User-facing control commands shown under the primary group. */
     val TEMPLATE_COMMANDS = listOf(
         CMD_SET_PAUSE,
         CMD_SET_SCENARIO,
@@ -73,7 +73,8 @@ object AutomationProtocol {
         CMD_GET_STATUS
     )
 
-    val ALL_COMMANDS = TEMPLATE_COMMANDS + listOf(
+    /** Developer, diagnostic, and regression-testing commands shown under the secondary group. */
+    val DEV_COMMANDS = listOf(
         CMD_LIST_CHANNELS,
         CMD_LIST_RULES,
         CMD_LIST_SCENARIOS,
@@ -82,6 +83,20 @@ object AutomationProtocol {
         CMD_RESET_APP,
         CMD_GET_APP_TRAFFIC
     )
+
+    val ALL_COMMANDS = TEMPLATE_COMMANDS + DEV_COMMANDS
+
+    val READ_ONLY_COMMANDS = setOf(
+        CMD_GET_STATUS,
+        CMD_LIST_CHANNELS,
+        CMD_LIST_RULES,
+        CMD_LIST_SCENARIOS,
+        CMD_GET_DIAGNOSTICS,
+        CMD_PROBE_CHANNEL,
+        CMD_GET_APP_TRAFFIC
+    )
+
+    fun isReadOnlyCommand(cmd: String): Boolean = cmd.trim().lowercase() in READ_ONLY_COMMANDS
 }
 
 enum class AutomationSource(val wireName: String) {
@@ -494,6 +509,20 @@ object AutomationTemplateBuilder {
             parts += "--extra ${AutomationProtocol.EXTRA_TOKEN}:s:$token"
         }
         return parts.joinToString(" ")
+    }
+
+    fun buildAdbShellCommand(
+        command: String,
+        params: Map<String, String>,
+        includeToken: Boolean,
+        token: String
+    ): String {
+        val inner = buildContentCallCommand(command, params, includeToken, token)
+        val escaped = inner
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+            .replace("$", "\\$")
+        return "adb shell su -c \"$escaped\""
     }
 
     fun buildTaskerIntentSpec(
