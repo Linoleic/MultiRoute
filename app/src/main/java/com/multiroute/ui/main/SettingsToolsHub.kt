@@ -446,6 +446,7 @@ private fun PreferenceOverview(
                         val theme = when (ThemeSettings.mode) {
                             "light" -> R.string.settings_theme_light
                             "dark" -> R.string.settings_theme_dark
+                            "amoled" -> R.string.settings_theme_amoled
                             else -> R.string.settings_follow_system
                         }
                         val language = when (RouteConfigProvider.getLanguage(LocalContext.current)) {
@@ -633,13 +634,16 @@ internal fun PreferenceChoiceRow(
     @DrawableRes icon: Int? = null,
     index: Int = 0,
     count: Int = 1,
-    segmented: Boolean = false
+    segmented: Boolean = false,
+    summary: String? = null,
+    enabled: Boolean = true
 ) {
     var show by rememberSaveable { mutableStateOf(false) }
     val selectedLabel = choices.firstOrNull { it.first == selected }?.second.orEmpty()
     if (segmented) {
         SegmentedListItem(
             onClick = { show = true },
+            enabled = enabled,
             verticalAlignment = Alignment.CenterVertically,
             shapes = ListItemDefaults.segmentedShapes(index = index, count = count),
             colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
@@ -648,8 +652,20 @@ internal fun PreferenceChoiceRow(
                     Icon(
                         painterResource(icon),
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = if (enabled) MaterialTheme.colorScheme.onSurfaceVariant
+                        else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
                         modifier = Modifier.size(22.dp)
+                    )
+                }
+            } else {
+                null
+            },
+            supportingContent = if (!summary.isNullOrBlank()) {
+                {
+                    Text(
+                        summary,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             } else {
@@ -659,7 +675,8 @@ internal fun PreferenceChoiceRow(
                 Text(
                     selectedLabel,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary
+                    color = if (enabled) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
                 )
             },
             content = {
@@ -679,7 +696,7 @@ internal fun PreferenceChoiceRow(
         )
     }
     if (show) AlertDialog(onDismissRequest = { show = false }, title = { AutoSizeDialogTitle(title) }, text = {
-        Column {
+        Column(modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
             choices.forEach { (value, label) ->
                 Row(Modifier.fillMaxWidth().selectable(selected == value, role = Role.RadioButton,
                     onClick = { show = false; onSelect(value) }).padding(vertical = 8.dp),
