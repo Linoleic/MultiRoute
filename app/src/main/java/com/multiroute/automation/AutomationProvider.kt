@@ -44,8 +44,9 @@ class AutomationProvider : ContentProvider() {
                     resultBundle(false, parsed.code, parsed.message)
                 }
                 is ParseCommandResult.Valid -> {
+                    val timeoutMs = if (parsed.command is AutomationCommand.ProbeChannel) 30_000L else 15_000L
                     val result = runBlocking {
-                        withTimeoutOrNull(15_000L) {
+                        withTimeoutOrNull(timeoutMs) {
                             AutomationCommandExecutor.execute(ctx, parsed.command)
                         }
                     } ?: AutomationExecutionResult(false, "timeout", "Command execution timed out")

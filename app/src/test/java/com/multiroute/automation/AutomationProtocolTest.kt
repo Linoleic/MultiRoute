@@ -165,4 +165,72 @@ class AutomationProtocolTest {
         assertTrue(tasker.contains("Extra: token:abc123"))
         assertTrue(tasker.contains("Extra: paused:true"))
     }
+
+    @Test
+    fun parseDeveloperCommandsAndSafetyGuards() {
+        assertEquals(9, AutomationProtocol.TEMPLATE_COMMANDS.size)
+        assertEquals(16, AutomationProtocol.ALL_COMMANDS.size)
+
+        assertEquals(
+            AutomationCommand.ListChannels,
+            (parseAutomationCommand("list_channels", emptyMap()) as ParseCommandResult.Valid).command
+        )
+        assertEquals(
+            AutomationCommand.ListScenarios,
+            (parseAutomationCommand("list_scenarios", emptyMap()) as ParseCommandResult.Valid).command
+        )
+        assertEquals(
+            AutomationCommand.GetDiagnostics,
+            (parseAutomationCommand("get_diagnostics", emptyMap()) as ParseCommandResult.Valid).command
+        )
+
+        val rulesDefault = (parseAutomationCommand("list_rules", emptyMap()) as ParseCommandResult.Valid).command
+        assertEquals(AutomationCommand.ListRules(ruleKey = null, includeEffective = true), rulesDefault)
+        val rulesFiltered = (parseAutomationCommand(
+            "list_rules",
+            mapOf("package" to "com.example.app", "effective" to "false")
+        ) as ParseCommandResult.Valid).command
+        assertEquals(AutomationCommand.ListRules(ruleKey = "com.example.app", includeEffective = false), rulesFiltered)
+        assertEquals(
+            "invalid_param",
+            (parseAutomationCommand("list_rules", mapOf("effective" to "maybe")) as ParseCommandResult.Invalid).code
+        )
+
+        val probeAll = (parseAutomationCommand("probe_channel", emptyMap()) as ParseCommandResult.Valid).command
+        assertEquals(AutomationCommand.ProbeChannel(target = null), probeAll)
+        val probeOne = (parseAutomationCommand("probe_channel", mapOf("target" to "wlan0")) as ParseCommandResult.Valid).command
+        assertEquals(AutomationCommand.ProbeChannel(target = "wlan0"), probeOne)
+
+        val resetPkg = (parseAutomationCommand("reset_app", mapOf("package" to "com.example.app")) as ParseCommandResult.Valid).command
+        assertEquals(AutomationCommand.ResetApp(ruleKey = "com.example.app", resetAll = false), resetPkg)
+        val resetClone = (parseAutomationCommand("reset_app", mapOf("rule_key" to "com.example.app@999")) as ParseCommandResult.Valid).command
+        assertEquals(AutomationCommand.ResetApp(ruleKey = "com.example.app@999", resetAll = false), resetClone)
+        assertEquals(
+            "missing_param",
+            (parseAutomationCommand("reset_app", emptyMap()) as ParseCommandResult.Invalid).code
+        )
+        assertEquals(
+            "confirm_required",
+            (parseAutomationCommand("reset_app", mapOf("all" to "true")) as ParseCommandResult.Invalid).code
+        )
+        assertEquals(
+            "confirm_required",
+            (parseAutomationCommand("reset_app", mapOf("all" to "true", "confirm" to "false")) as ParseCommandResult.Invalid).code
+        )
+        assertEquals(
+            "invalid_param",
+            (parseAutomationCommand("reset_app", mapOf("all" to "notbool")) as ParseCommandResult.Invalid).code
+        )
+        val resetAll = (parseAutomationCommand("reset_app", mapOf("all" to "true", "confirm" to "true")) as ParseCommandResult.Valid).command
+        assertEquals(AutomationCommand.ResetApp(ruleKey = null, resetAll = true), resetAll)
+
+        val trafficPkg = (parseAutomationCommand("get_app_traffic", mapOf("package" to "com.example.app")) as ParseCommandResult.Valid).command
+        assertEquals(AutomationCommand.GetAppTraffic("com.example.app"), trafficPkg)
+        val trafficClone = (parseAutomationCommand("get_app_traffic", mapOf("rule_key" to "com.example.app@999")) as ParseCommandResult.Valid).command
+        assertEquals(AutomationCommand.GetAppTraffic("com.example.app@999"), trafficClone)
+        assertEquals(
+            "missing_param",
+            (parseAutomationCommand("get_app_traffic", emptyMap()) as ParseCommandResult.Invalid).code
+        )
+    }
 }

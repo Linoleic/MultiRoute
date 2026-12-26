@@ -34,6 +34,9 @@ object AutomationProtocol {
     const val KEY_PORT = "port"
     const val KEY_TYPE = "type"
     const val KEY_VPN_KILL_SWITCH = "vpn_kill_switch"
+    const val KEY_EFFECTIVE = "effective"
+    const val KEY_ALL = "all"
+    const val KEY_CONFIRM = "confirm"
 
     const val RESULT_OK = "ok"
     const val RESULT_CODE = "code"
@@ -49,8 +52,16 @@ object AutomationProtocol {
     const val CMD_SET_HOTSPOT = "set_hotspot"
     const val CMD_SET_HOTSPOT_UPSTREAM = "set_hotspot_upstream"
     const val CMD_GET_STATUS = "get_status"
+    const val CMD_LIST_CHANNELS = "list_channels"
+    const val CMD_LIST_RULES = "list_rules"
+    const val CMD_LIST_SCENARIOS = "list_scenarios"
+    const val CMD_GET_DIAGNOSTICS = "get_diagnostics"
+    const val CMD_PROBE_CHANNEL = "probe_channel"
+    const val CMD_RESET_APP = "reset_app"
+    const val CMD_GET_APP_TRAFFIC = "get_app_traffic"
 
-    val ALL_COMMANDS = listOf(
+    /** User-facing commands surfaced as interactive chips inside the in-app template builder. */
+    val TEMPLATE_COMMANDS = listOf(
         CMD_SET_PAUSE,
         CMD_SET_SCENARIO,
         CMD_SET_APP_ROUTE,
@@ -60,6 +71,16 @@ object AutomationProtocol {
         CMD_SET_HOTSPOT,
         CMD_SET_HOTSPOT_UPSTREAM,
         CMD_GET_STATUS
+    )
+
+    val ALL_COMMANDS = TEMPLATE_COMMANDS + listOf(
+        CMD_LIST_CHANNELS,
+        CMD_LIST_RULES,
+        CMD_LIST_SCENARIOS,
+        CMD_GET_DIAGNOSTICS,
+        CMD_PROBE_CHANNEL,
+        CMD_RESET_APP,
+        CMD_GET_APP_TRAFFIC
     )
 }
 
@@ -144,6 +165,40 @@ sealed interface AutomationCommand {
 
     data object GetStatus : AutomationCommand {
         override val name = AutomationProtocol.CMD_GET_STATUS
+    }
+
+    data object ListChannels : AutomationCommand {
+        override val name = AutomationProtocol.CMD_LIST_CHANNELS
+    }
+
+    data class ListRules(
+        val ruleKey: String? = null,
+        val includeEffective: Boolean = true
+    ) : AutomationCommand {
+        override val name = AutomationProtocol.CMD_LIST_RULES
+    }
+
+    data object ListScenarios : AutomationCommand {
+        override val name = AutomationProtocol.CMD_LIST_SCENARIOS
+    }
+
+    data object GetDiagnostics : AutomationCommand {
+        override val name = AutomationProtocol.CMD_GET_DIAGNOSTICS
+    }
+
+    data class ProbeChannel(val target: String? = null) : AutomationCommand {
+        override val name = AutomationProtocol.CMD_PROBE_CHANNEL
+    }
+
+    data class ResetApp(
+        val ruleKey: String? = null,
+        val resetAll: Boolean = false
+    ) : AutomationCommand {
+        override val name = AutomationProtocol.CMD_RESET_APP
+    }
+
+    data class GetAppTraffic(val ruleKey: String) : AutomationCommand {
+        override val name = AutomationProtocol.CMD_GET_APP_TRAFFIC
     }
 }
 
@@ -290,6 +345,55 @@ fun parseAutomationCommand(commandName: String?, params: Map<String, String>): P
         }
 
         AutomationProtocol.CMD_GET_STATUS -> ParseCommandResult.Valid(AutomationCommand.GetStatus)
+
+        AutomationProtocol.CMD_LIST_CHANNELS -> ParseCommandResult.Valid(AutomationCommand.ListChannels)
+
+        AutomationProtocol.CMD_LIST_RULES -> {
+            val ruleKey = (params[AutomationProtocol.KEY_RULE_KEY] ?: params[AutomationProtocol.KEY_PACKAGE])
+                ?.trim()?.takeIf { it.isNotEmpty() }
+            val effectiveRaw = params[AutomationProtocol.KEY_EFFECTIVE]
+            val includeEffective = if (effectiveRaw != null) {
+                parseStrictBoolean(effectiveRaw)
+                    ?: return ParseCommandResult.Invalid("invalid_param", "Invalid 'effective' boolean")
+            } else true
+            ParseCommandResult.Valid(AutomationCommand.ListRules(ruleKey = ruleKey, includeEffective = includeEffective))
+        }
+
+        AutomationProtocol.CMD_LIST_SCENARIOS -> ParseCommandResult.Valid(AutomationCommand.ListScenarios)
+
+        AutomationProtocol.CMD_GET_DIAGNOSTICS -> ParseCommandResult.Valid(AutomationCommand.GetDiagnostics)
+
+        AutomationProtocol.CMD_PROBE_CHANNEL -> {
+            val target = params[AutomationProtocol.KEY_TARGET]?.trim()?.takeIf { it.isNotEmpty() }
+            ParseCommandResult.Valid(AutomationCommand.ProbeChannel(target = target))
+        }
+
+        AutomationProtocol.CMD_RESET_APP -> {
+            val allRaw = params[AutomationProtocol.KEY_ALL]
+            val resetAll = if (allRaw != null) {
+                parseStrictBoolean(allRaw)
+                    ?: return ParseCommandResult.Invalid("invalid_param", "Invalid 'all' boolean")
+            } else false
+            if (resetAll) {
+                val confirmed = parseStrictBoolean(params[AutomationProtocol.KEY_CONFIRM]) == true
+                if (!confirmed) {
+                    return ParseCommandResult.Invalid("confirm_required", "Clearing all rules requires 'confirm=true'")
+                }
+                ParseCommandResult.Valid(AutomationCommand.ResetApp(ruleKey = null, resetAll = true))
+            } else {
+                val ruleKey = (params[AutomationProtocol.KEY_RULE_KEY] ?: params[AutomationProtocol.KEY_PACKAGE])
+                    ?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: return ParseCommandResult.Invalid("missing_param", "Provide 'package'/'rule_key' or 'all=true&confirm=true'")
+                ParseCommandResult.Valid(AutomationCommand.ResetApp(ruleKey = ruleKey, resetAll = false))
+            }
+        }
+
+        AutomationProtocol.CMD_GET_APP_TRAFFIC -> {
+            val ruleKey = (params[AutomationProtocol.KEY_RULE_KEY] ?: params[AutomationProtocol.KEY_PACKAGE])
+                ?.trim()?.takeIf { it.isNotEmpty() }
+                ?: return ParseCommandResult.Invalid("missing_param", "Missing 'package' or 'rule_key'")
+            ParseCommandResult.Valid(AutomationCommand.GetAppTraffic(ruleKey = ruleKey))
+        }
 
         else -> ParseCommandResult.Invalid("unknown_command", "Unknown command: $cmd")
     }

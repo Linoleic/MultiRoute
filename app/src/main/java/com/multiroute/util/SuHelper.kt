@@ -107,6 +107,9 @@ object SuHelper {
     fun getChannelResolvers(context: Context, ifaces: Collection<String>): Map<String, List<String>> =
         routeSync.getChannelResolvers(context, ifaces)
 
+    fun probeIpv6Capabilities(force: Boolean = false): Ipv6KernelCapabilities =
+        routeSync.probeIpv6Capabilities(force)
+
     fun updateBootRestoreScript(applyScript: String, interfaces: Collection<String>): Boolean =
         routeSync.updateBootRestoreScript(applyScript, interfaces)
 

@@ -268,7 +268,7 @@ internal fun AutomationControlPanel(uiState: MainUiState) {
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    AutomationProtocol.ALL_COMMANDS.forEach { cmd ->
+                    AutomationProtocol.TEMPLATE_COMMANDS.forEach { cmd ->
                         FilterChip(
                             selected = selectedCmd == cmd,
                             onClick = { selectedCmd = cmd },
