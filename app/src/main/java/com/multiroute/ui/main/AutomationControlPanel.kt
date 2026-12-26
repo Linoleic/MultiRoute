@@ -24,6 +24,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.multiroute.R
 import com.multiroute.automation.AutomationAuditEntry
 import com.multiroute.automation.AutomationCommand
@@ -746,8 +747,12 @@ internal fun AutomationControlPanel(uiState: MainUiState) {
                 ) {
                     Text(
                         text = displaySnippet,
-                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                        modifier = Modifier.fillMaxWidth().padding(10.dp)
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontFamily = FontFamily.Monospace,
+                            lineHeight = 18.sp
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.fillMaxWidth().padding(12.dp)
                     )
                 }
 
@@ -810,31 +815,41 @@ internal fun AutomationControlPanel(uiState: MainUiState) {
                 }
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                Text(
-                    text = stringResource(R.string.automation_docs_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                OutlinedButton(
-                    onClick = {
-                        val docsFile = if (Locale.getDefault().language.equals("zh", ignoreCase = true)) {
-                            "AUTOMATION_CN.md"
-                        } else {
-                            "AUTOMATION.md"
-                        }
-                        val url = "https://github.com/Linoleic/MultiRoute/blob/master/$docsFile"
-                        runCatching {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                        }
-                    }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_symbol_open_in_new),
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
+                    Text(
+                        text = stringResource(R.string.automation_docs_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.automation_docs_button))
+                    TextButton(
+                        onClick = {
+                            val docsFile = if (Locale.getDefault().language.equals("zh", ignoreCase = true)) {
+                                "AUTOMATION_CN.md"
+                            } else {
+                                "AUTOMATION.md"
+                            }
+                            val url = "https://github.com/Linoleic/MultiRoute/blob/master/$docsFile"
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                            }
+                        },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text(stringResource(R.string.automation_docs_button))
+                        Spacer(Modifier.width(4.dp))
+                        Icon(
+                            painter = painterResource(R.drawable.ic_symbol_open_in_new),
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
                 }
             }
         }
@@ -911,12 +926,18 @@ internal fun AutomationControlPanel(uiState: MainUiState) {
     pendingMutatingCommand?.let { cmd ->
         AlertDialog(
             onDismissRequest = { pendingMutatingCommand = null },
-            title = { Text(stringResource(R.string.automation_test_confirm_title)) },
+            title = {
+                Text(
+                    stringResource(
+                        R.string.automation_test_confirm_title,
+                        stringResource(commandLabelRes(cmd.name))
+                    )
+                )
+            },
             text = {
                 Text(
                     stringResource(
                         R.string.automation_test_confirm_message,
-                        stringResource(commandLabelRes(cmd.name)),
                         cmd.name
                     )
                 )

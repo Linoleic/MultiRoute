@@ -17,6 +17,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.multiroute.R
 import com.multiroute.automation.AutomationExecutionResult
 import com.multiroute.automation.AutomationProtocol
@@ -370,12 +371,15 @@ internal fun AutomationTestResultBox(
                 ) {
                     Text(
                         text = formattedJson,
-                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontFamily = FontFamily.Monospace,
+                            lineHeight = 17.sp
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(max = 220.dp)
                             .verticalScroll(rememberScrollState())
-                            .padding(8.dp)
+                            .padding(10.dp)
                     )
                 }
             }
