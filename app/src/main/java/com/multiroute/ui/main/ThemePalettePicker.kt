@@ -54,10 +54,12 @@ import androidx.compose.ui.unit.sp
 import com.multiroute.R
 import com.multiroute.data.RouteConfigProvider
 import com.multiroute.theme.ColorButtonPalette
+import com.multiroute.theme.LocalTargetColorSchemeState
 import com.multiroute.theme.RoutingDimensions
 import com.multiroute.theme.ThemeColorSpec
 import com.multiroute.theme.ThemePaletteStyle
 import com.multiroute.theme.ThemeSettings
+import com.multiroute.theme.animatedThemeColorScheme
 import com.multiroute.theme.computeColorButtonPalette
 import com.multiroute.theme.keyColorOptions
 import com.multiroute.theme.resolveEffectiveSeedArgb
@@ -71,6 +73,33 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private suspend fun computeSwatchesForPolarity(
+    defaultSeedArgb: Int,
+    isDark: Boolean,
+    isAmoled: Boolean,
+    paletteStyle: ThemePaletteStyle,
+    colorSpec: ThemeColorSpec,
+    dynamicSupported: Boolean,
+): Map<Int, ColorButtonPalette> = withContext(Dispatchers.Default) {
+    coroutineScope {
+        val seeds = buildList {
+            if (dynamicSupported) add(0 to defaultSeedArgb)
+            keyColorOptions.forEach { add(it to it) }
+        }
+        seeds.map { (key, seedArgb) ->
+            async {
+                key to computeColorButtonPalette(
+                    seedArgb = seedArgb,
+                    isDark = isDark,
+                    isAmoled = isAmoled,
+                    style = paletteStyle,
+                    spec = colorSpec
+                )
+            }
+        }.awaitAll().toMap()
+    }
+}
+
 @Composable
 internal fun ThemeColorSwatchRow(
     selectedKeyColor: Int,
@@ -82,32 +111,36 @@ internal fun ThemeColorSwatchRow(
 ) {
     val context = LocalContext.current
     val dynamicSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    val defaultSeedArgb = remember(context, isDark) {
-        resolveEffectiveSeedArgb(context, isDark, keyColor = 0)
+    val lightSeedArgb = remember(context) {
+        resolveEffectiveSeedArgb(context, darkTheme = false, keyColor = 0)
     }
-    var swatches by remember { mutableStateOf<Map<Int, ColorButtonPalette>>(emptyMap()) }
+    val darkSeedArgb = remember(context) {
+        resolveEffectiveSeedArgb(context, darkTheme = true, keyColor = 0)
+    }
+    var lightSwatches by remember { mutableStateOf<Map<Int, ColorButtonPalette>>(emptyMap()) }
+    var darkSwatches by remember { mutableStateOf<Map<Int, ColorButtonPalette>>(emptyMap()) }
 
-    LaunchedEffect(defaultSeedArgb, isDark, isAmoled, paletteStyle, colorSpec, dynamicSupported) {
-        swatches = withContext(Dispatchers.Default) {
-            coroutineScope {
-                val seeds = buildList {
-                    if (dynamicSupported) add(0 to defaultSeedArgb)
-                    keyColorOptions.forEach { add(it to it) }
-                }
-                seeds.map { (key, seedArgb) ->
-                    async {
-                        key to computeColorButtonPalette(
-                            seedArgb = seedArgb,
-                            isDark = isDark,
-                            isAmoled = isAmoled,
-                            style = paletteStyle,
-                            spec = colorSpec
-                        )
-                    }
-                }.awaitAll().toMap()
-            }
-        }
+    LaunchedEffect(lightSeedArgb, paletteStyle, colorSpec, dynamicSupported) {
+        lightSwatches = computeSwatchesForPolarity(
+            defaultSeedArgb = lightSeedArgb,
+            isDark = false,
+            isAmoled = false,
+            paletteStyle = paletteStyle,
+            colorSpec = colorSpec,
+            dynamicSupported = dynamicSupported
+        )
     }
+    LaunchedEffect(darkSeedArgb, isAmoled, paletteStyle, colorSpec, dynamicSupported) {
+        darkSwatches = computeSwatchesForPolarity(
+            defaultSeedArgb = darkSeedArgb,
+            isDark = true,
+            isAmoled = isAmoled,
+            paletteStyle = paletteStyle,
+            colorSpec = colorSpec,
+            dynamicSupported = dynamicSupported
+        )
+    }
+    val swatches = if (isDark) darkSwatches else lightSwatches
 
     LazyRow(
         modifier = Modifier.fillMaxWidth().height(68.dp),
@@ -326,14 +359,13 @@ internal fun ThemeSettingsContent() {
         "dark" -> true
         else -> isSystemInDarkTheme()
     }
-    val isAmoledEffective = isDark && amoled
     val effectiveSpec = colorSpec.effectiveFor(paletteStyle)
     val spec2025Supported = paletteStyle.supportsSpec2025
     val predictiveBackSupported = isPredictiveBackSupported()
     val sizeSpring = remember {
         spring<IntSize>(
             dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMedium
+            stiffness = Spring.StiffnessMediumLow
         )
     }
 
@@ -372,7 +404,7 @@ internal fun ThemeSettingsContent() {
                     ThemeColorSwatchRow(
                         selectedKeyColor = keyColor,
                         isDark = isDark,
-                        isAmoled = isAmoledEffective,
+                        isAmoled = amoled,
                         paletteStyle = paletteStyle,
                         colorSpec = colorSpec,
                         onSelectKeyColor = { nextArgb ->
@@ -393,8 +425,8 @@ internal fun ThemeSettingsContent() {
 
                 AnimatedVisibility(
                     visible = isDark,
-                    enter = expandVertically(sizeSpring, expandFrom = Alignment.Top) + fadeIn(tween(180)),
-                    exit = shrinkVertically(sizeSpring, shrinkTowards = Alignment.Top) + fadeOut(tween(150))
+                    enter = expandVertically(sizeSpring, expandFrom = Alignment.Top) + fadeIn(tween(220)),
+                    exit = shrinkVertically(sizeSpring, shrinkTowards = Alignment.Top) + fadeOut(tween(180))
                 ) {
                     Column(
                         modifier = Modifier.padding(top = 14.dp),
@@ -501,7 +533,8 @@ internal fun ThemeSettingsContent() {
 @Composable
 internal fun ThemeSettingsOverlay(
     visible: Boolean,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    onBackPeekingChanged: (Boolean) -> Unit = {}
 ) {
     val usePredictive = isPredictiveBackSupported() && ThemeSettings.predictiveBack
     val backProgress = remember { Animatable(0f) }
@@ -509,11 +542,17 @@ internal fun ThemeSettingsOverlay(
     var exitedViaPredictiveSwipe by remember { mutableStateOf(false) }
     val backScope = rememberCoroutineScope()
     val settleSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
+    val isBackPeeking by remember { derivedStateOf { backProgress.value > 0f } }
 
+    LaunchedEffect(isBackPeeking) {
+        onBackPeekingChanged(isBackPeeking)
+    }
     LaunchedEffect(visible) {
         if (visible) {
             exitedViaPredictiveSwipe = false
             if (backProgress.value != 0f) backProgress.snapTo(0f)
+        } else {
+            onBackPeekingChanged(false)
         }
     }
     LaunchedEffect(usePredictive) {
@@ -563,53 +602,58 @@ internal fun ThemeSettingsOverlay(
         label = "themeSettingsOverlay"
     ) { shown ->
         if (shown) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        val p = backProgress.value
-                        if (p > 0f) {
-                            val scale = 1f - 0.12f * p
-                            scaleX = scale
-                            scaleY = scale
-                            val edgeDir = if (backEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
-                            translationX = edgeDir * 24.dp.toPx() * p
-                            shape = RoundedCornerShape(28.dp * p)
-                            clip = true
-                            shadowElevation = (12.dp * p).toPx()
-                        }
-                    }
-                    .background(MaterialTheme.colorScheme.background)
-                    .statusBarsPadding()
-                    .navigationBarsPadding(),
-                contentAlignment = Alignment.TopCenter
-            ) {
-                Column(Modifier.widthIn(max = RoutingDimensions.contentMaxWidth).fillMaxSize()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+            val overlayScheme = animatedThemeColorScheme(LocalTargetColorSchemeState.current.value)
+            MaterialTheme(colorScheme = overlayScheme) {
+                CompositionLocalProvider(LocalContentColor provides overlayScheme.onBackground) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                val p = backProgress.value
+                                if (p > 0f) {
+                                    val scale = 1f - 0.12f * p
+                                    scaleX = scale
+                                    scaleY = scale
+                                    val edgeDir = if (backEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
+                                    translationX = edgeDir * 24.dp.toPx() * p
+                                    shape = RoundedCornerShape(28.dp * p)
+                                    clip = true
+                                    shadowElevation = (12.dp * p).toPx()
+                                }
+                            }
+                            .background(MaterialTheme.colorScheme.background)
+                            .statusBarsPadding()
+                            .navigationBarsPadding(),
+                        contentAlignment = Alignment.TopCenter
                     ) {
-                        IconButton(onClick = {
-                            exitedViaPredictiveSwipe = false
-                            onClose()
-                        }) {
-                            Icon(
-                                painterResource(R.drawable.ic_symbol_arrow_back),
-                                contentDescription = stringResource(R.string.settings_back)
-                            )
+                        Column(Modifier.widthIn(max = RoutingDimensions.contentMaxWidth).fillMaxSize()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                IconButton(onClick = {
+                                    exitedViaPredictiveSwipe = false
+                                    onClose()
+                                }) {
+                                    Icon(
+                                        painterResource(R.drawable.ic_symbol_arrow_back),
+                                        contentDescription = stringResource(R.string.settings_back)
+                                    )
+                                }
+                                Text(
+                                    text = stringResource(R.string.settings_theme_page_title),
+                                    style = MaterialTheme.typography.titleLarge,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            LazyColumn(
+                                modifier = Modifier.fillMaxWidth().weight(1f),
+                                contentPadding = PaddingValues(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                item(key = "theme_settings") { ThemeSettingsContent() }
+                            }
                         }
-                        Text(
-                            text = stringResource(R.string.settings_theme_page_title),
-                            style = MaterialTheme.typography.titleLarge,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    LazyColumn(
-                        modifier = Modifier.fillMaxWidth().weight(1f),
-                        contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        item(key = "theme_settings") { ThemeSettingsContent() }
                     }
                 }
             }

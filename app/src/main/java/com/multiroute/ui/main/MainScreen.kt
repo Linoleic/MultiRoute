@@ -51,6 +51,7 @@ import com.multiroute.model.CHANNEL_DEFAULT
 import com.multiroute.model.NetworkChannel
 import com.multiroute.theme.AppMotion
 import com.multiroute.theme.RoutingDimensions
+import com.multiroute.theme.ThemeSettings
 import com.multiroute.util.ProxyGatewayFormat
 import com.multiroute.util.RouteRuleBuilder
 import kotlinx.coroutines.flow.StateFlow
@@ -130,15 +131,23 @@ fun MainScreen(
     val tabStates = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     val pagerState = rememberPagerState(initialPage = viewModel.selectedTab.value.coerceIn(0, 4)) { 5 }
     var inToolDetail by remember { mutableStateOf(false) }
+    var showThemeSettings by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var themeOverlayPeeking by remember { mutableStateOf(false) }
     var isWideContent by remember { mutableStateOf(false) }
     var selectedToolName by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
-    var showThemeSettings by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var vpnForUpstreamPicker by remember { mutableStateOf<NetworkChannel?>(null) }
     var showHotspotUpstreamPicker by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var backupSourceChannel by remember { mutableStateOf<NetworkChannel?>(null) }
     val tabScrollSpec = AppMotion.pagerNavigation
     var contentReady by remember { mutableStateOf(false) }
     var useDirectTabJump by remember { mutableStateOf(false) }
+
+    LaunchedEffect(showThemeSettings, isWideContent, themeOverlayPeeking) {
+        ThemeSettings.isThemeOverlayCovering = showThemeSettings && !isWideContent && !themeOverlayPeeking
+    }
+    DisposableEffect(Unit) {
+        onDispose { ThemeSettings.isThemeOverlayCovering = false }
+    }
 
     LaunchedEffect(Unit) {
         withFrameNanos { }
@@ -399,7 +408,10 @@ fun MainScreen(
                                         uiState = uiState,
                                         viewModel = viewModel,
                                         onNavigate = onItemClick,
-                                        onOpenThemeSettings = { showThemeSettings = true }
+                                        onOpenThemeSettings = {
+                                            ThemeSettings.isThemeOverlayCovering = !isWideContent
+                                            showThemeSettings = true
+                                        }
                                     )
                                 }
                             }
@@ -793,7 +805,14 @@ fun MainScreen(
         }
         ThemeSettingsOverlay(
             visible = showThemeSettings && !isWideContent,
-            onClose = { showThemeSettings = false }
+            onClose = {
+                ThemeSettings.isThemeOverlayCovering = false
+                showThemeSettings = false
+            },
+            onBackPeekingChanged = { peeking ->
+                themeOverlayPeeking = peeking
+                ThemeSettings.isThemeOverlayCovering = showThemeSettings && !isWideContent && !peeking
+            }
         )
         val editedScenarioProfile = uiState.scenarioOverridesId?.let { editId ->
             uiState.scenarioProfiles.firstOrNull { it.id == editId }

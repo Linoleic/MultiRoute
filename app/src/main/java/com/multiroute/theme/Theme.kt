@@ -4,6 +4,7 @@ import android.content.Context
 import android.app.Activity
 import android.os.Build
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
@@ -16,12 +17,15 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
@@ -29,6 +33,10 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import com.multiroute.data.RouteConfigProvider
+
+internal val LocalTargetColorSchemeState = staticCompositionLocalOf<State<ColorScheme>> {
+    mutableStateOf(lightColorScheme())
+}
 
 private val DarkColorScheme = darkColorScheme(primary = Purple80, secondary = PurpleGrey80, tertiary = Pink80)
 
@@ -55,6 +63,7 @@ object ThemeSettings {
     var colorSpec by mutableStateOf(ThemeColorSpec.SPEC_2025)
     var dynamicColor by mutableStateOf(true)
     var predictiveBack by mutableStateOf(true)
+    var isThemeOverlayCovering by mutableStateOf(false)
 
     fun load(context: Context) {
         mode = RouteConfigProvider.getThemeMode(context)
@@ -85,15 +94,17 @@ fun MultiRouteTheme(
     val context = LocalContext.current
     val view = LocalView.current
     if (!view.isInEditMode) {
-        SideEffect {
-            val window = (view.context as? Activity)?.window ?: return@SideEffect
+        LaunchedEffect(view, darkTheme) {
+            val window = (view.context as? Activity)?.window ?: return@LaunchedEffect
             WindowCompat.getInsetsController(window, view).apply {
                 isAppearanceLightStatusBars = !darkTheme
                 isAppearanceLightNavigationBars = !darkTheme
             }
         }
     }
-    val seedArgb = resolveEffectiveSeedArgb(context, darkTheme, keyColor)
+    val seedArgb = remember(context, darkTheme, keyColor) {
+        resolveEffectiveSeedArgb(context, darkTheme, keyColor)
+    }
     val targetScheme = remember(seedArgb, darkTheme, isAmoled, paletteStyle, colorSpec) {
         buildColorScheme(
             seedArgb = seedArgb,
@@ -104,13 +115,29 @@ fun MultiRouteTheme(
         )
     }
     // Animate colors, not the application subtree: theme changes must preserve navigation and scroll state.
-    MaterialExpressiveTheme(
-        colorScheme = animatedScheme(targetScheme),
-        motionScheme = MotionScheme.expressive(),
-        shapes = ExpressiveShapes,
-        typography = Typography,
-        content = content,
-    )
+    val targetSchemeState = remember { mutableStateOf(targetScheme) }
+    targetSchemeState.value = targetScheme
+
+    val overlayCovering = ThemeSettings.isThemeOverlayCovering
+    val frozenRootScheme = remember { mutableStateOf(targetScheme) }
+    if (!overlayCovering) {
+        frozenRootScheme.value = targetScheme
+    }
+    val rootColorScheme = if (overlayCovering) {
+        frozenRootScheme.value
+    } else {
+        animatedThemeColorScheme(targetScheme)
+    }
+
+    CompositionLocalProvider(LocalTargetColorSchemeState provides targetSchemeState) {
+        MaterialExpressiveTheme(
+            colorScheme = rootColorScheme,
+            motionScheme = MotionScheme.expressive(),
+            shapes = ExpressiveShapes,
+            typography = Typography,
+            content = content,
+        )
+    }
 }
 
 internal fun resolveEffectiveSeedArgb(context: Context, darkTheme: Boolean, keyColor: Int): Int {
@@ -124,62 +151,65 @@ internal fun resolveEffectiveSeedArgb(context: Context, darkTheme: Boolean, keyC
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun themeColor(value: Color): Color = animateColorAsState(
+private fun themeColor(value: Color, spec: AnimationSpec<Color>): Color = animateColorAsState(
     targetValue = value,
-    animationSpec = MotionScheme.expressive().defaultEffectsSpec(),
+    animationSpec = spec,
     label = "themeColor"
 ).value
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun animatedScheme(target: ColorScheme): ColorScheme = target.copy(
-    primary = themeColor(target.primary),
-    onPrimary = themeColor(target.onPrimary),
-    primaryContainer = themeColor(target.primaryContainer),
-    onPrimaryContainer = themeColor(target.onPrimaryContainer),
-    inversePrimary = themeColor(target.inversePrimary),
-    secondary = themeColor(target.secondary),
-    onSecondary = themeColor(target.onSecondary),
-    secondaryContainer = themeColor(target.secondaryContainer),
-    onSecondaryContainer = themeColor(target.onSecondaryContainer),
-    tertiary = themeColor(target.tertiary),
-    onTertiary = themeColor(target.onTertiary),
-    tertiaryContainer = themeColor(target.tertiaryContainer),
-    onTertiaryContainer = themeColor(target.onTertiaryContainer),
-    background = themeColor(target.background),
-    onBackground = themeColor(target.onBackground),
-    surface = themeColor(target.surface),
-    onSurface = themeColor(target.onSurface),
-    surfaceVariant = themeColor(target.surfaceVariant),
-    onSurfaceVariant = themeColor(target.onSurfaceVariant),
-    surfaceTint = themeColor(target.surfaceTint),
-    inverseSurface = themeColor(target.inverseSurface),
-    inverseOnSurface = themeColor(target.inverseOnSurface),
-    error = themeColor(target.error),
-    onError = themeColor(target.onError),
-    errorContainer = themeColor(target.errorContainer),
-    onErrorContainer = themeColor(target.onErrorContainer),
-    outline = themeColor(target.outline),
-    outlineVariant = themeColor(target.outlineVariant),
-    scrim = themeColor(target.scrim),
-    surfaceBright = themeColor(target.surfaceBright),
-    surfaceDim = themeColor(target.surfaceDim),
-    surfaceContainer = themeColor(target.surfaceContainer),
-    surfaceContainerHigh = themeColor(target.surfaceContainerHigh),
-    surfaceContainerHighest = themeColor(target.surfaceContainerHighest),
-    surfaceContainerLow = themeColor(target.surfaceContainerLow),
-    surfaceContainerLowest = themeColor(target.surfaceContainerLowest),
-    primaryFixed = themeColor(target.primaryFixed),
-    primaryFixedDim = themeColor(target.primaryFixedDim),
-    onPrimaryFixed = themeColor(target.onPrimaryFixed),
-    onPrimaryFixedVariant = themeColor(target.onPrimaryFixedVariant),
-    secondaryFixed = themeColor(target.secondaryFixed),
-    secondaryFixedDim = themeColor(target.secondaryFixedDim),
-    onSecondaryFixed = themeColor(target.onSecondaryFixed),
-    onSecondaryFixedVariant = themeColor(target.onSecondaryFixedVariant),
-    tertiaryFixed = themeColor(target.tertiaryFixed),
-    tertiaryFixedDim = themeColor(target.tertiaryFixedDim),
-    onTertiaryFixed = themeColor(target.onTertiaryFixed),
-    onTertiaryFixedVariant = themeColor(target.onTertiaryFixedVariant),
-)
+internal fun animatedThemeColorScheme(target: ColorScheme): ColorScheme {
+    val spec = remember { MotionScheme.expressive().defaultEffectsSpec<Color>() }
+    return target.copy(
+        primary = themeColor(target.primary, spec),
+        onPrimary = themeColor(target.onPrimary, spec),
+        primaryContainer = themeColor(target.primaryContainer, spec),
+        onPrimaryContainer = themeColor(target.onPrimaryContainer, spec),
+        inversePrimary = themeColor(target.inversePrimary, spec),
+        secondary = themeColor(target.secondary, spec),
+        onSecondary = themeColor(target.onSecondary, spec),
+        secondaryContainer = themeColor(target.secondaryContainer, spec),
+        onSecondaryContainer = themeColor(target.onSecondaryContainer, spec),
+        tertiary = themeColor(target.tertiary, spec),
+        onTertiary = themeColor(target.onTertiary, spec),
+        tertiaryContainer = themeColor(target.tertiaryContainer, spec),
+        onTertiaryContainer = themeColor(target.onTertiaryContainer, spec),
+        background = themeColor(target.background, spec),
+        onBackground = themeColor(target.onBackground, spec),
+        surface = themeColor(target.surface, spec),
+        onSurface = themeColor(target.onSurface, spec),
+        surfaceVariant = themeColor(target.surfaceVariant, spec),
+        onSurfaceVariant = themeColor(target.onSurfaceVariant, spec),
+        surfaceTint = themeColor(target.surfaceTint, spec),
+        inverseSurface = themeColor(target.inverseSurface, spec),
+        inverseOnSurface = themeColor(target.inverseOnSurface, spec),
+        error = themeColor(target.error, spec),
+        onError = themeColor(target.onError, spec),
+        errorContainer = themeColor(target.errorContainer, spec),
+        onErrorContainer = themeColor(target.onErrorContainer, spec),
+        outline = themeColor(target.outline, spec),
+        outlineVariant = themeColor(target.outlineVariant, spec),
+        scrim = themeColor(target.scrim, spec),
+        surfaceBright = themeColor(target.surfaceBright, spec),
+        surfaceDim = themeColor(target.surfaceDim, spec),
+        surfaceContainer = themeColor(target.surfaceContainer, spec),
+        surfaceContainerHigh = themeColor(target.surfaceContainerHigh, spec),
+        surfaceContainerHighest = themeColor(target.surfaceContainerHighest, spec),
+        surfaceContainerLow = themeColor(target.surfaceContainerLow, spec),
+        surfaceContainerLowest = themeColor(target.surfaceContainerLowest, spec),
+        primaryFixed = themeColor(target.primaryFixed, spec),
+        primaryFixedDim = themeColor(target.primaryFixedDim, spec),
+        onPrimaryFixed = themeColor(target.onPrimaryFixed, spec),
+        onPrimaryFixedVariant = themeColor(target.onPrimaryFixedVariant, spec),
+        secondaryFixed = themeColor(target.secondaryFixed, spec),
+        secondaryFixedDim = themeColor(target.secondaryFixedDim, spec),
+        onSecondaryFixed = themeColor(target.onSecondaryFixed, spec),
+        onSecondaryFixedVariant = themeColor(target.onSecondaryFixedVariant, spec),
+        tertiaryFixed = themeColor(target.tertiaryFixed, spec),
+        tertiaryFixedDim = themeColor(target.tertiaryFixedDim, spec),
+        onTertiaryFixed = themeColor(target.onTertiaryFixed, spec),
+        onTertiaryFixedVariant = themeColor(target.onTertiaryFixedVariant, spec),
+    )
+}
