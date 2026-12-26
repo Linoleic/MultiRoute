@@ -69,6 +69,7 @@ internal enum class PreferencePage(
     VPN_MANAGEMENT(R.string.vpn_mgmt_title, R.string.vpn_mgmt_tools_summary, R.drawable.ic_symbol_vpn_key),
     PROXY_UPSTREAM(R.string.proxy_upstream_title, R.string.proxy_upstream_tools_summary, R.drawable.ic_symbol_dns),
     WIRELESS(R.string.adb_helper_title, R.string.tools_adb_summary, R.drawable.ic_symbol_terminal),
+    AUTOMATION(R.string.tools_automation_title, R.string.tools_automation_summary, R.drawable.ic_symbol_code),
     LOGS(R.string.settings_logs_title, R.string.tools_logs_summary, R.drawable.ic_symbol_article)
 }
 
@@ -181,6 +182,7 @@ internal fun SettingsToolsHub(
         PreferencePage.VPN_MANAGEMENT,
         PreferencePage.PROXY_UPSTREAM,
         PreferencePage.WIRELESS,
+        PreferencePage.AUTOMATION,
         PreferencePage.LOGS
     ) else listOf(PreferencePage.NETWORK, PreferencePage.APPEARANCE, PreferencePage.BACKUP, PreferencePage.ABOUT)
     if (tools && isActiveTab) ObserveNetworkManagement(viewModel)
@@ -552,6 +554,7 @@ private fun PreferenceDetail(
                 PreferencePage.BACKUP -> item { BackupSettingsPanel(uiState, viewModel) }
                 PreferencePage.ABOUT -> item { AboutSettingsPanel(uiState, viewModel) }
                 PreferencePage.WIRELESS -> item { WirelessAdbCard(showTitle = false) }
+                PreferencePage.AUTOMATION -> item { AutomationControlPanel(uiState) }
                 PreferencePage.CELLULAR -> item { CellularControlCard(uiState, viewModel, observeState = false) }
                 PreferencePage.HOTSPOT -> item { HotspotManagementPanel(uiState, viewModel) }
                 PreferencePage.VPN_MANAGEMENT -> item { VpnManagementPanel(uiState, viewModel) }

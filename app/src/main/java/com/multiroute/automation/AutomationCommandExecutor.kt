@@ -245,7 +245,7 @@ object AutomationCommandExecutor {
                     put("hotspotActive", hotspotStatus.isHotspotEnabled)
                     put("hotspotUpstream", hotspotStatus.hotspotUpstreamTarget)
                     put("hotspotVpnShare", hotspotSettings.vpnShareTarget)
-                    put("wirelessAdbEnabled", WirelessAdbController.policy(appCtx).mode.name.lowercase())
+                    put("wirelessAdbMode", WirelessAdbController.policy(appCtx).mode.name.lowercase())
                 }.toString()
                 AutomationExecutionResult(true, "ok", "Status retrieved", dataJson = data)
             }
