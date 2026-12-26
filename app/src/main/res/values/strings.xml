@@ -88,6 +88,8 @@
     <string name="ui_test_channel_egress">测试 %1$s 独立公网出口</string>
     <string name="ui_probing_channel">正在通过 %1$s 探测公网 IP...</string>
     <string name="ui_filter_routed">已分流 (%1$d)</string>
+    <string name="ui_filter_wifi_only">仅限 Wi-Fi (%1$d)</string>
+    <string name="ui_filter_blocked">禁止联网 (%1$d)</string>
     <string name="ui_filter_proxy_egress">代理出口 (%1$d)</string>
     <string name="ui_test_node">测试节点: %1$s</string>
     <string name="ui_test_node_short">测试节点: %1$s</string>

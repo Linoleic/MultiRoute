@@ -53,7 +53,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.multiroute.R
 import com.multiroute.model.AppItem
+import com.multiroute.model.CHANNEL_BLOCK
 import com.multiroute.model.CHANNEL_DEFAULT
+import com.multiroute.model.CHANNEL_WIFI_ONLY
 import com.multiroute.model.NetworkChannel
 import com.multiroute.theme.AppMotion
 import com.multiroute.theme.MultiRouteTheme
@@ -271,7 +273,12 @@ private fun AppRulesContent(
                             Text(stringResource(R.string.filter_all))
                         }
                         val selectedTarget = uiState.filterChannelId
-                        if (selectedTarget != null && selectedTarget != FILTER_PROXY_EGRESS && selectedTarget != "configured" &&
+                        if (selectedTarget != null &&
+                            selectedTarget != FILTER_PROXY_EGRESS &&
+                            selectedTarget != FILTER_IPV6_DISABLED &&
+                            selectedTarget != "configured" &&
+                            !(selectedTarget == CHANNEL_WIFI_ONLY && uiState.routing.wifiOnlyAppsCount > 0) &&
+                            !(selectedTarget == CHANNEL_BLOCK && uiState.routing.blockedAppsCount > 0) &&
                             uiState.channels.none { !it.isHotspot && (it.id == selectedTarget || it.interfaceName == selectedTarget) }
                         ) {
                             val label = when {
@@ -308,6 +315,55 @@ private fun AppRulesContent(
                                 Spacer(Modifier.width(6.dp))
                             }
                             Text(stringResource(R.string.ui_filter_routed, uiState.configuredAppsCount))
+                        }
+
+                        if (uiState.routing.wifiOnlyAppsCount > 0) {
+                            ToggleButton(
+                                checked = uiState.filterChannelId == CHANNEL_WIFI_ONLY,
+                                onCheckedChange = {
+                                    viewModel.setFilterChannelId(
+                                        if (uiState.filterChannelId == CHANNEL_WIFI_ONLY) null else CHANNEL_WIFI_ONLY
+                                    )
+                                },
+                                shapes = toggleShapes,
+                                colors = toggleColors,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                            ) {
+                                Icon(
+                                    painter = painterResource(
+                                        if (uiState.filterChannelId == CHANNEL_WIFI_ONLY) R.drawable.ic_symbol_check
+                                        else R.drawable.ic_symbol_wifi
+                                    ),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(stringResource(R.string.ui_filter_wifi_only, uiState.routing.wifiOnlyAppsCount))
+                            }
+                        }
+                        if (uiState.routing.blockedAppsCount > 0) {
+                            ToggleButton(
+                                checked = uiState.filterChannelId == CHANNEL_BLOCK,
+                                onCheckedChange = {
+                                    viewModel.setFilterChannelId(
+                                        if (uiState.filterChannelId == CHANNEL_BLOCK) null else CHANNEL_BLOCK
+                                    )
+                                },
+                                shapes = toggleShapes,
+                                colors = toggleColors,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                            ) {
+                                Icon(
+                                    painter = painterResource(
+                                        if (uiState.filterChannelId == CHANNEL_BLOCK) R.drawable.ic_symbol_check
+                                        else R.drawable.ic_symbol_block
+                                    ),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(stringResource(R.string.ui_filter_blocked, uiState.routing.blockedAppsCount))
+                            }
                         }
 
                         if (uiState.routing.proxyGatewayRuleCount > 0) {

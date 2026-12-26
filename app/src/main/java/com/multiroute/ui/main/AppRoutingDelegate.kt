@@ -9,8 +9,11 @@ import com.multiroute.R
 import com.multiroute.data.RouteConfigProvider
 import com.multiroute.data.RuleTarget
 import com.multiroute.model.AppItem
+import com.multiroute.model.CHANNEL_BLOCK
 import com.multiroute.model.CHANNEL_DEFAULT
+import com.multiroute.model.CHANNEL_WIFI_ONLY
 import com.multiroute.model.NetworkChannel
+import com.multiroute.model.PolicyTargets
 import com.multiroute.util.NetworkUtils
 import com.multiroute.util.RouteRuleBuilder
 import com.multiroute.util.SuHelper
@@ -593,9 +596,16 @@ internal class AppRoutingDelegate(
             val query = routing.searchQuery.trim().lowercase()
             val showSys = routing.showSystemApps
             val ipv6DisabledCount = allApps.count { it.ipv6Disabled }
-            val filterChannel = resolveIpv6DisabledFilter(
-                resolveProxyEgressFilter(routing.filterChannelId, proxyGatewayRuleKeys),
-                ipv6DisabledCount
+            val wifiOnlyCount = allApps.count { PolicyTargets.isWifiOnly(it.targetChannelId) }
+            val blockedCount = allApps.count { PolicyTargets.isBlock(it.targetChannelId) }
+            val filterChannel = resolvePolicyFilter(
+                resolveIpv6DisabledFilter(
+                    resolveProxyEgressFilter(routing.filterChannelId, proxyGatewayRuleKeys),
+                    ipv6DisabledCount
+                ),
+                wifiOnlyCount = wifiOnlyCount,
+                blockedCount = blockedCount,
+                byEffectiveChannel = routing.filterByEffectiveChannel
             )
             val channels = state.channelProbe.channels
             val effectiveTargets = if (routing.filterByEffectiveChannel) {
@@ -631,6 +641,8 @@ internal class AppRoutingDelegate(
                     filterChannelId = filterChannel,
                     proxyGatewayRuleCount = proxyGatewayRuleKeys.size,
                     ipv6DisabledAppsCount = ipv6DisabledCount,
+                    wifiOnlyAppsCount = wifiOnlyCount,
+                    blockedAppsCount = blockedCount,
                     totalAppsCount = allApps.size,
                     configuredAppsCount = configuredCount
                 )
@@ -647,6 +659,20 @@ internal fun resolveProxyEgressFilter(filter: String?, configuredRuleKeys: Set<S
 
 internal fun resolveIpv6DisabledFilter(filter: String?, ipv6DisabledCount: Int): String? =
     filter.takeUnless { it == FILTER_IPV6_DISABLED && ipv6DisabledCount <= 0 }
+
+internal fun resolvePolicyFilter(
+    filter: String?,
+    wifiOnlyCount: Int,
+    blockedCount: Int,
+    byEffectiveChannel: Boolean = false
+): String? {
+    if (byEffectiveChannel) return filter
+    return when {
+        filter == CHANNEL_WIFI_ONLY && wifiOnlyCount <= 0 -> null
+        filter == CHANNEL_BLOCK && blockedCount <= 0 -> null
+        else -> filter
+    }
+}
 
 internal fun matchesProxyGatewayRule(ruleKey: String, configuredRuleKeys: Set<String>): Boolean =
     ruleKey in configuredRuleKeys

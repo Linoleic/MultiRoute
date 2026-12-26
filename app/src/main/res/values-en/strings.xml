@@ -88,6 +88,8 @@
     <string name="ui_test_channel_egress">Test the public IP of %1$s alone</string>
     <string name="ui_probing_channel">Probing the public IP through %1$s...</string>
     <string name="ui_filter_routed">Routed (%1$d)</string>
+    <string name="ui_filter_wifi_only">Wi-Fi only (%1$d)</string>
+    <string name="ui_filter_blocked">Blocked (%1$d)</string>
     <string name="ui_filter_proxy_egress">Proxy egress (%1$d)</string>
     <string name="ui_test_node">Test node: %1$s</string>
     <string name="ui_test_node_short">Test node: %1$s</string>

@@ -75,6 +75,8 @@ data class AppRoutingUiState(
     val baseApps: List<AppItem> = emptyList(),
     val totalAppsCount: Int = 0,
     val configuredAppsCount: Int = 0,
+    val wifiOnlyAppsCount: Int = 0,
+    val blockedAppsCount: Int = 0,
     val proxyGatewayRuleCount: Int = 0,
     val ipv6DisabledAppsCount: Int = 0,
     val searchQuery: String = "",
