@@ -267,6 +267,15 @@ internal fun ChannelSelectBottomSheet(
                 }
             )
         }
+        if (!ipv6ControlEnabled) {
+            item(key = "block-ipv6-warning") {
+                Text(
+                    text = stringResource(R.string.block_ipv6_warning),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+        }
         if (blockedByPolicy) {
             item(key = "persistent-block-info") {
                 Text(
@@ -957,8 +966,8 @@ internal fun QuickPolicyRow(
             modifier = Modifier.weight(1f).fillMaxHeight()
         )
         QuickPolicyTile(
-            title = stringResource(R.string.policy_block_internet),
-            subtitle = stringResource(R.string.policy_block_internet_short_desc),
+            title = stringResource(if (blockSelected == true) R.string.unblock_internet else R.string.policy_block_internet),
+            subtitle = stringResource(if (blockSelected == true) R.string.restore_route else R.string.policy_block_internet_short_desc),
             icon = R.drawable.ic_symbol_block,
             selected = blockSelected,
             tone = QuickPolicyTone.DESTRUCTIVE,

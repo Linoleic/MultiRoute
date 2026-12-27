@@ -71,7 +71,7 @@ MultiRoute exposes a local, opt-in automation API so tools such as **Tasker**, *
 | Alias | Canonical Value | Meaning |
 | :--- | :--- | :--- |
 | `default` | `default` | System default routing |
-| `block` | `policy:block` | Kernel IPv4/IPv6 `unreachable` (VPN bypass) |
+| `block` | `policy:block` | Independent block. IPv4 only without `ip -6 rule`. |
 | `wifi_only` / `wifi-only` | `policy:wifi_only` | Fail-closed Wi-Fi only (no cellular fallback) |
 | `vpn_only` / `vpn-only` | `policy:vpn_only` | Fail-closed VPN only |
 | `<channelId>` / `<iface>` | *(unchanged)* | Specific channel ID (e.g., `vpn:com.example.vpn`, `wlan0`, `sim:<key>`) |
@@ -87,6 +87,7 @@ MultiRoute exposes a local, opt-in automation API so tools such as **Tasker**, *
   "manualScenarioIds": [],
   "activeScenarios": ["Office Wi-Fi"],
   "configuredAppsCount": 12,
+  "blockedAppsCount": 1,
   "onlineChannels": ["wlan0", "rmnet_data0"],
   "hotspotActive": false,
   "hotspotUpstream": "default",
@@ -160,7 +161,8 @@ Returns configured base rules, optional effective targets (after active scenario
       {
         "ruleKey": "com.multiroute.probe",
         "uid": 10301,
-        "baseTarget": "policy:block",
+        "baseTarget": "default",
+        "internetBlocked": true,
         "effectiveTarget": "policy:block",
         "ipv6Disabled": true
       }
@@ -289,7 +291,7 @@ Runs reachability/RTT (`probeSingleChannelHealth`) and dual-stack IPv4/IPv6 publ
 
 ### `reset_app`
 
-Resets a single app's route target to `default` and clears its `ipv6Disabled` flag, **or** clears all rules (requires an explicit confirmation guard).
+Reset base routing, independent Internet blocks and IPv6 restrictions for one app or, with confirmation, all apps. Clear routing rules in Settings removes base routes only. Both actions retain scenarios.
 
 - **Parameters**:
   - Single app: `package` (or `rule_key`)
@@ -349,6 +351,8 @@ Reads kernel `MULTIROUTE_STATS` / `MULTIROUTE_STATS_IN` bidirectional counters f
 | `unknown_command` | Unrecognized `cmd` / `method` |
 | `missing_param` | Required parameter missing |
 | `invalid_param` | Invalid boolean, mode, action, or port range |
+| `ipv6_block_unverified` | Block saved, IPv6 blocking unavailable or unverified |
+| `scan_failed` | Incomplete profile scan, retry later |
 | `confirm_required` | `reset_app` called with `all=true` without `confirm=true` |
 | `invalid_rule_key` | Malformed `package` / `rule_key` |
 | `invalid_target` | Unsupported routing target or hotspot upstream |

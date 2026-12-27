@@ -296,9 +296,13 @@ internal class RouteSyncCoordinator(
         return resolveAppUids(context, RouteConfigProvider.getIpv6DisabledRuleKeys(context))
     }
 
-    private fun resolveAppUids(context: Context, keys: Set<String>): Set<Int> {
+    private fun resolveAppUids(
+        context: Context,
+        keys: Set<String>,
+        installs: List<RouteRuleBuilder.SecondaryUserInstalls>? = null
+    ): Set<Int> {
         if (keys.isEmpty()) return emptySet()
-        val secondaryInstalls = if (keys.any { '@' in it }) {
+        val secondaryInstalls = installs ?: if (keys.any { '@' in it }) {
             runCatching { listSecondaryUserInstalls() }.getOrDefault(emptyList())
         } else {
             emptyList()
@@ -392,10 +396,11 @@ internal class RouteSyncCoordinator(
         context: Context,
         base: Map<Int, String>,
         profiles: List<com.multiroute.model.ScenarioProfile> = ScenarioStore.load(context),
-        snapshot: List<com.multiroute.model.NetworkChannel>? = null
+        snapshot: List<com.multiroute.model.NetworkChannel>? = null,
+        installs: List<RouteRuleBuilder.SecondaryUserInstalls>? = null
     ): ScenarioResolution {
-        val blocked = resolveAppUids(context, RouteConfigProvider.getInternetBlockedRuleKeys(context))
-        val result = resolveRoutingOnly(context, base, profiles, snapshot)
+        val blocked = resolveAppUids(context, RouteConfigProvider.getInternetBlockedRuleKeys(context), installs)
+        val result = resolveRoutingOnly(context, base, profiles, snapshot, installs)
         return ScenarioEngine.withInternetBlocks(result, blocked)
     }
 
@@ -403,7 +408,8 @@ internal class RouteSyncCoordinator(
         context: Context,
         base: Map<Int, String>,
         profiles: List<com.multiroute.model.ScenarioProfile>,
-        snapshot: List<com.multiroute.model.NetworkChannel>?
+        snapshot: List<com.multiroute.model.NetworkChannel>?,
+        installs: List<RouteRuleBuilder.SecondaryUserInstalls>?
     ): ScenarioResolution {
         val routingPaused = ScenarioStore.isRoutingPaused(context)
         if (routingPaused) {
@@ -424,7 +430,7 @@ internal class RouteSyncCoordinator(
         }
 
         val knownChannels = channels.flatMap { listOf(it.id, it.interfaceName) }.toSet()
-        var secondaryInstalls: List<RouteRuleBuilder.SecondaryUserInstalls>? = null
+        var secondaryInstalls = installs
         val resolution = ScenarioEngine.resolve(
             base = base,
             profiles = profiles,
@@ -467,11 +473,14 @@ internal class RouteSyncCoordinator(
         return resolution
     }
 
-    fun reconcileAndGetBaseUidRules(context: Context): Map<Int, String> {
+    fun reconcileAndGetBaseUidRules(
+        context: Context,
+        scan: RouteRuleBuilder.SecondaryUserScanResult? = null
+    ): Map<Int, String> {
         val packageRules = RouteConfigProvider.getAllRules(context)
         val existingUidRules = RouteConfigProvider.getUidRules(context)
         val hasSecondaryRules = packageRules.keys.any { RouteRuleBuilder.parseRuleKey(it).second > 0 }
-        val secondaryResult = if (hasSecondaryRules) querySecondaryUserInstalls() else null
+        val secondaryResult = if (hasSecondaryRules) scan ?: querySecondaryUserInstalls() else null
         val secondaryInstalls = secondaryResult?.installs.orEmpty()
         val secondaryLookupFailed = secondaryResult != null && !secondaryResult.succeeded
         val fresh = RouteConfigProvider.reconcileUidRulesMap(
@@ -649,13 +658,29 @@ internal class RouteSyncCoordinator(
         val snapshot = NetworkUtils.channelSnapshot(context, forRouting = true)
         val runtimeChannels = snapshot.channels
         timings.mark("channels")
+        // A partial rebuild would delete both live rules and the boot restore script.
+        var blockScan: RouteRuleBuilder.SecondaryUserScanResult? = null
+        val blocked = RouteRuleBuilder.resolveInternetBlockUids(
+            RouteConfigProvider.getInternetBlockedRuleKeys(context),
+            scan = {
+                runCatching { querySecondaryUserInstalls() }
+                    .getOrElse { RouteRuleBuilder.SecondaryUserScanResult(emptyList(), false) }
+                    .also { blockScan = it }
+            },
+            primaryUid = { resolveUidForRuleKey(context, it) }
+        ) ?: run {
+            DiagnosticEventLog.record("RouteSync", "Profile scan failed, keeping previous rules until next sync")
+            return false
+        }
         migrateLegacyVpnTargets(context, runtimeChannels)
-        val baseUidRules = reconcileAndGetBaseUidRules(context)
+        val baseUidRules = reconcileAndGetBaseUidRules(context, blockScan)
         val profiles = ScenarioStore.load(context)
         val backupMap = RouteConfigProvider.getChannelBackupMap(context)
         val configuredInterfaces = collectConfiguredRouteInterfaces(context, baseUidRules, profiles, backupMap)
         writeConfiguredRouteInterfaces(configuredInterfaces)
-        val scenario = resolveScenarioProfile(context, baseUidRules, profiles, runtimeChannels)
+        val scenario = ScenarioEngine.withInternetBlocks(
+            resolveRoutingOnly(context, baseUidRules, profiles, runtimeChannels, blockScan?.installs), blocked
+        )
         if (ScenarioStore.isRoutingPaused(context)) {
             DiagnosticEventLog.record("RouteSync", "Routing paused, persistent blocks still apply")
         }
@@ -772,6 +797,9 @@ internal class RouteSyncCoordinator(
 
         val ipv6Caps = probeIpv6Capabilities()
         val restore4 = supportsRestore4
+        if (blocked.isNotEmpty() && (!ipv6Caps.probed || !ipv6Caps.ip6Rule)) {
+            DiagnosticEventLog.record("RouteSync", "IPv6 blocking unavailable or unverified for ${blocked.size} UID(s)")
+        }
         val restore6 = ipv6Caps.probed && ipv6Caps.ip6tablesFilter && supportsRestore6
         val ipv6DisabledUids = resolveIpv6DisabledUids(context)
 

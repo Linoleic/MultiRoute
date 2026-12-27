@@ -91,7 +91,7 @@
     <string name="ui_clear_all_rules">清空分流规则…</string>
     <string name="ui_reset_default">重置默认</string>
     <string name="ui_confirm_clear_title">确认清空所有分流规则？</string>
-    <string name="ui_clear_rules_desc">将所有已配置应用恢复为系统默认通道，并重新应用内核规则。场景配置和其他设置会保留；启用场景后仍可重新应用其规则。</string>
+    <string name="ui_clear_rules_desc">仅清空应用的基础分流。独立禁网、IPv6 限制和场景均保留。要解除禁网，请在应用列表筛选「禁止联网」，打开应用并点「解除禁网」。</string>
     <string name="ui_confirm_clear">确认清空</string>
     <string name="ui_cancel">取消</string>
     <string name="ui_done">完成</string>
@@ -184,7 +184,7 @@
     <string name="vm_system_default">系统默认</string>
     <string name="vm_batch_assigned">已为 %1$d 个应用批量分配至: %2$s</string>
     <string name="vm_batch_ok">已为 %1$d 个应用批量生效并同步规则</string>
-    <string name="vm_batch_pending">已保存 %1$d 条规则 (等待提权同步)</string>
+    <string name="vm_batch_pending">已保存 %1$d 条规则，尚未同步，请稍后重试</string>
     <string name="vm_egress_done">%1$s 出口测试完成</string>
     <string name="vm_egress_failed">%1$s 测试失败: %2$s</string>
     <string name="vm_log_loading">正在读取系统运行与诊断日志...</string>
@@ -196,10 +196,10 @@
     <string name="vm_diag_done">多通道独立出口诊断已完成</string>
     <string name="vm_diag_failed">诊断异常: %1$s</string>
     <string name="vm_sync_ok">已同步路由规则至内核</string>
-    <string name="vm_sync_pending">规则已保存 (等待提权同步)</string>
+    <string name="vm_sync_pending">设置已保存，尚未同步，请稍后重试</string>
     <string name="vm_kernel_ok">已重新应用分流规则</string>
     <string name="vm_sync_failed">同步失败，请检查 Root 授权</string>
-    <string name="vm_cleared">已清空所有应用分流规则</string>
+    <string name="vm_cleared">基础分流已清空，独立禁网已保留</string>
     <string name="ui_batch_title">批量分配通道</string>
     <string name="ui_module_routing_state">模块与策略路由状态</string>
     <string name="diag_root_ready">已授权就绪 (%1$s)</string>
@@ -218,7 +218,7 @@
     <string name="ui_default_follow_system_desc">使用系统当前全局活跃的默认连接进行路由</string>
     <string name="ui_choose_target_channel">选择要分配的目标通道</string>
     <string name="ui_default_no_routing">系统默认 (恢复不分流)</string>
-    <string name="ui_clear_assigned_desc">清除这 %1$d 个应用的分流规则，恢复跟随系统全局默认网络调度</string>
+    <string name="ui_clear_assigned_desc">清除这 %1$d 个应用的基础分流，保留独立禁网和场景。</string>
     <string name="ui_topology">网络拓扑与链路属性</string>
     <string name="ui_adaptive">动态自适应</string>
     <string name="ui_metered_yes">按流量计费 (Metered)</string>
@@ -1655,8 +1655,8 @@
     <string name="policy_vpn_only_self_disabled">VPN 客户端不可用</string>
     <string name="persistent_block_info">禁网不受场景和暂停影响。解除后恢复当前分流设置。</string>
     <string name="policy_block_internet">禁止联网</string>
-    <string name="policy_block_internet_desc">直接阻断此应用的 IPv4 / IPv6 出站流量（含绕过 VPN）</string>
-    <string name="policy_block_internet_short_desc">阻断全出站</string>
+    <string name="policy_block_internet_desc">限制应用出站流量，IPv6 阻断需要内核支持</string>
+    <string name="policy_block_internet_short_desc">暂停时仍生效</string>
     <string name="ipv6_disable_enabled_toast">已为 %1$s 禁用 IPv6（强制 IPv4）</string>
     <string name="ipv6_disable_disabled_toast">已为 %1$s 恢复双栈 IPv6</string>
     <string name="ui_filter_ipv6_disabled">仅 IPv4 (%1$d)</string>
@@ -1961,4 +1961,7 @@
     <string name="traffic_live_sort_tx">上传速率</string>
     <string name="traffic_live_sort_bytes">累计流量</string>
     <string name="traffic_live_sort_connections">连接数</string>
+    <string name="unblock_internet">解除禁网</string>
+    <string name="restore_route">恢复当前分流</string>
+    <string name="block_ipv6_warning">IPv6 禁网不可用或未经验证，应用仍可能通过 IPv6 联网。</string>
 </resources>

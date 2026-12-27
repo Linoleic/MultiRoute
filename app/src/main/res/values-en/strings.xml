@@ -91,7 +91,7 @@
     <string name="ui_clear_all_rules">Clear routing rules…</string>
     <string name="ui_reset_default">Reset to default</string>
     <string name="ui_confirm_clear_title">Clear every app routing rule?</string>
-    <string name="ui_clear_rules_desc">Restore all configured apps to the system default channel and reapply kernel rules. Scenario profiles and other settings are retained. Activating a scenario can apply its rules again.</string>
+    <string name="ui_clear_rules_desc">Clear base app routes only. Independent blocks, IPv6 restrictions and scenarios remain. To unblock an app, filter by blocked apps, open the app and tap Unblock.</string>
     <string name="ui_confirm_clear">Clear</string>
     <string name="ui_cancel">Cancel</string>
     <string name="ui_done">Done</string>
@@ -184,7 +184,7 @@
     <string name="vm_system_default">System default</string>
     <string name="vm_batch_assigned">Assigned %1$d apps to: %2$s</string>
     <string name="vm_batch_ok">Applied and synced rules for %1$d apps</string>
-    <string name="vm_batch_pending">Saved %1$d rules (waiting for root sync)</string>
+    <string name="vm_batch_pending">Saved %1$d rules. Sync incomplete, retry later.</string>
     <string name="vm_egress_done">Egress test finished for %1$s</string>
     <string name="vm_egress_failed">Test failed for %1$s: %2$s</string>
     <string name="vm_log_loading">Reading the runtime and diagnostic log...</string>
@@ -196,10 +196,10 @@
     <string name="vm_diag_done">Per-channel egress diagnostics finished</string>
     <string name="vm_diag_failed">Diagnostics error: %1$s</string>
     <string name="vm_sync_ok">Routing rules synced to the kernel</string>
-    <string name="vm_sync_pending">Rules saved (waiting for root sync)</string>
+    <string name="vm_sync_pending">Settings saved. Sync incomplete, retry later.</string>
     <string name="vm_kernel_ok">Routing rules reapplied</string>
     <string name="vm_sync_failed">Sync failed; check root access</string>
-    <string name="vm_cleared">Cleared all app routing rules</string>
+    <string name="vm_cleared">Base routes cleared. Independent blocks retained.</string>
     <string name="ui_batch_title">Batch assign channels</string>
     <string name="ui_module_routing_state">Module and policy routing state</string>
     <string name="diag_root_ready">Root granted (%1$s)</string>
@@ -218,7 +218,7 @@
     <string name="ui_default_follow_system_desc">Routes through the system default connection</string>
     <string name="ui_choose_target_channel">Choose the target channel</string>
     <string name="ui_default_no_routing">System default (no routing)</string>
-    <string name="ui_clear_assigned_desc">Clears routing for these %1$d apps and follows the system default network</string>
+    <string name="ui_clear_assigned_desc">Clear base routes for these %1$d apps. Independent blocks and scenarios remain.</string>
     <string name="ui_topology">Network topology and link properties</string>
     <string name="ui_adaptive">Adaptive</string>
     <string name="ui_metered_yes">Metered</string>
@@ -1660,8 +1660,8 @@
     <string name="policy_vpn_only_self_disabled">Unavailable for VPN app</string>
     <string name="persistent_block_info">Blocks stay active across scenarios and pauses. Unblocking restores the current route.</string>
     <string name="policy_block_internet">Block internet</string>
-    <string name="policy_block_internet_desc">Block IPv4 / IPv6 outbound traffic for this app (including bypassing VPN)</string>
-    <string name="policy_block_internet_short_desc">Block all</string>
+    <string name="policy_block_internet_desc">Restrict outbound traffic. IPv6 blocking requires kernel support.</string>
+    <string name="policy_block_internet_short_desc">Stays on when paused</string>
     <string name="ipv6_disable_enabled_toast">Disabled IPv6 (IPv4-only) for %1$s</string>
     <string name="ipv6_disable_disabled_toast">Restored dual-stack IPv6 for %1$s</string>
     <string name="ui_filter_ipv6_disabled">IPv4 only (%1$d)</string>
@@ -1966,4 +1966,7 @@
     <string name="traffic_live_sort_tx">Upload</string>
     <string name="traffic_live_sort_bytes">Session bytes</string>
     <string name="traffic_live_sort_connections">Connections</string>
+    <string name="unblock_internet">Unblock</string>
+    <string name="restore_route">Resume routing</string>
+    <string name="block_ipv6_warning">IPv6 blocking is unavailable or unverified. Apps may still connect over IPv6.</string>
 </resources>

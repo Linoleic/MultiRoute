@@ -1195,9 +1195,11 @@ exit 0
     fun buildSecondaryUserListingQuery(): String =
         "users=\$(cmd user list 2>/dev/null) || exit \$?; " +
                 "ids=\$(printf '%s\\n' \"\$users\" | /system/bin/sed -n 's/.*UserInfo{\\([0-9][0-9]*\\):.*/\\1/p') || exit \$?; " +
+                "[ -n \"\$ids\" ] || exit 1; " +
                 "for id in \$ids; do " +
                 "[ \"\$id\" = \"0\" ] && continue; " +
                 "packages=\$(cmd package list packages -U --user \"\$id\" 2>/dev/null) || exit \$?; " +
+                "[ -n \"\$packages\" ] || exit 1; " +
                 "echo \"USER \$id\"; " +
                 "printf '%s\\n' \"\$packages\"; " +
                 "done"
@@ -1216,6 +1218,24 @@ exit 0
         val succeeded: Boolean
     )
 
+    /** null means the snapshot is incomplete. Never rebuild blocks from stale numeric UIDs. */
+    internal fun resolveInternetBlockUids(
+        keys: Set<String>,
+        scan: () -> SecondaryUserScanResult,
+        primaryUid: (String) -> Int
+    ): Set<Int>? {
+        val installs = if (keys.any { parseRuleKey(it).second > 0 }) {
+            val result = scan()
+            if (!result.succeeded) return null
+            result.installs.associateBy { it.userId }
+        } else emptyMap()
+        return keys.mapNotNullTo(sortedSetOf()) { key ->
+            val (pkg, user) = parseRuleKey(key)
+            val uid = if (user == 0) primaryUid(pkg) else installs[user]?.packageUids?.get(pkg)
+            uid?.takeIf { isValidUid(it) && it / 100000 == user }
+        }
+    }
+
     fun parseSecondaryUserListingWithSentinel(
         lines: Collection<String>,
         sentinel: String = SECONDARY_QUERY_SENTINEL
@@ -1223,6 +1243,23 @@ exit 0
         val succeeded = lines.any { it.trim() == sentinel }
         if (!succeeded) return SecondaryUserScanResult(emptyList(), succeeded = false)
         val body = lines.filterNot { it.trim() == sentinel }
+        // A shell can return success with diagnostic text instead of a package listing.
+        var user = 0
+        var hasPackages = true
+        for (line in body.map { it.trim() }.filter { it.isNotEmpty() }) {
+            if (line.startsWith("USER ")) {
+                user = line.removePrefix("USER ").toIntOrNull() ?: 0
+                if (!hasPackages || user <= 0) return SecondaryUserScanResult(emptyList(), false)
+                hasPackages = false
+            } else if (line.startsWith("package:")) {
+                val uid = line.substringAfter("uid:", "").trim().toIntOrNull()
+                if (user <= 0 || uid == null || uid / 100000 != user) {
+                    return SecondaryUserScanResult(emptyList(), false)
+                }
+                hasPackages = true
+            }
+        }
+        if (!hasPackages) return SecondaryUserScanResult(emptyList(), false)
         return SecondaryUserScanResult(parseSecondaryUserListing(body), succeeded = true)
     }
 

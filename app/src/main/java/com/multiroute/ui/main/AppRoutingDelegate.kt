@@ -220,7 +220,11 @@ internal class AppRoutingDelegate(
             uiStateFlow.update {
                 it.copy(
                     routing = it.routing.copy(isSyncing = false),
-                    snackBarMessage = if (ok) application.getString(R.string.vm_batch_ok, count) else application.getString(R.string.vm_batch_pending, count)
+                    snackBarMessage = when {
+                        !ok -> application.getString(R.string.vm_batch_pending, count)
+                        channelId == CHANNEL_BLOCK -> blockWarning() ?: application.getString(R.string.vm_batch_ok, count)
+                        else -> application.getString(R.string.vm_batch_ok, count)
+                    }
                 )
             }
             onRefreshEnvironment()
@@ -354,7 +358,11 @@ internal class AppRoutingDelegate(
             uiStateFlow.update {
                 it.copy(
                     routing = it.routing.copy(isSyncing = false),
-                    snackBarMessage = if (ok) application.getString(R.string.vm_sync_ok) else application.getString(R.string.vm_sync_pending)
+                    snackBarMessage = when {
+                        !ok -> application.getString(R.string.vm_sync_pending)
+                        toggle && blocked -> blockWarning() ?: application.getString(R.string.vm_sync_ok)
+                        else -> application.getString(R.string.vm_sync_ok)
+                    }
                 )
             }
             onRefreshEnvironment()
@@ -410,6 +418,12 @@ internal class AppRoutingDelegate(
         }
     }
 
+    private fun blockWarning(): String? {
+        val caps = uiStateFlow.value.diagnosticInfo?.ipv6Capabilities
+        return if (caps?.probed == true && caps.ip6Rule) null
+        else application.getString(R.string.block_ipv6_warning)
+    }
+
     fun clearAllRules() {
         scope.launch {
             val previouslyRoutedUids = allApps
@@ -423,9 +437,9 @@ internal class AppRoutingDelegate(
             RouteConfigProvider.clearAllRules(application)
             allApps = allApps.map { it.copy(targetChannelId = CHANNEL_DEFAULT) }
             filterApps()
-            SuHelper.syncAllRouteRules(application)
+            val synced = SuHelper.syncAllRouteRules(application)
             uiStateFlow.update {
-                it.copy(snackBarMessage = application.getString(R.string.vm_cleared))
+                it.copy(snackBarMessage = application.getString(if (synced) R.string.vm_cleared else R.string.vm_sync_pending))
             }
             onRefreshEnvironment()
         }

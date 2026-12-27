@@ -28,8 +28,11 @@ object SuHelper {
     internal suspend fun <T> withRouteConfigLock(block: suspend () -> T): T =
         routeSync.withRouteConfigLock(block)
 
-    internal suspend fun resolveScenarioProfile(context: Context, base: Map<Int, String>): ScenarioResolution =
-        routeSync.resolveScenarioProfile(context, base)
+    internal suspend fun resolveScenarioProfile(
+        context: Context,
+        base: Map<Int, String>,
+        installs: List<RouteRuleBuilder.SecondaryUserInstalls>? = null
+    ): ScenarioResolution = routeSync.resolveScenarioProfile(context, base, installs = installs)
 
     fun isKeepSlaveWifiScreenOff(context: Context): Boolean =
         RouteConfigProvider.isKeepSlaveWifiScreenOff(context)

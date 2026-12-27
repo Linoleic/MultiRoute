@@ -7,6 +7,54 @@ import org.junit.Test
 
 class RouteRuleBuilderTest {
 
+    private fun resolveBlocks(keys: Set<String>, vararg lines: String) =
+        RouteRuleBuilder.resolveInternetBlockUids(keys, {
+            RouteRuleBuilder.parseSecondaryUserListingWithSentinel(lines.toList())
+        }, { 10123 })
+
+    @Test fun incompleteScanDefersWholeUpdateUntilFreshUidIsKnown() {
+        val keys = setOf("app.main", "app.clone@10")
+        assertEquals(null, resolveBlocks(keys, "USER 10", "package:app.clone uid:1010123"))
+        assertEquals(setOf(10123, 1010456), resolveBlocks(keys, "USER 10",
+            "package:app.clone uid:1010456", RouteRuleBuilder.SECONDARY_QUERY_SENTINEL))
+    }
+
+    @Test fun confirmedUninstallDoesNotBlockReusedUidOrAnotherProfile() {
+        assertEquals(emptySet<Int>(), resolveBlocks(setOf("app.clone@10"),
+            "USER 10", "package:app.other uid:1010123",
+            "USER 11", "package:app.clone uid:1110123", RouteRuleBuilder.SECONDARY_QUERY_SENTINEL))
+    }
+
+    @Test fun sharedUidStaysBlockedUntilLastSelectedPackageIsRemoved() {
+        val lines = arrayOf("USER 10", "package:app.one uid:1010123",
+            "package:app.two uid:1010123", RouteRuleBuilder.SECONDARY_QUERY_SENTINEL)
+        assertEquals(setOf(1010123), resolveBlocks(setOf("app.one@10", "app.two@10"), *lines))
+        assertEquals(setOf(1010123), resolveBlocks(setOf("app.two@10"), *lines))
+        assertEquals(emptySet<Int>(), resolveBlocks(emptySet(), *lines))
+    }
+
+    @Test fun malformedOrWrongProfileListingIsNotAnUninstall() {
+        for (line in listOf("Error", "package:app.one", "package:app.one uid:1110123")) {
+            assertEquals(null, resolveBlocks(setOf("app.one@10"), "USER 10", line,
+                RouteRuleBuilder.SECONDARY_QUERY_SENTINEL))
+        }
+    }
+
+    @Test fun primaryOnlyDoesNotDependOnProfileScan() {
+        assertEquals(setOf(10123), RouteRuleBuilder.resolveInternetBlockUids(
+            setOf("app.main"), { error("unexpected scan") }, { 10123 }))
+    }
+
+    @Test fun missingIpv6RulesStillBlocksIpv4() {
+        val caps = Ipv6KernelCapabilities(probed = true, ip6Rule = false)
+        val ipv4 = RouteRuleBuilder.buildOfflineBlockCommands(listOf(10123), capabilities = caps)
+        assertEquals(1, ipv4.size)
+        assertTrue(ipv4.single().contains("ip rule add unreachable uidrange 10123-10123"))
+        val dual = RouteRuleBuilder.buildOfflineBlockCommands(listOf(10123), capabilities = caps.copy(ip6Rule = true))
+        assertEquals(ipv4.single(), dual.first())
+        assertTrue(dual.last().contains("ip -6 rule add unreachable uidrange 10123-10123"))
+    }
+
     @Test fun physicalIpv6FallbackIsScopedToAssignedUidAndSkipsVpnTunnels() {
         for (physicalIface in listOf("rmnet_data2", "wlan0", "eth0")) {
             val commands = RouteRuleBuilder.buildUidRoutingCommands(mapOf(physicalIface to listOf(10596)))

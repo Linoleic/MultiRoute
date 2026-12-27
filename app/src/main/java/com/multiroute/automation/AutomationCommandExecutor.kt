@@ -120,10 +120,17 @@ object AutomationCommandExecutor {
                 RouteConfigProvider.setInternetBlocked(appCtx, listOf(command.ruleKey), block)
                 val synced = SuHelper.syncAllRouteRules(appCtx)
                 AutomationEvents.notifyChanged()
+                val caps = if (synced && block) SuHelper.probeIpv6Capabilities() else null
+                val partial = caps != null && (!caps.probed || !caps.ip6Rule)
                 AutomationExecutionResult(
-                    synced,
-                    if (synced) "ok" else "sync_failed",
-                    "${command.ruleKey} -> ${command.target}"
+                    synced && !partial,
+                    when {
+                        !synced -> "sync_failed"
+                        partial -> "ipv6_block_unverified"
+                        else -> "ok"
+                    },
+                    if (partial) "Block saved, IPv6 blocking unavailable or unverified"
+                    else "${command.ruleKey} -> ${command.target}"
                 )
             }
 
@@ -249,6 +256,7 @@ object AutomationCommandExecutor {
                     )
                     put("manualScenarioIds", JSONArray(manualIds.sorted()))
                     put("activeScenarios", JSONArray(evaluation.activeNames))
+                    put("blockedAppsCount", RouteConfigProvider.getInternetBlockedRuleKeys(appCtx).size)
                     put("configuredAppsCount", RouteConfigProvider.getAllRules(appCtx).size)
                     put("onlineChannels", JSONArray(channels.filterNot { it.isHotspot }.map { it.interfaceName }))
                     put("hotspotActive", hotspotStatus.isHotspotEnabled)
@@ -321,8 +329,14 @@ object AutomationCommandExecutor {
                         }
                     }.toSortedSet().toList()
                 }
-                val needsSecondary = allKeys.any { '@' in it } || baseRules.keys.any { '@' in it }
-                val secondary = if (needsSecondary) SuHelper.listSecondaryUserInstalls() else emptyList()
+                val needsSecondary = allKeys.any { '@' in it } || (command.includeEffective &&
+                    (baseRules.keys.any { '@' in it } || blocks.any { '@' in it } ||
+                        profiles.any { profile -> profile.overrides.keys.any { '@' in it } }))
+                val scan = if (needsSecondary) SuHelper.querySecondaryUserInstalls() else null
+                if (scan?.succeeded == false) {
+                    return@withContext AutomationExecutionResult(false, "scan_failed", "Profile scan incomplete")
+                }
+                val secondary = scan?.installs.orEmpty()
 
                 val uidByKey = LinkedHashMap<String, Int>()
                 allKeys.forEach { key ->
@@ -337,7 +351,7 @@ object AutomationCommandExecutor {
                             baseByUid[uid] = target
                         }
                     }
-                    SuHelper.resolveScenarioProfile(appCtx, baseByUid)
+                    SuHelper.resolveScenarioProfile(appCtx, baseByUid, secondary)
                 } else null
 
                 val arr = JSONArray()
@@ -347,7 +361,12 @@ object AutomationCommandExecutor {
                     val effectiveTarget = if (resolution != null && RouteRuleBuilder.isValidUid(uid)) {
                         resolution.effectiveRules[uid] ?: CHANNEL_DEFAULT
                     } else {
-                        if (paused) CHANNEL_DEFAULT else baseTarget
+                        when {
+                            !RouteRuleBuilder.isValidUid(uid) -> CHANNEL_DEFAULT
+                            key in blocks -> com.multiroute.model.CHANNEL_BLOCK
+                            paused -> CHANNEL_DEFAULT
+                            else -> baseTarget
+                        }
                     }
                     arr.put(JSONObject().apply {
                         put("ruleKey", key)
@@ -533,7 +552,7 @@ object AutomationCommandExecutor {
                     AutomationExecutionResult(
                         synced,
                         if (synced) "ok" else "sync_failed",
-                        "Cleared all app routing and IPv6 rules"
+                        "Reset app routes, independent Internet blocks and IPv6 restrictions"
                     )
                 } else {
                     val ruleKey = command.ruleKey!!

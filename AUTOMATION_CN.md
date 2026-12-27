@@ -71,7 +71,7 @@ MultiRoute 提供默认关闭、本地鉴权的自动化控制接口，供 **Tas
 | 别名 | 规范值 | 含义 |
 | :--- | :--- | :--- |
 | `default` | `default` | 跟随系统默认 |
-| `block` | `policy:block` | 内核级禁止联网（IPv4/IPv6 `unreachable` 并绕过 VPN） |
+| `block` | `policy:block` | 独立禁网。缺少 `ip -6 rule` 时仅阻断 IPv4。 |
 | `wifi_only` / `wifi-only` | `policy:wifi_only` | 仅限 Wi-Fi（无 Wi-Fi 时阻断，不回退蜂窝） |
 | `vpn_only` / `vpn-only` | `policy:vpn_only` | 仅限 VPN（无可用 VPN 时阻断防泄露） |
 | `<channelId>` / `<iface>` | *（原样）* | 指定通道 ID（如 `vpn:com.example.vpn`、`wlan0`、`sim:<key>`） |
@@ -87,6 +87,7 @@ MultiRoute 提供默认关闭、本地鉴权的自动化控制接口，供 **Tas
   "manualScenarioIds": [],
   "activeScenarios": ["办公室 Wi-Fi"],
   "configuredAppsCount": 12,
+  "blockedAppsCount": 1,
   "onlineChannels": ["wlan0", "rmnet_data0"],
   "hotspotActive": false,
   "hotspotUpstream": "default",
@@ -160,7 +161,8 @@ MultiRoute 提供默认关闭、本地鉴权的自动化控制接口，供 **Tas
       {
         "ruleKey": "com.multiroute.probe",
         "uid": 10301,
-        "baseTarget": "policy:block",
+        "baseTarget": "default",
+        "internetBlocked": true,
         "effectiveTarget": "policy:block",
         "ipv6Disabled": true
       }
@@ -289,7 +291,7 @@ MultiRoute 提供默认关闭、本地鉴权的自动化控制接口，供 **Tas
 
 ### `reset_app`
 
-将单个应用还原为 `default` 并清除 `ipv6Disabled`，或清空全部规则（强制安全确认防误触）。
+重置指定应用的基础分流、独立禁网和 IPv6 限制。确认后可重置所有应用。设置页的「清空分流规则」只清空基础分流。两者均保留场景。
 
 - **参数**：
   - 单应用：`package`（或 `rule_key`）
@@ -349,6 +351,8 @@ MultiRoute 提供默认关闭、本地鉴权的自动化控制接口，供 **Tas
 | `unknown_command` | 未知的 `cmd` / `method` |
 | `missing_param` | 缺少必填参数 |
 | `invalid_param` | 布尔值、模式、动作或端口范围非法 |
+| `ipv6_block_unverified` | 禁网已保存，IPv6 阻断不可用或未验证 |
+| `scan_failed` | 用户资料扫描不完整，请重试 |
 | `confirm_required` | `reset_app` 传入 `all=true` 但缺少 `confirm=true` |
 | `invalid_rule_key` | `package` / `rule_key` 格式非法 |
 | `invalid_target` | 不支持的分流目标或热点上游 |
