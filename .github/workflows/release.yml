@@ -112,34 +112,26 @@ jobs:
           echo "versionCode=$CODE versionName=$NAME expected tag=$EXPECTED_TAG"
           echo "tag=$EXPECTED_TAG" >> "$GITHUB_OUTPUT"
           echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
           case "$NAME" in
             *-beta*|*-rc*|*-alpha*|*-preview*) PRERELEASE=true ;;
             *) PRERELEASE=false ;;
           esac
           echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
 
-          # Stable releases must match the manager manifest. Preview builds leave it on stable.
-          MANIFEST_NAME=$(python3 -c 'import json; print(json.load(open("xposed_update.json"))["version"])')
-          MANIFEST_CODE=$(grep -oE '"versionCode": *[0-9]+' xposed_update.json | tr -dc '0-9')
-          MANIFEST_URL=$(grep -oE '"zipUrl": *"[^"]+"' xposed_update.json | sed 's/.*"zipUrl": *"//;s/"//')
+          # Prevent accidentally publishing a build older than the live update manifest.
+          # Stable releases update xposed_update.json automatically after publishing assets.
+          MANIFEST_CODE=$(python3 -c 'import json; print(int(json.load(open("xposed_update.json"))["versionCode"]))')
           if [ "$PRERELEASE" = true ]; then
             if [ "$MANIFEST_CODE" -ge "$CODE" ]; then
-              echo "::error title=Manifest mismatch::pre-release must be newer than the stable update manifest"
+              echo "::error title=Manifest mismatch::pre-release ($CODE) must be newer than the stable update manifest ($MANIFEST_CODE)"
               exit 1
             fi
           else
-            test "$MANIFEST_NAME" = "$NAME" || {
-              echo "::error title=Manifest mismatch::xposed_update.json declares version $MANIFEST_NAME, this build is $NAME"
+            if [ "$MANIFEST_CODE" -gt "$CODE" ]; then
+              echo "::error title=Manifest mismatch::release ($CODE) is older than xposed_update.json ($MANIFEST_CODE)"
               exit 1
-            }
-            test "$MANIFEST_CODE" = "$CODE" || {
-              echo "::error title=Manifest mismatch::xposed_update.json declares versionCode $MANIFEST_CODE, this build is $CODE"
-              exit 1
-            }
-            case "$MANIFEST_URL" in
-              */"$EXPECTED_TAG"/MultiRoute-"$EXPECTED_TAG".apk) ;;
-              *) echo "::error title=Manifest mismatch::zipUrl must end with /$EXPECTED_TAG/MultiRoute-$EXPECTED_TAG.apk but is $MANIFEST_URL"; exit 1 ;;
-            esac
+            fi
           fi
 
           # Tag convention of the Xposed module repository: <versionCode>-<versionName>.
@@ -204,3 +196,52 @@ jobs:
           fi
           gh release view "$TAG" --repo "$REPO" --json tagName,assets \
             --jq '{tag: .tagName, assets: [.assets[].name]}'
+
+      - name: Update xposed_update.json on default branch
+        if: steps.meta.outputs.prerelease == 'false'
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          NAME: ${{ steps.meta.outputs.name }}
+          CODE: ${{ steps.meta.outputs.code }}
+          ASSET: ${{ steps.meta.outputs.asset }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch || 'master' }}
+          REPO_SLUG: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          git fetch origin "$DEFAULT_BRANCH"
+          git checkout -B "$DEFAULT_BRANCH" "origin/$DEFAULT_BRANCH"
+          python3 - <<'PY'
+          import json, os, pathlib
+
+          path = pathlib.Path("xposed_update.json")
+          data = json.loads(path.read_text(encoding="utf-8"))
+          name = os.environ["NAME"]
+          code = int(os.environ["CODE"])
+          tag = os.environ["TAG"]
+          asset = os.environ["ASSET"]
+          repo = os.environ["REPO_SLUG"]
+          branch = os.environ["DEFAULT_BRANCH"]
+
+          if int(data.get("versionCode", 0)) > code:
+              print(f"Skipping manifest update: live versionCode {data.get('versionCode')} > {code}")
+              raise SystemExit(0)
+          if int(data.get("versionCode", 0)) == code and data.get("version") == name:
+              print(f"xposed_update.json already matches {tag}")
+              raise SystemExit(0)
+
+          data["version"] = name
+          data["versionCode"] = code
+          data["zipUrl"] = f"https://github.com/{repo}/releases/download/{tag}/{asset}"
+          data["changelog"] = f"https://raw.githubusercontent.com/{repo}/{branch}/CHANGELOG.md"
+          path.write_text(json.dumps(data, indent=4) + "\n", encoding="utf-8")
+          print(f"Updated xposed_update.json to {tag}")
+          PY
+          if git diff --quiet -- xposed_update.json; then
+            echo "No xposed_update.json change to commit."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add xposed_update.json
+          git commit -m "chore(release): update xposed_update.json for v${NAME} [skip ci]"
+          git push origin "HEAD:${DEFAULT_BRANCH}"
