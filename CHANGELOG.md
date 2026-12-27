@@ -5,6 +5,44 @@ Release notes are generated from the matching `## vX.Y.Z` section, verbatim. Kee
 bilingual, Chinese first: the release page is what most users read.
 -->
 
+## v1.20.0 - 2026-12-27
+
+**中文**
+
+### 新增
+
+- **单应用「仅限 VPN」策略**：VPN 断开时自动阻断不回退直连；分流页新增快捷策略筛选，拓扑新增「已阻断」节点。
+- **自动化控制接口与命令生成器**：支持通过 Tasker、MacroDroid、Termux 与 ADB 控制分流及查询状态，内置可视化命令生成与本地测试。
+- **主题与配色设置页**：支持动态取色、15 款预设配色、多种调色风格及深色纯黑模式，并支持随配置备份。
+- **底部导航栏样式与滑动切页**：支持「全宽贴底」与「悬浮胶囊 / 极简模式」，支持在底栏左右拖动快速切换页面。
+
+### 优化
+
+- 优化深浅色主题切换流畅度，统一全应用分段切换按钮样式。
+- 优化平板竖屏与宽屏页面的分栏排版。
+
+### 修复
+
+- 修复流量统计搜索栏收起跳变、主题页返回动画不完整及极简底栏边缘偶发裁切的问题。
+
+**English**
+
+### Added
+
+- **Per-App "VPN Only" Policy**: Blocks traffic without falling back when VPN disconnects; added quick-policy filters in App Routing and a Blocked node in Topology.
+- **Automation Control API & Command Builder**: Control routing and query status from Tasker, MacroDroid, Termux, or ADB, with an in-app command builder and local test runner.
+- **Theme & Colors Page**: Added dynamic color, 15 presets, multiple palette styles, dark-only true-black AMOLED mode, and backup support.
+- **Bottom Bar Styles & Swipe Switching**: Added Docked and Floating / Compact bottom bars with drag-to-switch-tab support.
+
+### Improved
+
+- Improved light/dark theme transition smoothness and unified segmented toggle styling across the app.
+- Refined tablet portrait and wide-screen layouts.
+
+### Fixed
+
+- Fixed the Stats search bar collapse jump, incomplete Theme page back animation, and occasional pill clipping on the compact bottom bar.
+
 ## v1.19.2 - 2026-12-25
 
 **中文**
