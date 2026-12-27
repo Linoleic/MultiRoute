@@ -197,7 +197,7 @@ internal fun ChannelSelectBottomSheet(
         }
     }
 
-    val blockedByPolicy = PolicyTargets.isBlock(app.targetChannelId)
+    val blockedByPolicy = app.internetBlocked
 
     ChannelPickerSheet(singleChoice = true, onDismiss = onDismiss) {
         item(key = "header") {
@@ -263,9 +263,18 @@ internal fun ChannelSelectBottomSheet(
                     onSelectChannel(PolicyTargets.toggleSelection(app.targetChannelId, CHANNEL_VPN_ONLY))
                 },
                 onBlockClick = {
-                    onSelectChannel(PolicyTargets.toggleSelection(app.targetChannelId, CHANNEL_BLOCK))
+                    onSelectChannel(CHANNEL_BLOCK)
                 }
             )
+        }
+        if (blockedByPolicy) {
+            item(key = "persistent-block-info") {
+                Text(
+                    text = stringResource(R.string.persistent_block_info),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
         if (onToggleIpv6Disabled != null) {
             item(key = "ipv6-control-section") {

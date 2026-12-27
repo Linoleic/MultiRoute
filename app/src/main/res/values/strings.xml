@@ -654,11 +654,11 @@
     <string name="scenario_status_routing_paused">全部分流已暂停</string>
     <string name="scenario_disabled_toast">已停用场景方案（仅使用基础分流）</string>
     <string name="routing_pause_global_title">暂停全部分流</string>
-    <string name="routing_pause_global_hint">临时停用所有基础分流与场景方案，全部应用跟随系统默认（保留原有配置）</string>
+    <string name="routing_pause_global_hint">临时停用基础分流与场景方案，独立禁网仍生效</string>
     <string name="routing_paused_chip">已暂停分流</string>
     <string name="routing_paused_toast">已暂停全部分流</string>
     <string name="routing_resumed_toast">已恢复分流</string>
-    <string name="routing_paused_banner">当前已全局暂停分流，所有应用均走系统默认网络。</string>
+    <string name="routing_paused_banner">分流已暂停，独立禁网仍生效。</string>
     <string name="routing_resume_action">恢复分流</string>
     <string name="scenario_sheet_title">场景方案</string>
     <plurals name="scenario_summary">
@@ -735,7 +735,7 @@
     <string name="scenario_save_failed">保存失败：请填写名称，并先为至少一个应用指派通道</string>
     <string name="scenario_save_failed_name">保存失败：请先填写方案名称</string>
     <string name="scenario_bypass_base_title">暂停全部分流（跟随系统默认）</string>
-    <string name="scenario_bypass_base_hint">命中条件时清空基础分流规则，所有应用回落系统默认网络；仍可在方案中单独添加例外应用。</string>
+    <string name="scenario_bypass_base_hint">命中时暂停基础分流，仍可添加例外。独立禁网不受影响。</string>
     <string name="scenario_bypass_summary">暂停全部分流 · 跟随系统默认</string>
     <plurals name="scenario_bypass_summary_with_overrides">
         <item quantity="other">暂停基础分流 · %1$d 个例外（%2$s）</item>
@@ -759,7 +759,7 @@
     <string name="scenario_overrides_tab_all">全部应用</string>
     <string name="scenario_overrides_browse_all">浏览全部应用以添加</string>
     <string name="scenario_overrides_empty">该方案还没有配置应用。可切换到「全部应用」点选添加，完全独立于基础分流。</string>
-    <string name="scenario_overrides_bypass_empty">当前启用了「暂停全部分流」，所有应用默认跟随系统；可切换到「全部应用」添加例外。</string>
+    <string name="scenario_overrides_bypass_empty">已暂停基础分流，可切换到「全部应用」添加例外。独立禁网仍生效。</string>
     <string name="scenario_overrides_no_match">没有匹配的应用或通道</string>
     <string name="scenario_override_add_apps">添加应用到方案</string>
     <string name="scenario_override_remove_cd">移出方案</string>
@@ -1653,6 +1653,7 @@
     <string name="policy_vpn_only_blocked_short">仅 VPN（已阻断）</string>
     <string name="policy_vpn_only_short_desc">无 VPN 阻断</string>
     <string name="policy_vpn_only_self_disabled">VPN 客户端不可用</string>
+    <string name="persistent_block_info">禁网不受场景和暂停影响。解除后恢复当前分流设置。</string>
     <string name="policy_block_internet">禁止联网</string>
     <string name="policy_block_internet_desc">直接阻断此应用的 IPv4 / IPv6 出站流量（含绕过 VPN）</string>
     <string name="policy_block_internet_short_desc">阻断全出站</string>

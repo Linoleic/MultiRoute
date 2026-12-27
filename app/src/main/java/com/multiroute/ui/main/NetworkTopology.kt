@@ -67,8 +67,12 @@ internal fun resolveEffectiveAppTargets(
     channels: List<NetworkChannel>,
     scenario: ScenarioUiState
 ): EffectiveAppTargets {
+    val blocked = apps.filter { it.internetBlocked && com.multiroute.util.RouteRuleBuilder.isValidUid(it.uid) }
+        .mapTo(mutableSetOf()) { it.uid }
+    fun AppItem.finalTarget(route: String) =
+        if (uid in blocked) com.multiroute.model.CHANNEL_BLOCK else route
     if (scenario.routingPaused) {
-        return EffectiveAppTargets(apps.associate { it.ruleKey to CHANNEL_DEFAULT }, emptyList())
+        return EffectiveAppTargets(apps.associate { it.ruleKey to it.finalTarget(CHANNEL_DEFAULT) }, emptyList())
     }
     val observation = ScenarioObservation.fromChannels(channels)
     val selected = ScenarioEngine.selectProfiles(
@@ -92,7 +96,8 @@ internal fun resolveEffectiveAppTargets(
         }.toMap()
         for ((uid, rawTarget) in planByUid) {
             val target = ScenarioEngine.resolveOverrideChannel(rawTarget, observation) ?: continue
-            if (target == CHANNEL_DEFAULT || CellularTargets.isSim(target) || VpnTargets.isVpn(target) ||
+            if (target == CHANNEL_DEFAULT || com.multiroute.model.PolicyTargets.isPolicyTarget(target) ||
+                CellularTargets.isSim(target) || VpnTargets.isVpn(target) ||
                 knownChannels.isEmpty() || target in knownChannels
             ) {
                 overridesByUid[uid] = target
@@ -102,7 +107,7 @@ internal fun resolveEffectiveAppTargets(
     return EffectiveAppTargets(
         apps.associate {
             val fallback = if (clearedBase) CHANNEL_DEFAULT else it.targetChannelId
-            it.ruleKey to (overridesByUid[it.uid] ?: fallback)
+            it.ruleKey to it.finalTarget(overridesByUid[it.uid] ?: fallback)
         },
         selected.map { it.name }
     )

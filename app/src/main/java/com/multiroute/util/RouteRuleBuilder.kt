@@ -281,13 +281,14 @@ object RouteRuleBuilder {
      */
     fun buildVpnCidrPassthroughCommands(
         targets: List<VpnIntranetPassthroughPolicy.VpnPassthroughTarget>,
-        pref: Int = VPN_CIDR_PASSTHROUGH_PREF
+        pref: Int = VPN_CIDR_PASSTHROUGH_PREF,
+        blocked: Set<Int> = emptySet()
     ): List<String> {
         if (targets.isEmpty()) return emptyList()
         val commands = mutableListOf<String>()
         for (target in targets.sortedBy { it.interfaceName }) {
             if (!isValidInterfaceName(target.interfaceName)) continue
-            val uidRanges = VpnIntranetPassthroughPolicy.buildExcludedOwnerUidRanges(target.ownerUid)
+            val uidRanges = VpnIntranetPassthroughPolicy.buildExcludedOwnerUidRanges(target.ownerUid, blocked)
             if (uidRanges.isEmpty()) continue
             val prefixes = target.prefixes
                 .asSequence()
@@ -380,7 +381,8 @@ object RouteRuleBuilder {
         )
         val primary = mutableListOf<String>()
         primary += buildIpv6DisableCommands(ipv6DisabledUids, ipv6DisablePref, ipv6Capabilities)
-        primary += buildVpnCidrPassthroughCommands(vpnCidrTargets, vpnCidrPref)
+        // CIDR passthrough precedes unreachable rules, so exclude blocked UIDs here too.
+        primary += buildVpnCidrPassthroughCommands(vpnCidrTargets, vpnCidrPref, offlineBlockedUids - routedUids)
 
         if (uidCmds.isNotEmpty()) {
             val physicalPrefixes = connectedPrefixes.filterKeys {

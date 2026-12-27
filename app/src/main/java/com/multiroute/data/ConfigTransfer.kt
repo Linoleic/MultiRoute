@@ -44,7 +44,8 @@ object ConfigTransfer {
         val hotspotSettings: HotspotSettings? = null,
         val hotspotClientPolicies: Map<String, HotspotClientPolicy>? = null,
         val wifiManufacturer: String? = null, val wifiNetwork: Map<String, Any>? = null,
-        val ignored: Int = 0
+        val ignored: Int = 0,
+        val routesUnderBlock: Map<String, String> = emptyMap()
     )
     data class Preview(
         val document: Document, val targets: Map<String, Int>, val missingApps: List<String>,
@@ -82,7 +83,11 @@ object ConfigTransfer {
 
     fun buildJson(context: Context, now: Long): String {
         val root = JSONObject().put("format", FORMAT).put("version", VERSION).put("exportedAt", now)
-        root.put("assignments", JSONObject(normalizeAssignments(RouteConfigProvider.getAllRules(context))))
+        // Older readers still see a block. New readers also restore the underlying route.
+        val routes = normalizeAssignments(RouteConfigProvider.getAllRules(context))
+        val blocked = RouteConfigProvider.getInternetBlockedRuleKeys(context)
+        root.put("assignments", JSONObject(routes + blocked.associateWith { com.multiroute.model.CHANNEL_BLOCK }))
+        root.put("routesUnderBlock", JSONObject(routes.filterKeys { it in blocked }))
         val profiles = ScenarioStore.load(context)
         val scenarioMode = when (ScenarioStore.getMode(context)) {
             ScenarioEngine.SelectionMode.MANUAL -> ScenarioStore.MODE_MANUAL
@@ -456,7 +461,12 @@ object ConfigTransfer {
             }
         }
         require(sections.isNotEmpty())
-        Document(sections, assignments, profiles, mode, manualIds, routingPaused, ruleSettings, server, hotspot, hotspotSettings, hotspotClientPolicies, manufacturer, wifiNetwork, ignored)
+        val underlying = if (root.has("routesUnderBlock")) {
+            normalizeAssignments(root.obj("routesUnderBlock").strings()).filter { (key, route) ->
+                assignments[key] == com.multiroute.model.CHANNEL_BLOCK && route != com.multiroute.model.CHANNEL_BLOCK
+            }
+        } else emptyMap()
+        Document(sections, assignments, profiles, mode, manualIds, routingPaused, ruleSettings, server, hotspot, hotspotSettings, hotspotClientPolicies, manufacturer, wifiNetwork, ignored, underlying)
     } catch (_: Exception) { null }
 
     suspend fun preview(context: Context, json: String): Preview? {
@@ -503,6 +513,7 @@ object ConfigTransfer {
             val scenarios = context.getSharedPreferences(ScenarioStore.PREFS, Context.MODE_PRIVATE)
             val server = context.getSharedPreferences(TestServerManager.PREF_NAME, Context.MODE_PRIVATE)
             val hotspotPrefs = context.getSharedPreferences(HotspotPolicyStore.PREF_NAME, Context.MODE_PRIVATE)
+            RouteConfigProvider.getInternetBlockedRuleKeys(context)
             val snapshots = listOf(rules, scenarios, server, hotspotPrefs).associateWith { HashMap(it.all) }
             val next = snapshots.mapValues { HashMap(it.value) }
             var skipped = if (Section.ASSIGNMENTS in sections) doc.ignored else 0
@@ -510,10 +521,24 @@ object ConfigTransfer {
             if (Section.ASSIGNMENTS in sections) {
                 val values = next.getValue(rules)
                 values.keys.filter(RouteConfigProvider::isStoredRuleKey).forEach(values::remove)
+                val blocked = mutableSetOf<String>()
                 doc.assignments.forEach { (key, channel) ->
                     val uid = preview.targets[key] ?: -1
-                    if (uid >= 10000) { values[key] = channel; values["uid_$uid"] = channel; count++ } else skipped++
+                    if (!RouteRuleBuilder.isValidUid(uid)) {
+                        skipped++
+                        return@forEach
+                    }
+                    val route = if (channel == com.multiroute.model.CHANNEL_BLOCK) {
+                        blocked.add(key)
+                        doc.routesUnderBlock[key]
+                    } else channel
+                    if (route != null) {
+                        values[key] = route
+                        values["uid_$uid"] = route
+                    }
+                    count++
                 }
+                values[RouteConfigProvider.KEY_INTERNET_BLOCKED] = blocked
             }
             if (Section.SCENARIOS in sections) {
                 val values = next.getValue(scenarios)

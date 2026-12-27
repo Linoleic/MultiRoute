@@ -897,7 +897,7 @@ private fun AppChannelBadge(
 ) {
     val context = LocalContext.current
     AnimatedContent(
-        targetState = app.targetChannelId,
+        targetState = if (app.internetBlocked) CHANNEL_BLOCK else app.targetChannelId,
         modifier = modifier,
         transitionSpec = { AppMotion.content() },
         label = "channelBadge"

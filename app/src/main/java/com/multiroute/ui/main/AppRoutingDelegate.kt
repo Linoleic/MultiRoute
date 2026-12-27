@@ -56,13 +56,15 @@ internal class AppRoutingDelegate(
         if (allApps.isEmpty()) return
         val currentRules = RouteConfigProvider.getAllRules(application)
         val ipv6DisabledKeys = RouteConfigProvider.getIpv6DisabledRuleKeys(application)
+        val blockedKeys = RouteConfigProvider.getInternetBlockedRuleKeys(application)
         var changed = false
         val updated = allApps.map { app ->
             val target = currentRules[app.ruleKey] ?: CHANNEL_DEFAULT
             val ipv6Disabled = app.ruleKey in ipv6DisabledKeys
-            if (target != app.targetChannelId || ipv6Disabled != app.ipv6Disabled) {
+            val blocked = app.ruleKey in blockedKeys
+            if (blocked != app.internetBlocked || target != app.targetChannelId || ipv6Disabled != app.ipv6Disabled) {
                 changed = true
-                app.copy(targetChannelId = target, ipv6Disabled = ipv6Disabled)
+                app.copy(targetChannelId = target, ipv6Disabled = ipv6Disabled, internetBlocked = blocked)
             } else {
                 app
             }
@@ -184,13 +186,16 @@ internal class AppRoutingDelegate(
         }
 
         val targets = allApps.filter { it.ruleKey in keys }.map { RuleTarget(it.ruleKey, it.uid) }
-        RouteConfigProvider.setTargetChannels(application, targets, channelId)
-
-        allApps = allApps.map {
-            if (it.ruleKey in keys) it.copy(targetChannelId = channelId) else it
+        if (channelId == CHANNEL_BLOCK) {
+            RouteConfigProvider.setInternetBlocked(application, keys, true)
+            allApps = allApps.map { if (it.ruleKey in keys) it.copy(internetBlocked = true) else it }
+        } else {
+            RouteConfigProvider.setTargetChannels(application, targets, channelId)
+            allApps = allApps.map { if (it.ruleKey in keys) it.copy(targetChannelId = channelId) else it }
         }
 
         val channelName = when {
+            channelId == CHANNEL_BLOCK -> application.getString(R.string.policy_block_internet)
             channelId == CHANNEL_DEFAULT -> application.getString(R.string.vm_system_default)
             else -> targetChannel?.let { NetworkUtils.channelLabel(application, it) } ?: channelId
         }
@@ -327,14 +332,18 @@ internal class AppRoutingDelegate(
     }
 
     private fun saveBaseRoute(target: RuleTarget, channelId: String) {
-        RouteConfigProvider.setTargetChannel(application, target, channelId)
-        allApps = allApps.map {
-            if (it.ruleKey == target.key) it.copy(targetChannelId = channelId) else it
-        }
+        val toggle = channelId == CHANNEL_BLOCK
+        val blocked = target.key !in RouteConfigProvider.getInternetBlockedRuleKeys(application)
+        if (toggle) RouteConfigProvider.setInternetBlocked(application, listOf(target.key), blocked)
+        else RouteConfigProvider.setTargetChannel(application, target, channelId)
+
+        fun updated(app: AppItem) = if (toggle) app.copy(internetBlocked = blocked)
+            else app.copy(targetChannelId = channelId)
+        allApps = allApps.map { if (it.ruleKey == target.key) updated(it) else it }
         uiStateFlow.update { state ->
             val app = state.selectedAppForSheet
             if (app?.ruleKey == target.key) {
-                state.copy(navigation = state.navigation.copy(selectedAppForSheet = app.copy(targetChannelId = channelId)))
+                state.copy(navigation = state.navigation.copy(selectedAppForSheet = updated(app)))
             } else state
         }
         filterApps()
@@ -546,6 +555,7 @@ internal class AppRoutingDelegate(
 
                 val currentRules = RouteConfigProvider.getAllRules(application)
                 val ipv6DisabledKeys = RouteConfigProvider.getIpv6DisabledRuleKeys(application)
+                val blockedKeys = RouteConfigProvider.getInternetBlockedRuleKeys(application)
                 if (!enumerationIncomplete && !secondaryScanFailed) {
                     val uidByRuleKey = loaded.associate { it.ruleKey to it.uid }
                     val freshUids = RouteConfigProvider.reconcileUidRulesMap(
@@ -568,7 +578,8 @@ internal class AppRoutingDelegate(
                     loaded.map {
                         it.copy(
                             targetChannelId = currentRules[it.ruleKey] ?: CHANNEL_DEFAULT,
-                            ipv6Disabled = it.ruleKey in ipv6DisabledKeys
+                            ipv6Disabled = it.ruleKey in ipv6DisabledKeys,
+                            internetBlocked = it.ruleKey in blockedKeys
                         )
                     }
                 )
@@ -599,7 +610,7 @@ internal class AppRoutingDelegate(
             val ipv6DisabledCount = allApps.count { it.ipv6Disabled }
             val wifiOnlyCount = allApps.count { PolicyTargets.isWifiOnly(it.targetChannelId) }
             val vpnOnlyCount = allApps.count { PolicyTargets.isVpnOnly(it.targetChannelId) }
-            val blockedCount = allApps.count { PolicyTargets.isBlock(it.targetChannelId) }
+            val blockedCount = allApps.count { it.internetBlocked }
             val filterChannel = resolvePolicyFilter(
                 resolveIpv6DisabledFilter(
                     resolveProxyEgressFilter(routing.filterChannelId, proxyGatewayRuleKeys),
@@ -624,6 +635,7 @@ internal class AppRoutingDelegate(
                 val matchesSys = showSys || !app.isSystemApp
                 val matchesChannel = when (filterChannel) {
                     null -> true
+                    CHANNEL_BLOCK -> if (routing.filterByEffectiveChannel) effectiveTargets[app.ruleKey] == CHANNEL_BLOCK else app.internetBlocked
                     "configured" -> app.targetChannelId != CHANNEL_DEFAULT
                     FILTER_PROXY_EGRESS -> matchesProxyGatewayRule(app.ruleKey, proxyGatewayRuleKeys)
                     FILTER_IPV6_DISABLED -> app.ipv6Disabled

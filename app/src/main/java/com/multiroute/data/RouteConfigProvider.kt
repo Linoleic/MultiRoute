@@ -115,6 +115,7 @@ class RouteConfigProvider : ContentProvider() {
         const val KEY_MULTI_VPN_CIDR_OVERRIDES = "multi_vpn_cidr_overrides"
         const val KEY_VPN_HIDE_ENABLED = "vpn_hide_enabled"
         const val KEY_VPN_HIDE_PACKAGES = "vpn_hide_packages"
+        const val KEY_INTERNET_BLOCKED = "internet_blocked_rule_keys"
         const val KEY_IPV6_DISABLED_RULE_KEYS = "ipv6_disabled_rule_keys"
 
         fun isMultiVpnEnabled(context: Context): Boolean =
@@ -280,6 +281,33 @@ class RouteConfigProvider : ContentProvider() {
             context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit()
                 .putStringSet(KEY_VPN_HIDE_PACKAGES, sanitized)
                 .apply()
+        }
+
+        // Upgrade legacy base policies in one edit. Scenario overrides live in another store.
+        @Synchronized
+        fun getInternetBlockedRuleKeys(context: Context): Set<String> {
+            val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            val blocked = prefs.getStringSet(KEY_INTERNET_BLOCKED, emptySet()).orEmpty()
+                .filter(::isValidRuleKey).toMutableSet()
+            val legacy = prefs.all.filter { (key, value) ->
+                value == com.multiroute.model.CHANNEL_BLOCK && isValidRuleKey(key)
+            }.keys
+            if (legacy.isNotEmpty()) {
+                blocked.addAll(legacy)
+                val edit = prefs.edit()
+                legacy.forEach { edit.remove(it) }
+                edit.putStringSet(KEY_INTERNET_BLOCKED, blocked.toSet()).apply()
+            }
+            return blocked
+        }
+
+        @Synchronized
+        fun setInternetBlocked(context: Context, keys: Collection<String>, enabled: Boolean) {
+            val blocked = getInternetBlockedRuleKeys(context).toMutableSet()
+            val valid = keys.filter(::isValidRuleKey)
+            if (enabled) blocked.addAll(valid) else blocked.removeAll(valid.toSet())
+            context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit()
+                .putStringSet(KEY_INTERNET_BLOCKED, blocked).apply()
         }
 
         fun getIpv6DisabledRuleKeys(context: Context): Set<String> {
@@ -732,6 +760,7 @@ class RouteConfigProvider : ContentProvider() {
         }
 
         fun getTargetChannel(context: Context, ruleKey: String): String {
+            getInternetBlockedRuleKeys(context)
             if (!isValidRuleKey(ruleKey)) return CHANNEL_DEFAULT
             val sp = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
             return sp.getString(ruleKey, null) ?: CHANNEL_DEFAULT
@@ -754,6 +783,7 @@ class RouteConfigProvider : ContentProvider() {
         }
 
         fun setTargetChannels(context: Context, targets: Collection<RuleTarget>, channelId: String) {
+            getInternetBlockedRuleKeys(context)
             if (targets.isEmpty()) return
             val sanitizedChannel = if (isValidChannelId(channelId)) channelId else CHANNEL_DEFAULT
             val sp = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
@@ -789,6 +819,7 @@ class RouteConfigProvider : ContentProvider() {
         }
 
         fun getAllRules(context: Context): Map<String, String> {
+            getInternetBlockedRuleKeys(context)
             val sp = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
             val result = mutableMapOf<String, String>()
             sp.all.forEach { (key, value) ->
@@ -850,6 +881,7 @@ class RouteConfigProvider : ContentProvider() {
         }
 
         fun clearAllRules(context: Context) {
+            getInternetBlockedRuleKeys(context)
             val sp = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
             val editor = sp.edit()
             sp.all.keys.filter(::isStoredRuleKey).forEach(editor::remove)

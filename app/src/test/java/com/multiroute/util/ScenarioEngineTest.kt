@@ -18,6 +18,34 @@ import org.junit.Test
  * overrides and the fallback to the base assignments.
  */
 class ScenarioEngineTest {
+    @Test
+    fun independentBlocksSurvivePauseAndOverridesWithoutMutatingRoutes() {
+        val base = mapOf(10001 to "wlan0", 10002 to "wlan1")
+        val plan = ScenarioProfile(
+            id = "pause", name = "Pause", trigger = ScenarioTrigger.Always,
+            priority = 10, bypassBaseRules = true
+        )
+        for (paused in listOf(false, true)) {
+            val result = ScenarioEngine.resolve(
+                base, listOf(plan), ScenarioObservation(), routingPaused = paused,
+                overridesByUid = { mapOf(10001 to "wlan2", 10003 to CHANNEL_DEFAULT) }
+            )
+            val blocked = ScenarioEngine.withInternetBlocks(result, setOf(10001, 10003, -1, 1000))
+            assertEquals(mapOf(10001 to "policy:block", 10003 to "policy:block"), blocked.effectiveRules)
+            assertEquals(if (paused) null else "wlan2", result.effectiveRules[10001])
+            assertEquals(result, ScenarioEngine.withInternetBlocks(result, emptySet()))
+        }
+        assertEquals("wlan0", base[10001])
+    }
+
+    @Test
+    fun vpnPassthroughExcludesOwnerAndAdjacentBlockedUids() {
+        val ranges = VpnIntranetPassthroughPolicy.buildExcludedOwnerUidRanges(
+            10001, setOf(10000, 10001, 10002, 10005)
+        )
+        assertEquals(listOf(0..9999, 10003..10004, 10006..VpnIntranetPassthroughPolicy.MAX_UID_RANGE), ranges)
+    }
+
 
     private fun channel(iface: String, transport: String, ssid: String? = null) = NetworkChannel(
         id = iface,

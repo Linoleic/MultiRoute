@@ -297,10 +297,17 @@ object VpnIntranetPassthroughPolicy {
         return prefixes.toList()
     }
 
-    fun buildExcludedOwnerUidRanges(ownerUid: Int): List<IntRange> {
+    fun buildExcludedOwnerUidRanges(ownerUid: Int, blocked: Set<Int> = emptySet()): List<IntRange> {
         if (!RouteRuleBuilder.isValidUid(ownerUid)) return emptyList()
-        return listOf(0..(ownerUid - 1), (ownerUid + 1)..MAX_UID_RANGE)
-            .filter { !it.isEmpty() }
+        val ranges = mutableListOf<IntRange>()
+        var start = 0
+        for (uid in (blocked + ownerUid).sorted()) {
+            if (uid !in start..MAX_UID_RANGE) continue
+            if (start < uid) ranges.add(start until uid)
+            start = uid + 1
+        }
+        if (start <= MAX_UID_RANGE) ranges.add(start..MAX_UID_RANGE)
+        return ranges
     }
 
     fun buildDnsSnippets(domainsRaw: String?, dnsServers: List<String>): VpnDnsSnippets? {

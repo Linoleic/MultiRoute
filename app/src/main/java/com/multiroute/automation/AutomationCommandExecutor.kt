@@ -114,7 +114,10 @@ object AutomationCommandExecutor {
                 if (!RouteRuleBuilder.isValidUid(uid)) {
                     return@withContext AutomationExecutionResult(false, "app_not_found", "App not found: ${command.ruleKey}")
                 }
-                RouteConfigProvider.setTargetChannel(appCtx, RuleTarget(command.ruleKey, uid), command.target)
+                // set_app_route is a replacement API. Preserve block -> default for older scripts.
+                val block = command.target == com.multiroute.model.CHANNEL_BLOCK
+                if (!block) RouteConfigProvider.setTargetChannel(appCtx, RuleTarget(command.ruleKey, uid), command.target)
+                RouteConfigProvider.setInternetBlocked(appCtx, listOf(command.ruleKey), block)
                 val synced = SuHelper.syncAllRouteRules(appCtx)
                 AutomationEvents.notifyChanged()
                 AutomationExecutionResult(
@@ -302,6 +305,7 @@ object AutomationCommandExecutor {
                 }
                 val baseRules = RouteConfigProvider.getAllRules(appCtx)
                 val ipv6Disabled = RouteConfigProvider.getIpv6DisabledRuleKeys(appCtx)
+                val blocks = RouteConfigProvider.getInternetBlockedRuleKeys(appCtx)
                 val paused = ScenarioStore.isRoutingPaused(appCtx)
                 val profiles = if (command.includeEffective) ScenarioStore.load(appCtx) else emptyList()
 
@@ -311,6 +315,7 @@ object AutomationCommandExecutor {
                     buildSet {
                         addAll(baseRules.keys)
                         addAll(ipv6Disabled)
+                        addAll(blocks)
                         if (command.includeEffective) {
                             profiles.forEach { addAll(it.overrides.keys) }
                         }
@@ -349,6 +354,7 @@ object AutomationCommandExecutor {
                         put("uid", uid)
                         put("baseTarget", baseTarget)
                         put("effectiveTarget", effectiveTarget)
+                        put("internetBlocked", key in blocks)
                         put("ipv6Disabled", key in ipv6Disabled)
                     })
                 }
@@ -519,6 +525,7 @@ object AutomationCommandExecutor {
             is AutomationCommand.ResetApp -> {
                 if (command.resetAll) {
                     RouteConfigProvider.clearAllRules(appCtx)
+                    RouteConfigProvider.setInternetBlocked(appCtx, RouteConfigProvider.getInternetBlockedRuleKeys(appCtx), false)
                     RouteConfigProvider.setIpv6DisabledRuleKeys(appCtx, emptySet())
                     val synced = SuHelper.syncAllRouteRules(appCtx)
                     TileRefreshHelper.requestRoutingTileUpdate(appCtx)
@@ -535,12 +542,14 @@ object AutomationCommandExecutor {
                     }
                     val secondary = if ('@' in ruleKey) SuHelper.listSecondaryUserInstalls() else emptyList()
                     val uid = SuHelper.resolveUidForRuleKey(appCtx, ruleKey, secondary)
-                    val hadRule = ruleKey in RouteConfigProvider.getAllRules(appCtx)
+                    val hadRule = ruleKey in RouteConfigProvider.getAllRules(appCtx) ||
+                        ruleKey in RouteConfigProvider.getInternetBlockedRuleKeys(appCtx)
                     val hadIpv6 = ruleKey in RouteConfigProvider.getIpv6DisabledRuleKeys(appCtx)
                     if (!RouteRuleBuilder.isValidUid(uid) && !hadRule && !hadIpv6) {
                         return@withContext AutomationExecutionResult(false, "app_not_found", "App not found: $ruleKey")
                     }
                     RouteConfigProvider.setTargetChannel(appCtx, RuleTarget(ruleKey, uid), CHANNEL_DEFAULT)
+                    RouteConfigProvider.setInternetBlocked(appCtx, listOf(ruleKey), false)
                     RouteConfigProvider.setIpv6Disabled(appCtx, ruleKey, false)
                     val synced = SuHelper.syncAllRouteRules(appCtx)
                     AutomationEvents.notifyChanged()

@@ -18,6 +18,16 @@ import com.multiroute.model.ScenarioVpnFilterMode
  */
 object ScenarioEngine {
 
+    /** Apply persistent blocks after every scenario decision, including global pause. */
+    fun withInternetBlocks(result: ScenarioResolution, blocked: Set<Int>): ScenarioResolution {
+        if (blocked.isEmpty()) return result
+        val rules = result.effectiveRules.toMutableMap()
+        for (uid in blocked) {
+            if (RouteRuleBuilder.isValidUid(uid)) rules[uid] = com.multiroute.model.CHANNEL_BLOCK
+        }
+        return result.copy(effectiveRules = rules)
+    }
+
     /** Passed as [resolve]'s `manualId` when nothing is pinned. */
     const val MANUAL_NONE = ""
 

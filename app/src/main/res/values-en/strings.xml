@@ -657,11 +657,11 @@
     <string name="scenario_status_routing_paused">Routing paused</string>
     <string name="scenario_disabled_toast">Scenario plans disabled (base rules only)</string>
     <string name="routing_pause_global_title">Pause all routing</string>
-    <string name="routing_pause_global_hint">Temporarily suspend all base and scenario rules so apps use the system default without losing your rules</string>
+    <string name="routing_pause_global_hint">Pause base routes and scenarios while keeping independent blocks active</string>
     <string name="routing_paused_chip">Routing paused</string>
     <string name="routing_paused_toast">All routing paused</string>
     <string name="routing_resumed_toast">Routing resumed</string>
-    <string name="routing_paused_banner">All routing is currently paused; every app uses the system default network.</string>
+    <string name="routing_paused_banner">Routing paused. Independent app blocks remain active.</string>
     <string name="routing_resume_action">Resume</string>
     <string name="scenario_sheet_title">Scenario plans</string>
     <plurals name="scenario_summary">
@@ -739,7 +739,7 @@
     <string name="scenario_save_failed">Not saved: give it a name and assign at least one app to a channel first</string>
     <string name="scenario_save_failed_name">Not saved: enter a plan name first</string>
     <string name="scenario_bypass_base_title">Pause all routing (system default)</string>
-    <string name="scenario_bypass_base_hint">Clears base routing rules while matched so apps use the system default; per-app exceptions can still be added.</string>
+    <string name="scenario_bypass_base_hint">Pause base routes and allow exceptions. Independent blocks remain active.</string>
     <string name="scenario_bypass_summary">Pause all routing · system default</string>
     <plurals name="scenario_bypass_summary_with_overrides">
         <item quantity="one">Pause base routing · %1$d exception (%2$s)</item>
@@ -764,7 +764,7 @@
     <string name="scenario_overrides_tab_all">All apps</string>
     <string name="scenario_overrides_browse_all">Browse all apps to add</string>
     <string name="scenario_overrides_empty">No apps in this plan yet. Switch to "All apps" to add apps independently from your base rules.</string>
-    <string name="scenario_overrides_bypass_empty">Base routing is paused for this plan (all apps use system default). Switch to "All apps" to add exceptions.</string>
+    <string name="scenario_overrides_bypass_empty">Base routes are paused. Switch to All apps to add exceptions. Independent blocks remain active.</string>
     <string name="scenario_overrides_no_match">No matching apps or channels</string>
     <string name="scenario_override_add_apps">Add apps to plan</string>
     <string name="scenario_override_remove_cd">Remove from plan</string>
@@ -1658,6 +1658,7 @@
     <string name="policy_vpn_only_blocked_short">VPN only (blocked)</string>
     <string name="policy_vpn_only_short_desc">Block off VPN</string>
     <string name="policy_vpn_only_self_disabled">Unavailable for VPN app</string>
+    <string name="persistent_block_info">Blocks stay active across scenarios and pauses. Unblocking restores the current route.</string>
     <string name="policy_block_internet">Block internet</string>
     <string name="policy_block_internet_desc">Block IPv4 / IPv6 outbound traffic for this app (including bypassing VPN)</string>
     <string name="policy_block_internet_short_desc">Block all</string>

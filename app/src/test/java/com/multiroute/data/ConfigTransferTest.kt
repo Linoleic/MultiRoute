@@ -350,7 +350,12 @@ class ConfigTransferTest {
                 ))
                 .put("mode", "auto")
                 .put("manualIds", org.json.JSONArray()))
+        assertTrue(ConfigTransfer.parse(policyDoc.toString())!!.routesUnderBlock.isEmpty())
+        policyDoc.put("routesUnderBlock", JSONObject()
+            .put("com.example.block", "wlan1")
+            .put("com.example.wifi", "wlan0"))
         val parsedPolicy = ConfigTransfer.parse(policyDoc.toString())!!
+        assertEquals(mapOf("com.example.block" to "wlan1"), parsedPolicy.routesUnderBlock)
         assertEquals(com.multiroute.model.CHANNEL_BLOCK, parsedPolicy.assignments["com.example.block"])
         assertEquals(com.multiroute.model.CHANNEL_WIFI_ONLY, parsedPolicy.assignments["com.example.wifi"])
         assertEquals(com.multiroute.model.CHANNEL_VPN_ONLY, parsedPolicy.assignments["com.example.vpn"])

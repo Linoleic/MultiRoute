@@ -293,7 +293,10 @@ internal class RouteSyncCoordinator(
 
     private fun resolveIpv6DisabledUids(context: Context): Set<Int> {
         if (ScenarioStore.isRoutingPaused(context)) return emptySet()
-        val keys = RouteConfigProvider.getIpv6DisabledRuleKeys(context)
+        return resolveAppUids(context, RouteConfigProvider.getIpv6DisabledRuleKeys(context))
+    }
+
+    private fun resolveAppUids(context: Context, keys: Set<String>): Set<Int> {
         if (keys.isEmpty()) return emptySet()
         val secondaryInstalls = if (keys.any { '@' in it }) {
             runCatching { listSecondaryUserInstalls() }.getOrDefault(emptyList())
@@ -390,6 +393,17 @@ internal class RouteSyncCoordinator(
         base: Map<Int, String>,
         profiles: List<com.multiroute.model.ScenarioProfile> = ScenarioStore.load(context),
         snapshot: List<com.multiroute.model.NetworkChannel>? = null
+    ): ScenarioResolution {
+        val blocked = resolveAppUids(context, RouteConfigProvider.getInternetBlockedRuleKeys(context))
+        val result = resolveRoutingOnly(context, base, profiles, snapshot)
+        return ScenarioEngine.withInternetBlocks(result, blocked)
+    }
+
+    private suspend fun resolveRoutingOnly(
+        context: Context,
+        base: Map<Int, String>,
+        profiles: List<com.multiroute.model.ScenarioProfile>,
+        snapshot: List<com.multiroute.model.NetworkChannel>?
     ): ScenarioResolution {
         val routingPaused = ScenarioStore.isRoutingPaused(context)
         if (routingPaused) {
@@ -643,7 +657,7 @@ internal class RouteSyncCoordinator(
         writeConfiguredRouteInterfaces(configuredInterfaces)
         val scenario = resolveScenarioProfile(context, baseUidRules, profiles, runtimeChannels)
         if (ScenarioStore.isRoutingPaused(context)) {
-            DiagnosticEventLog.record("RouteSync", "Sync skipped: global routing paused")
+            DiagnosticEventLog.record("RouteSync", "Routing paused, persistent blocks still apply")
         }
         timings.mark("config")
         val vpnChannels = runtimeChannels.filter { it.isVpn }.associateBy { it.interfaceName }

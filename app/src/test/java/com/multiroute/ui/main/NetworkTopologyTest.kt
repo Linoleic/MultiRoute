@@ -20,6 +20,19 @@ import org.junit.Test
 
 class NetworkTopologyTest {
     @Test
+    fun persistentBlocksCoverSharedUidButNotAnotherUserDuringPause() {
+        val first = app(1, "wlan0").copy(uid = 10001, internetBlocked = true)
+        val shared = app(2).copy(uid = 10001)
+        val clone = first.copy(uid = 110001, userId = 1, internetBlocked = false)
+        val targets = resolveEffectiveAppTargets(
+            listOf(first, shared, clone), emptyList(), ScenarioUiState(routingPaused = true)
+        ).targetsByRuleKey
+        assertEquals("policy:block", targets[first.ruleKey])
+        assertEquals("policy:block", targets[shared.ruleKey])
+        assertEquals(CHANNEL_DEFAULT, targets[clone.ruleKey])
+    }
+
+    @Test
     fun minimumWidthAccountsForColumnsAndTheirGaps() {
         assertEquals(672, TopologyCanvasMetrics.minWidthDp(3))
         assertEquals(448, TopologyCanvasMetrics.minWidthDp(2))
