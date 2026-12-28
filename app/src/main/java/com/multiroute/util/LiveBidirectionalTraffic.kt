@@ -1,6 +1,5 @@
 package com.multiroute.util
 
-import com.multiroute.model.AppItem
 import com.multiroute.model.NetworkChannel
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
@@ -130,42 +129,8 @@ object LiveInterfaceIpMatcher {
 }
 
 /**
- * Resolves the active expected interface per routed UID for live escape verification,
- * excluding apps whose target (or failover) interface is currently offline and allowed
- * to fall back to the system default network.
- */
-internal fun resolveExpectedInterfacesForStats(
-    apps: List<AppItem>,
-    channels: List<NetworkChannel>,
-    effectiveTargetsByRuleKey: Map<String, String>,
-    activeFailovers: Map<String, String>,
-    defaultChannelId: String
-): Map<Int, String> {
-    val channelsById = channels.associateBy { it.id }
-    val activeIfaces = channels.mapNotNullTo(HashSet()) { ch ->
-        ch.interfaceName.takeIf(RouteRuleBuilder::isValidInterfaceName)
-    }
-    val expected = LinkedHashMap<Int, String>()
-    for (app in apps) {
-        if (!RouteRuleBuilder.isValidUid(app.uid)) continue
-        val rawTarget = effectiveTargetsByRuleKey[app.ruleKey] ?: app.targetChannelId
-        if (rawTarget == defaultChannelId) continue
-        val resolvedChannel = channelsById[rawTarget] ?: channels.firstOrNull { it.interfaceName == rawTarget }
-        val rawIface = resolvedChannel?.interfaceName ?: rawTarget
-        val activeIface = activeFailovers[rawTarget]
-            ?: activeFailovers[rawIface]
-            ?: rawIface
-        val finalIface = channelsById[activeIface]?.interfaceName ?: activeIface
-        if (RouteRuleBuilder.isValidInterfaceName(finalIface) && finalIface in activeIfaces) {
-            expected[app.uid] = finalIface
-        }
-    }
-    return expected
-}
-
-/**
  * Dual-source live bidirectional traffic tracker combining:
- * 1) Kernel `MULTIROUTE_STATS` / `MULTIROUTE_STATS_IN` per-UID × interface counters (TCP + UDP/QUIC)
+ * 1) Kernel `MULTIROUTE_STATS` / `MULTIROUTE_STATS_IN` per-UID 脳 interface counters (TCP + UDP/QUIC)
  * 2) `ss -tunapei` socket-level connections mapped to channel interfaces via local IP.
  */
 class LiveBidirectionalTrafficTracker(
@@ -183,7 +148,7 @@ class LiveBidirectionalTrafficTracker(
         processSnapshot: LiveProcessSnapshot,
         kernelSnapshots: Map<Int, AppTrafficSnapshot>,
         channels: List<NetworkChannel>,
-        expectedInterfacesByUid: Map<Int, String>,
+        expectedInterfacesByUid: Map<Int, String> = emptyMap(),
         appLabelByUid: Map<Int, String> = emptyMap(),
         nowMs: Long = processSnapshot.sampledAtMs.takeIf { it > 0L } ?: System.currentTimeMillis()
     ): LiveBidirectionalSnapshot {
@@ -236,7 +201,8 @@ class LiveBidirectionalTrafficTracker(
                 nextKernelCounters[key] = item.rxBytes to item.txBytes
 
                 val isExpected = expectedIface == null || item.interfaceName == expectedIface
-                val hasOutboundProof = item.txPackets > 0L || item.txBytes > 0L
+                val hasOutboundProof = snap?.verification != AppEgressVerificationState.UNKNOWN &&
+                    item.verificationTxPackets > 0L
                 val isConfirmedEscapeInterface = !isExpected && hasOutboundProof
                 sumRxSec += rxSec
                 sumTxSec += txSec
@@ -273,9 +239,8 @@ class LiveBidirectionalTrafficTracker(
                     LiveEscapeSeverity.HISTORICAL_MIXED
                 else -> LiveEscapeSeverity.NONE
             }
-            val primaryIface = sortedRates.firstOrNull { it.combinedBytesPerSec > 0L }?.interfaceName
-                ?: sortedRates.firstOrNull()?.interfaceName
-                ?: expectedIface
+            // A large historical counter on the previous route is not a current egress.
+            val primaryIface = sortedRates.firstOrNull { it.hasOutboundProof }?.interfaceName ?: expectedIface
 
             val appState = LiveAppEgressState(
                 uid = uid,
@@ -353,7 +318,7 @@ class LiveBidirectionalTrafficTracker(
                 uid = uid,
                 expectedInterface = null,
                 verification = if (totalOpen > 0L || totalRate > 0L) {
-                    AppEgressVerificationState.VERIFIED
+                    AppEgressVerificationState.UNKNOWN
                 } else {
                     AppEgressVerificationState.NO_TRAFFIC
                 },

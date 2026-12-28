@@ -1377,11 +1377,12 @@
     <string name="app_traffic_status_verified">Verified</string>
     <string name="app_traffic_status_mixed">Mixed</string>
     <string name="app_traffic_status_mismatch">Mismatch</string>
-    <string name="app_traffic_status_no_traffic">No traffic</string>
+    <string name="app_traffic_status_no_traffic">No new outbound packets</string>
+    <string name="app_traffic_status_unknown">Unverified</string>
     <string name="app_traffic_expected_target">Target %1$s</string>
-    <string name="app_traffic_outbound_summary">Outbound %1$s · %2$d pkts</string>
+    <string name="app_traffic_outbound_summary">Total %1$s · %2$d packets</string>
     <string name="app_traffic_other_iface">Other interface</string>
-    <string name="app_traffic_verify_note">Verified in real time via kernel MULTIROUTE_STATS IPv4/IPv6 egress counters</string>
+    <string name="app_traffic_verify_note">Verification uses packets sent since this route took effect. Totals include uploads and downloads before the switch.</string>
     <string name="app_traffic_refresh_cd">Refresh split counters</string>
     <string name="app_traffic_reset_cd">Reset split counters</string>
     <string name="app_traffic_reset_done">App split traffic counters reset</string>
@@ -1870,7 +1871,7 @@
     <string name="traffic_live_escape_banner_mixed">%1$d app(s) had unexpected egress traffic</string>
     <string name="traffic_live_escape_view_action">Inspect</string>
     <string name="traffic_live_escape_sheet_title">Route Escape Monitor</string>
-    <string name="traffic_live_escape_sheet_desc">Compares routed apps\u0027 expected egress with live kernel accounting (TCP/UDP/QUIC). Reset counters to rule out pre-switch residuals.</string>
+    <string name="traffic_live_escape_sheet_desc">Verification uses packets sent since the current route took effect. Interface totals include earlier traffic.</string>
     <string name="traffic_live_escape_expected_actual">Expected %1$s → Actual %2$s</string>
     <string name="traffic_live_escape_active_badge">Escaping</string>
     <string name="traffic_live_escape_mixed_badge">Past mix</string>

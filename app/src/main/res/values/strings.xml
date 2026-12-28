@@ -1372,11 +1372,12 @@
     <string name="app_traffic_status_verified">已核验</string>
     <string name="app_traffic_status_mixed">跨接口</string>
     <string name="app_traffic_status_mismatch">未命中</string>
-    <string name="app_traffic_status_no_traffic">暂无流量</string>
+    <string name="app_traffic_status_no_traffic">暂无新出站</string>
+    <string name="app_traffic_status_unknown">无法核验</string>
     <string name="app_traffic_expected_target">目标 %1$s</string>
-    <string name="app_traffic_outbound_summary">出站 %1$s · %2$d 包</string>
+    <string name="app_traffic_outbound_summary">累计 %1$s · %2$d 包</string>
     <string name="app_traffic_other_iface">其他接口</string>
-    <string name="app_traffic_verify_note">基于内核 MULTIROUTE_STATS (IPv4/IPv6 出站网卡计数) 实时核验</string>
+    <string name="app_traffic_verify_note">仅核验当前出口生效后的发送包，累计流量包含切换前的收发数据。</string>
     <string name="app_traffic_refresh_cd">刷新分流计数</string>
     <string name="app_traffic_reset_cd">清零分流计数</string>
     <string name="app_traffic_reset_done">已清零应用分流统计计数</string>
@@ -1865,7 +1866,7 @@
     <string name="traffic_live_escape_banner_mixed">%1$d 个应用曾存在非预期出口流量</string>
     <string name="traffic_live_escape_view_action">查看</string>
     <string name="traffic_live_escape_sheet_title">分流脱离管控监测</string>
-    <string name="traffic_live_escape_sheet_desc">对比受控应用的预期分流出口与内核实时统计（含 TCP/UDP/QUIC）。「曾有混跑」可能为规则切换前残留包，可重置计数验证。</string>
+    <string name="traffic_live_escape_sheet_desc">出口核验只统计当前出口生效后的发送包。各接口的累计流量包含切换前的数据。</string>
     <string name="traffic_live_escape_expected_actual">预期 %1$s → 实际 %2$s</string>
     <string name="traffic_live_escape_active_badge">正在逃逸</string>
     <string name="traffic_live_escape_mixed_badge">曾有混跑</string>

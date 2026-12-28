@@ -10,6 +10,9 @@ internal class RouteSyncGate {
     private val requested = AtomicLong()
     private var completedThrough = 0L
 
+    // Observing counters must not invalidate coalesced sync requests.
+    suspend fun <T> withSnapshot(block: () -> T): T = lock.withLock { block() }
+
     suspend fun <T> withConfigLock(block: suspend () -> T): T = lock.withLock {
         completedThrough = 0L
         block()

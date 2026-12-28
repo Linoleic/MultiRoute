@@ -589,17 +589,7 @@ object AutomationCommandExecutor {
                 if (!RouteRuleBuilder.isValidUid(uid)) {
                     return@withContext AutomationExecutionResult(false, "app_not_found", "App not found: $ruleKey")
                 }
-                val channels = runCatching { NetworkUtils.getActiveChannels(appCtx) }.getOrDefault(emptyList())
-                val baseRule = RouteConfigProvider.getTargetChannel(appCtx, ruleKey)
-                val baseByUid = if (baseRule != CHANNEL_DEFAULT) mapOf(uid to baseRule) else emptyMap()
-                val resolution = SuHelper.resolveScenarioProfile(appCtx, baseByUid)
-                val effectiveTarget = resolution.effectiveRules[uid]
-                val expectedIface = effectiveTarget?.let { target ->
-                    channels.firstOrNull { it.id == target || it.interfaceName == target }?.interfaceName
-                        ?: target.takeIf { RouteRuleBuilder.isValidInterfaceName(it) }
-                }
-                val stats = SuHelper.readAppTrafficStats(expectedIface?.let { mapOf(uid to it) } ?: emptyMap())
-                val snapshot = stats[uid]
+                val snapshot = SuHelper.readAppTrafficStats()[uid]
                 val breakdownArr = JSONArray()
                 snapshot?.breakdown?.forEach { row ->
                     breakdownArr.put(JSONObject().apply {
@@ -613,11 +603,11 @@ object AutomationCommandExecutor {
                         put("sharePercent", row.sharePercent)
                     })
                 }
-                val verification = (snapshot?.verification ?: AppEgressVerificationState.NO_TRAFFIC).name
+                val verification = (snapshot?.verification ?: AppEgressVerificationState.UNKNOWN).name
                 val data = JSONObject().apply {
                     put("ruleKey", ruleKey)
                     put("uid", uid)
-                    put("expectedInterface", expectedIface ?: JSONObject.NULL)
+                    put("expectedInterface", snapshot?.expectedInterface ?: JSONObject.NULL)
                     put("verification", verification)
                     put("totalBytes", snapshot?.totalBytes ?: 0L)
                     put("txBytes", snapshot?.txBytes ?: 0L)

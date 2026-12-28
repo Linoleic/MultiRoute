@@ -35,6 +35,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.multiroute.R
 import com.multiroute.ui.common.AutoSizeDialogTitle
+import com.multiroute.ui.traffic.appTrafficVerificationLabelRes
 import com.multiroute.model.AppItem
 import com.multiroute.model.CHANNEL_BLOCK
 import com.multiroute.model.CHANNEL_DEFAULT
@@ -1265,27 +1266,13 @@ private fun AppTrafficVerificationCard(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val (badgeTextRes, dotColor, badgeContainer) = when (snapshot.verification) {
-        AppEgressVerificationState.VERIFIED -> Triple(
-            R.string.app_traffic_status_verified,
-            Color(0xFF2E7D32),
-            Color(0xFF2E7D32).copy(alpha = 0.14f)
-        )
-        AppEgressVerificationState.MIXED -> Triple(
-            R.string.app_traffic_status_mixed,
-            Color(0xFFB26A00),
-            Color(0xFFB26A00).copy(alpha = 0.14f)
-        )
-        AppEgressVerificationState.MISMATCH -> Triple(
-            R.string.app_traffic_status_mismatch,
-            MaterialTheme.colorScheme.error,
-            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)
-        )
-        AppEgressVerificationState.NO_TRAFFIC -> Triple(
-            R.string.app_traffic_status_no_traffic,
-            MaterialTheme.colorScheme.outline,
-            MaterialTheme.colorScheme.surfaceContainerHighest
-        )
+    val badgeTextRes = appTrafficVerificationLabelRes(snapshot.verification)
+    val (dotColor, badgeContainer) = when (snapshot.verification) {
+        AppEgressVerificationState.VERIFIED -> Color(0xFF2E7D32) to Color(0xFF2E7D32).copy(alpha = 0.14f)
+        AppEgressVerificationState.MIXED -> Color(0xFFB26A00) to Color(0xFFB26A00).copy(alpha = 0.14f)
+        AppEgressVerificationState.MISMATCH -> MaterialTheme.colorScheme.error to MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)
+        AppEgressVerificationState.NO_TRAFFIC,
+        AppEgressVerificationState.UNKNOWN -> MaterialTheme.colorScheme.outline to MaterialTheme.colorScheme.surfaceContainerHighest
     }
 
     Card(
@@ -1381,7 +1368,9 @@ private fun AppTrafficVerificationCard(
                                 ?.let { NetworkUtils.channelLabel(context, it) }
                                 ?: item.interfaceName
                         }
-                        val isExpected = snapshot.expectedInterface == null || item.interfaceName == snapshot.expectedInterface
+                        val isExpected = item.verificationTxPackets == 0L ||
+                            snapshot.verification == AppEgressVerificationState.UNKNOWN ||
+                            item.interfaceName == snapshot.expectedInterface
                         val barColor = if (isExpected) {
                             MaterialTheme.colorScheme.primary
                         } else {

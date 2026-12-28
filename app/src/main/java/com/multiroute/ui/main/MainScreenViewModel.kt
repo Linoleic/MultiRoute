@@ -24,7 +24,6 @@ import com.multiroute.data.TrafficTimeRange
 import com.multiroute.data.AppTrafficMeta
 import com.multiroute.service.TrafficSnapshotScheduler
 import com.multiroute.model.AppItem
-import com.multiroute.model.CHANNEL_DEFAULT
 import com.multiroute.model.NetworkChannel
 import com.multiroute.model.ScenarioTrigger
 import com.multiroute.model.ScenarioVpnCondition
@@ -263,20 +262,17 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         while (kotlinx.coroutines.currentCoroutineContext().isActive) {
             val startedAt = android.os.SystemClock.elapsedRealtime()
             val state = _uiState.value
-            val expectedMap = resolveExpectedInterfaceMap()
             val procSnapshot = LiveProcessTrafficMonitor.sampleLiveProcesses(liveProcessTracker)
             _liveProcessSnapshot.value = procSnapshot
-            val kernelStats = if (state.isRootGranted && expectedMap.isNotEmpty()) {
-                SuHelper.readAppTrafficStats(expectedMap).also { _appTrafficStats.value = it }
-            } else {
-                emptyMap<Int, AppTrafficSnapshot>().also { _appTrafficStats.value = it }
-            }
+            val kernelStats = if (state.isRootGranted && SuHelper.hasAppTrafficTargets()) {
+                SuHelper.readAppTrafficStats()
+            } else emptyMap()
+            _appTrafficStats.value = kernelStats
             val appLabels = buildAppMetaMap().mapValues { it.value.label }
             _liveBidirectionalSnapshot.value = liveBidirectionalTracker.update(
                 processSnapshot = procSnapshot,
                 kernelSnapshots = kernelStats,
                 channels = state.channels,
-                expectedInterfacesByUid = expectedMap,
                 appLabelByUid = appLabels,
                 nowMs = procSnapshot.sampledAtMs.takeIf { it > 0L } ?: android.os.SystemClock.elapsedRealtime()
             )
@@ -287,41 +283,28 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     }
     suspend fun observeChannelHealth() = envDelegate.observeChannelHealth()
 
-    private fun resolveExpectedInterfaceMap(): Map<Int, String> {
-        val state = _uiState.value
-        if (state.scenario.routingPaused) return emptyMap()
-        val effective = resolveEffectiveAppTargets(state.routing.baseApps, state.channels, state.scenario).targetsByRuleKey
-        return com.multiroute.util.resolveExpectedInterfacesForStats(
-            apps = state.routing.baseApps,
-            channels = state.channels,
-            effectiveTargetsByRuleKey = effective,
-            activeFailovers = state.activeFailovers,
-            defaultChannelId = CHANNEL_DEFAULT
-        )
-    }
-
     fun refreshAppTrafficStats() {
         viewModelScope.launch {
             val state = _uiState.value
-            val expectedMap = resolveExpectedInterfaceMap()
-            if (!state.isRootGranted || expectedMap.isEmpty()) {
+            if (!state.isRootGranted) {
                 _appTrafficStats.value = emptyMap()
                 return@launch
             }
-            _appTrafficStats.value = SuHelper.readAppTrafficStats(expectedMap)
+            _appTrafficStats.value = SuHelper.readAppTrafficStats()
         }
     }
 
     suspend fun observeAppTrafficStats() {
+        if (!_uiState.value.isRootGranted) {
+            _appTrafficStats.value = emptyMap()
+            return
+        }
+        // Read once even before the first synchronized target list arrives so persisted
+        // cumulative counters remain visible after a cold start.
+        _appTrafficStats.value = SuHelper.readAppTrafficStats()
         while (currentCoroutineContext().isActive) {
-            val state = _uiState.value
-            val expectedMap = resolveExpectedInterfaceMap()
-            if (!state.isRootGranted || expectedMap.isEmpty()) {
-                _appTrafficStats.value = emptyMap()
-                return
-            }
-            _appTrafficStats.value = SuHelper.readAppTrafficStats(expectedMap)
             delay(2000L)
+            _appTrafficStats.value = if (SuHelper.hasAppTrafficTargets()) SuHelper.readAppTrafficStats() else emptyMap()
         }
     }
 
@@ -330,9 +313,8 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
             SuHelper.resetAppTrafficStats()
             liveBidirectionalTracker.reset()
             val state = _uiState.value
-            val expectedMap = resolveExpectedInterfaceMap()
-            val kernelStats = if (state.isRootGranted && expectedMap.isNotEmpty()) {
-                SuHelper.readAppTrafficStats(expectedMap)
+            val kernelStats = if (state.isRootGranted) {
+                SuHelper.readAppTrafficStats()
             } else {
                 emptyMap()
             }
@@ -343,7 +325,6 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
                 processSnapshot = procSnapshot,
                 kernelSnapshots = kernelStats,
                 channels = state.channels,
-                expectedInterfacesByUid = expectedMap,
                 appLabelByUid = appLabels,
                 nowMs = android.os.SystemClock.elapsedRealtime()
             )
@@ -483,7 +464,6 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
             try {
                 val app = getApplication<Application>()
                 val state = _uiState.value
-                val expectedMap = resolveExpectedInterfaceMap()
                 if (captureNow && state.isRootGranted) {
                     TrafficSnapshotCollector.captureAndPersist(
                         context = app,
@@ -491,8 +471,8 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
                         appMetaByUid = buildAppMetaMap()
                     )
                 }
-                if (state.isRootGranted && expectedMap.isNotEmpty()) {
-                    _appTrafficStats.value = SuHelper.readAppTrafficStats(expectedMap)
+                if (state.isRootGranted) {
+                    _appTrafficStats.value = SuHelper.readAppTrafficStats()
                 } else {
                     _appTrafficStats.value = emptyMap()
                 }
@@ -512,9 +492,8 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             val app = getApplication<Application>()
             TrafficSnapshotCollector.clearAllHistory(app)
-            val expectedMap = resolveExpectedInterfaceMap()
-            _appTrafficStats.value = if (_uiState.value.isRootGranted && expectedMap.isNotEmpty()) {
-                SuHelper.readAppTrafficStats(expectedMap)
+            _appTrafficStats.value = if (_uiState.value.isRootGranted) {
+                SuHelper.readAppTrafficStats()
             } else {
                 emptyMap()
             }

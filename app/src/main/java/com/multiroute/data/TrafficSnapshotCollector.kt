@@ -100,15 +100,17 @@ object TrafficSnapshotCollector {
     }
 
     suspend fun clearAllHistory(context: Context) = withContext(Dispatchers.IO) {
-        captureMutex.withLock {
-            runCatching { SuHelper.resetAppTrafficStats() }
-            val procCounters = runCatching {
-                ProcNetDevParser.parse(SuHelper.executeShellWithOutput("cat /proc/net/dev", timeoutSeconds = 2))
-            }.getOrDefault(emptyMap())
-            val bootCount = runCatching {
-                Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
-            }.getOrDefault(-1)
-            TrafficHistoryStore.clearHistory(context, procCounters, bootCount)
+        SuHelper.withRouteConfigLock {
+            captureMutex.withLock {
+                runCatching { SuHelper.resetAppTrafficStatsLocked() }
+                val procCounters = runCatching {
+                    ProcNetDevParser.parse(SuHelper.executeShellWithOutput("cat /proc/net/dev", timeoutSeconds = 2))
+                }.getOrDefault(emptyMap())
+                val bootCount = runCatching {
+                    Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
+                }.getOrDefault(-1)
+                TrafficHistoryStore.clearHistory(context, procCounters, bootCount)
+            }
         }
     }
 

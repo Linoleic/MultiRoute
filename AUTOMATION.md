@@ -339,7 +339,9 @@ Reads kernel `MULTIROUTE_STATS` / `MULTIROUTE_STATS_IN` bidirectional counters f
     ]
   }
   ```
-  `verification` values: `VERIFIED`, `MIXED`, `MISMATCH`, `NO_TRAFFIC`.
+  `verification` values: `VERIFIED`, `MIXED`, `MISMATCH`, `NO_TRAFFIC`, `UNKNOWN`.
+
+Bytes, packets and interface shares remain cumulative. Verification uses only packets sent since the current egress took effect. Syncing the same egress keeps the verification window. After a switch, `NO_TRAFFIC` means no new outbound packets. `UNKNOWN` means the route has not been confirmed since process startup, there is no verifiable egress, or the counters are inconsistent.
 
 ---
 

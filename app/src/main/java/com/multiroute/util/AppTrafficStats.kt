@@ -6,7 +6,8 @@ enum class AppEgressVerificationState {
     VERIFIED,
     MIXED,
     MISMATCH,
-    NO_TRAFFIC
+    NO_TRAFFIC,
+    UNKNOWN
 }
 
 data class BidirectionalCounter(
@@ -27,7 +28,8 @@ data class AppInterfaceTraffic(
     val rxBytes: Long = 0L,
     val txBytes: Long = bytes,
     val rxPackets: Long = 0L,
-    val txPackets: Long = packets
+    val txPackets: Long = packets,
+    val verificationTxPackets: Long = txPackets
 )
 
 data class AppTrafficSnapshot(
@@ -44,7 +46,7 @@ data class AppTrafficSnapshot(
 /**
  * Pure parser and verifier for kernel `iptables` / `ip6tables` `mangle`
  * `MULTIROUTE_STATS` (POSTROUTING TX + CONNMARK stamping) and
- * `MULTIROUTE_STATS_IN` (INPUT RX via CONNMARK) per-UID × interface counters.
+ * `MULTIROUTE_STATS_IN` (INPUT RX via CONNMARK) per-UID 脳 interface counters.
  */
 object AppTrafficStatsParser {
     const val V6_SEPARATOR = "---MULTIROUTE_V6---"
@@ -158,7 +160,8 @@ object AppTrafficStatsParser {
 
     fun summarizeBidirectional(
         rawCounters: Map<Int, Map<String, BidirectionalCounter>>,
-        expectedInterfacesByUid: Map<Int, String>
+        expectedInterfacesByUid: Map<Int, String>,
+        baseline: Map<Int, Map<String, Long>> = emptyMap()
     ): Map<Int, AppTrafficSnapshot> {
         val allUids = (rawCounters.keys + expectedInterfacesByUid.keys).toSortedSet()
         val result = LinkedHashMap<Int, AppTrafficSnapshot>(allUids.size)
@@ -169,16 +172,15 @@ object AppTrafficStatsParser {
             var totalBytes = 0L
             var totalRxBytes = 0L
             var totalTxBytes = 0L
-            var totalTxPackets = 0L
             for (c in ifaceMap.values) {
                 totalPackets += c.totalPackets
                 totalBytes += c.totalBytes
                 totalRxBytes += c.rxBytes
                 totalTxBytes += c.txBytes
-                totalTxPackets += c.txPackets
             }
 
             val denominator = if (totalBytes > 0L) totalBytes.toDouble() else totalPackets.toDouble()
+            val start = baseline[uid].orEmpty()
             val breakdown = ifaceMap.entries
                 .filter { (_, c) -> c.totalPackets > 0L || c.totalBytes > 0L }
                 .sortedWith(
@@ -199,20 +201,23 @@ object AppTrafficStatsParser {
                         rxBytes = c.rxBytes,
                         txBytes = c.txBytes,
                         rxPackets = c.rxPackets,
-                        txPackets = c.txPackets
+                        txPackets = c.txPackets,
+                        verificationTxPackets = (c.txPackets - (start[iface] ?: 0L)).coerceAtLeast(0L)
                     )
                 }
 
+            // Totals and shares above are lifetime counters. Only the verdict uses the current window.
             val verification = when {
-                totalTxPackets == 0L -> AppEgressVerificationState.NO_TRAFFIC
-                expected == null -> AppEgressVerificationState.VERIFIED
+                expected == null -> AppEgressVerificationState.UNKNOWN
+                start.any { (iface, value) -> (ifaceMap[iface]?.txPackets ?: 0L) < value } ->
+                    AppEgressVerificationState.UNKNOWN
                 else -> {
-                    val expectedTxPackets = ifaceMap[expected]?.txPackets ?: 0L
-                    val otherTxPackets = totalTxPackets - expectedTxPackets
+                    val sent = breakdown.filter { it.verificationTxPackets > 0L }
                     when {
-                        expectedTxPackets > 0L && otherTxPackets == 0L -> AppEgressVerificationState.VERIFIED
-                        expectedTxPackets > 0L && otherTxPackets > 0L -> AppEgressVerificationState.MIXED
-                        else -> AppEgressVerificationState.MISMATCH
+                        sent.isEmpty() -> AppEgressVerificationState.NO_TRAFFIC
+                        sent.none { it.interfaceName == expected } -> AppEgressVerificationState.MISMATCH
+                        sent.size > 1 -> AppEgressVerificationState.MIXED
+                        else -> AppEgressVerificationState.VERIFIED
                     }
                 }
             }

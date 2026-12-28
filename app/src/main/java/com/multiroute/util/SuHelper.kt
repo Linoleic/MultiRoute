@@ -213,14 +213,17 @@ object SuHelper {
         written
     }
 
-    suspend fun readAppTrafficStats(expectedInterfacesByUid: Map<Int, String>): Map<Int, AppTrafficSnapshot> =
-        withContext(Dispatchers.IO) {
-            val lines = executeShellWithOutput(RouteRuleBuilder.buildStatsReadCommand(), timeoutSeconds = 4)
-            AppTrafficStatsParser.parseAndSummarize(lines, expectedInterfacesByUid)
-        }
+    fun hasAppTrafficTargets(): Boolean = routeSync.hasAppTrafficTargets()
+
+    suspend fun readAppTrafficStats(): Map<Int, AppTrafficSnapshot> =
+        withContext(Dispatchers.IO) { routeSync.readAppTrafficStats() }
+
+    internal fun resetAppTrafficStatsLocked(): Boolean = routeSync.resetAppTrafficStatsLocked()
 
     suspend fun resetAppTrafficStats(): Boolean = withContext(Dispatchers.IO) {
-        executeCommand(RouteRuleBuilder.buildStatsResetCommands(), timeoutSeconds = 3)
+        withRouteConfigLock {
+            com.multiroute.data.TrafficSnapshotCollector.withAccountingLock { resetAppTrafficStatsLocked() }
+        }
     }
 
     suspend fun readSystemNetStats(): NetStatsParseResult = withContext(Dispatchers.IO) {

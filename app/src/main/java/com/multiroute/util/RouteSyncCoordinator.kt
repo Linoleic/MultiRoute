@@ -57,6 +57,25 @@ internal class RouteSyncCoordinator(
     private val _activeFailoverMap = MutableStateFlow<Map<String, String>>(emptyMap())
     val activeFailoverMap: StateFlow<Map<String, String>> = _activeFailoverMap.asStateFlow()
     private val statsSlotAllocator = StatsSlotAllocator()
+    @Volatile private var verification: EgressVerificationWindow? = null
+
+    // A cold process may still have accounting rules. Read them without guessing the route.
+    fun hasAppTrafficTargets(): Boolean = verification?.expected?.isNotEmpty() ?: true
+
+    suspend fun readAppTrafficStats(): Map<Int, AppTrafficSnapshot> = syncGate.withSnapshot {
+        val lines = shell.executeShellWithOutput(RouteRuleBuilder.buildStatsReadCommand(), timeoutSeconds = 4)
+        val counters = AppTrafficStatsParser.parseBidirectionalChainOutput(lines)
+        val window = verification ?: EgressVerificationWindow()
+        window.summarize(counters)
+    }
+
+    // Caller holds the route gate, including when resetting all history.
+    fun resetAppTrafficStatsLocked(): Boolean {
+        val ok = shell.executeCommand(RouteRuleBuilder.buildStatsResetCommands(), timeoutSeconds = 3)
+        verification = if (ok) verification?.let { EgressVerificationWindow(it.expected) } else null
+        return ok
+    }
+
     @Volatile
     private var cachedIpv6Capabilities: Ipv6KernelCapabilities? = null
     @Volatile
@@ -641,7 +660,13 @@ internal class RouteSyncCoordinator(
         val result = withContext(Dispatchers.IO) {
             syncGate.sync {
                 timings.mark("queue")
-                syncAllRouteRulesInternal(context, timings)
+                var applied = false
+                try {
+                    syncAllRouteRulesInternal(context, timings).also { applied = it }
+                } finally {
+                    // A failed or cancelled script may have applied only part of the plan.
+                    if (!applied) verification = null
+                }
             }
         }
         Log.i(TAG, timings.summary(result))
@@ -830,7 +855,6 @@ internal class RouteSyncCoordinator(
             .toSet()
         val hasOfflineBlockConfigured = backupMap.values.any(ChannelFailoverResolver::isBlockOfflineTarget)
         if (!hasAnyConfiguredTargets || (candidateChannels.isEmpty() && !hasOfflineBlockConfigured && !hasPolicyBlockOrWifiOnly)) {
-            _activeFailoverMap.value = emptyMap()
             val slaGuardVpns = if (ScenarioStore.isRoutingPaused(context)) emptySet() else vpnChannels.keys
             fun cleanupScript(live: Boolean) = RouteRuleBuilder.buildFullSyncScript(
                 emptyMap(),
@@ -849,14 +873,15 @@ internal class RouteSyncCoordinator(
                 timeoutSeconds = RULE_SCRIPT_TIMEOUT_SECONDS
             )
             timings.mark("apply")
-            syncStatsAccounting(context, runtimeChannels, ipv6Caps, emptyList(), emptyList())
+            if (!success) return false
+            val cleared = syncStatsAccounting(context, runtimeChannels, ipv6Caps, emptyList(), emptyList())
             timings.mark("stats")
             val vpnPkgRoutes = if (hasAnyConfiguredTargets) {
                 collectVpnPackageRoutes(rawEffectiveRules, emptyMap(), vpnChannels)
             } else {
                 emptyMap()
             }
-            if (!success || !updateRuleCache(context, emptyMap(), vpnPackageRoutes = vpnPkgRoutes)) return false
+            if (!updateRuleCache(context, emptyMap(), vpnPackageRoutes = vpnPkgRoutes)) return false
             val remainingManagedCellular = syncCellularPreferredUids(context, emptySet())
             val bootOk = if (vpnCidrTargets.isNotEmpty() || ipv6DisabledUids.isNotEmpty()) {
                 val cidrIfaces = vpnCidrTargets.map { it.interfaceName }.toSet()
@@ -883,6 +908,10 @@ internal class RouteSyncCoordinator(
                 com.multiroute.hotspot.HotspotPolicyReconciler.reconcileFromBackground(context, routeChannels = runtimeChannels)
             }.onFailure {
                 Log.w(TAG, "Background hotspot policy reconcile failed: ${it.message}")
+            }
+            if (bootOk) {
+                verification = cleared?.let { EgressVerificationWindow() }
+                _activeFailoverMap.value = emptyMap()
             }
             return bootOk
         }
@@ -924,7 +953,6 @@ internal class RouteSyncCoordinator(
             wifiInterfaces = wifiInterfaces,
             vpnChannelInterfaces = orderedVpnInterfaces
         )
-        _activeFailoverMap.value = failoverResolution.fallbackRoutes
         if (failoverResolution.fallbackRoutes.isNotEmpty()) {
             val failoverSummary = failoverResolution.fallbackRoutes.entries.joinToString { "${it.key}->${it.value}" }
             Log.i(TAG, "Backup failover active: $failoverSummary")
@@ -1034,7 +1062,7 @@ internal class RouteSyncCoordinator(
                 .filter { it.second.isNotEmpty() }
                 .sortedBy { it.first }
             val accountingIfaces = runtimeChannels.filterNot { it.isHotspot }.map { it.interfaceName } + activeChannelMap.keys
-            syncStatsAccounting(
+            val accounting = syncStatsAccounting(
                 context = context,
                 channels = runtimeChannels,
                 ipv6 = ipv6Caps,
@@ -1124,6 +1152,12 @@ internal class RouteSyncCoordinator(
             }.onFailure {
                 Log.w(TAG, "Background hotspot policy reconcile failed: ${it.message}")
             }
+            if (bootSaved) {
+                verification = accounting?.let {
+                    (verification ?: EgressVerificationWindow()).applied(activeChannelMap, it)
+                }
+                _activeFailoverMap.value = failoverResolution.fallbackRoutes
+            }
             return bootSaved
         }
 
@@ -1155,8 +1189,8 @@ internal class RouteSyncCoordinator(
         lanBypassUids: Collection<Int> = emptyList(),
         lanBypassExtraPrefixes: Collection<String> = emptyList(),
         vpnPassthroughCidrs: List<Pair<Int, List<String>>> = emptyList()
-    ) {
-        try {
+    ): List<StatsUpdate>? {
+        return try {
             val bidirectional = routedUids.isNotEmpty() && probeConnmarkSupport()
             val slots = if (bidirectional) statsSlotAllocator.assign(routedUids) else emptyMap()
             fun commands(rx: Boolean) = RouteRuleBuilder.buildStatsAccountingCommands(
@@ -1181,7 +1215,7 @@ internal class RouteSyncCoordinator(
                 if (updates.all { it.edits.isEmpty() }) {
                     if (routedUids.isEmpty()) statsSlotAllocator.clear()
                     Log.d(TAG, "Stats rules unchanged; reused live counters")
-                    return@withAccountingLock
+                    return@withAccountingLock updates
                 }
                 // Check CONNMARK support before either address family changes. Never replay
                 // positional edits after an ambiguous write or downgrade on a lock timeout.
@@ -1191,7 +1225,7 @@ internal class RouteSyncCoordinator(
                     }) {
                     if (updates.any { it.counters.isNotEmpty() }) {
                         Log.w(TAG, "Stats dry run failed; retaining existing accounting")
-                        return@withAccountingLock
+                        return@withAccountingLock null
                     }
                     updates = plans(false)
                 }
@@ -1211,11 +1245,13 @@ internal class RouteSyncCoordinator(
                     if (update.removed.isNotEmpty()) TrafficHistoryStore.retireCounters(context, update.removed)
                 }
                 if (routedUids.isEmpty()) statsSlotAllocator.clear()
+                updates
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
             Log.w(TAG, "Stats reconciliation incomplete; will recheck next sync (${error.javaClass.simpleName})")
+            null
         }
     }
 

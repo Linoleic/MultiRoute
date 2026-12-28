@@ -339,7 +339,9 @@ MultiRoute 提供默认关闭、本地鉴权的自动化控制接口，供 **Tas
     ]
   }
   ```
-  `verification` 取值：`VERIFIED`、`MIXED`、`MISMATCH`、`NO_TRAFFIC`。
+  `verification` 取值：`VERIFIED`、`MIXED`、`MISMATCH`、`NO_TRAFFIC`、`UNKNOWN`。
+
+累计字节数、包数和接口占比保留历史流量。核验只看当前出口生效后的新增发送包。同一出口重复同步保留核验结果。切换出口后没有新增发送包时返回 `NO_TRAFFIC`。进程重启后尚未同步、没有可核验的出口或计数异常时返回 `UNKNOWN`。
 
 ---
 

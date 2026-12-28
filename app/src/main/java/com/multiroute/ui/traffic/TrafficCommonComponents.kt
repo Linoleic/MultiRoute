@@ -161,27 +161,13 @@ internal fun ChartLegendDot(color: Color, label: String) {
 
 @Composable
 internal fun VerificationStatusPill(state: AppEgressVerificationState) {
-    val (textRes, dotColor, bgColor) = when (state) {
-        AppEgressVerificationState.VERIFIED -> Triple(
-            R.string.app_traffic_status_verified,
-            Color(0xFF2E7D32),
-            Color(0xFF2E7D32).copy(alpha = 0.14f)
-        )
-        AppEgressVerificationState.MIXED -> Triple(
-            R.string.app_traffic_status_mixed,
-            Color(0xFFB26A00),
-            Color(0xFFB26A00).copy(alpha = 0.14f)
-        )
-        AppEgressVerificationState.MISMATCH -> Triple(
-            R.string.app_traffic_status_mismatch,
-            MaterialTheme.colorScheme.error,
-            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)
-        )
-        AppEgressVerificationState.NO_TRAFFIC -> Triple(
-            R.string.app_traffic_status_no_traffic,
-            MaterialTheme.colorScheme.outline,
-            MaterialTheme.colorScheme.surfaceContainerHighest
-        )
+    val textRes = appTrafficVerificationLabelRes(state)
+    val (dotColor, bgColor) = when (state) {
+        AppEgressVerificationState.VERIFIED -> Color(0xFF2E7D32) to Color(0xFF2E7D32).copy(alpha = 0.14f)
+        AppEgressVerificationState.MIXED -> Color(0xFFB26A00) to Color(0xFFB26A00).copy(alpha = 0.14f)
+        AppEgressVerificationState.MISMATCH -> MaterialTheme.colorScheme.error to MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)
+        AppEgressVerificationState.NO_TRAFFIC,
+        AppEgressVerificationState.UNKNOWN -> MaterialTheme.colorScheme.outline to MaterialTheme.colorScheme.surfaceContainerHighest
     }
     Surface(shape = RoundedCornerShape(6.dp), color = bgColor) {
         Row(
@@ -197,6 +183,14 @@ internal fun VerificationStatusPill(state: AppEgressVerificationState) {
             )
         }
     }
+}
+
+internal fun appTrafficVerificationLabelRes(state: AppEgressVerificationState): Int = when (state) {
+    AppEgressVerificationState.VERIFIED -> R.string.app_traffic_status_verified
+    AppEgressVerificationState.MIXED -> R.string.app_traffic_status_mixed
+    AppEgressVerificationState.MISMATCH -> R.string.app_traffic_status_mismatch
+    AppEgressVerificationState.NO_TRAFFIC -> R.string.app_traffic_status_no_traffic
+    AppEgressVerificationState.UNKNOWN -> R.string.app_traffic_status_unknown
 }
 
 
