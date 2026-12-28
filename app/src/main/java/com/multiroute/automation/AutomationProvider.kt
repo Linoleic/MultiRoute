@@ -32,7 +32,6 @@ class AutomationProvider : ContentProvider() {
             )
             if (!auth.allowed) {
                 AutomationConfigStore.recordAudit(ctx, AutomationSource.PROVIDER, method, auth.message, false, auth.code)
-                AutomationEvents.notifyChanged()
                 return resultBundle(false, auth.code, auth.message)
             }
 
@@ -40,7 +39,6 @@ class AutomationProvider : ContentProvider() {
             when (val parsed = parseAutomationCommand(method, params)) {
                 is ParseCommandResult.Invalid -> {
                     AutomationConfigStore.recordAudit(ctx, AutomationSource.PROVIDER, method, parsed.message, false, parsed.code)
-                    AutomationEvents.notifyChanged()
                     resultBundle(false, parsed.code, parsed.message)
                 }
                 is ParseCommandResult.Valid -> {
@@ -58,7 +56,6 @@ class AutomationProvider : ContentProvider() {
                         result.ok,
                         result.code
                     )
-                    AutomationEvents.notifyChanged()
                     resultBundle(result.ok, result.code, result.message, result.dataJson)
                 }
             }

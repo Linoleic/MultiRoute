@@ -96,6 +96,13 @@ fun WirelessAdbCard(showTitle: Boolean = true) {
         onDispose { owner.lifecycle.removeObserver(observer) }
     }
 
+    LaunchedEffect(Unit) {
+        com.multiroute.automation.AutomationEvents.wirelessAdb.changes.collect {
+            initializedPrefs = false
+            revision++
+        }
+    }
+
     LaunchedEffect(revision) {
         loading = true
         val p = withContext(Dispatchers.IO) { WirelessAdbController.policy(context) }

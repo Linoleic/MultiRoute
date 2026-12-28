@@ -34,7 +34,6 @@ class AutomationReceiver : BroadcastReceiver() {
         if (!auth.allowed) {
             val res = AutomationExecutionResult(false, auth.code, auth.message)
             AutomationConfigStore.recordAudit(appCtx, AutomationSource.BROADCAST, commandName.orEmpty(), res.message, false, res.code)
-            AutomationEvents.notifyChanged()
             if (ordered) {
                 resultCode = Activity.RESULT_CANCELED
                 resultData = res.toJsonString()
@@ -56,7 +55,6 @@ class AutomationReceiver : BroadcastReceiver() {
         if (parsed is ParseCommandResult.Invalid) {
             val res = AutomationExecutionResult(false, parsed.code, parsed.message)
             AutomationConfigStore.recordAudit(appCtx, AutomationSource.BROADCAST, commandName.orEmpty(), res.message, false, res.code)
-            AutomationEvents.notifyChanged()
             if (ordered) {
                 resultCode = Activity.RESULT_CANCELED
                 resultData = res.toJsonString()
@@ -79,7 +77,6 @@ class AutomationReceiver : BroadcastReceiver() {
                     result.ok,
                     result.code
                 )
-                AutomationEvents.notifyChanged()
                 if (ordered) {
                     pendingResult.resultCode = if (result.ok) Activity.RESULT_OK else Activity.RESULT_CANCELED
                     pendingResult.resultData = result.toJsonString()

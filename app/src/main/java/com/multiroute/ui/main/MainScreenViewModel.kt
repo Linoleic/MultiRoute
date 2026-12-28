@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.multiroute.automation.AutomationEvents
 import com.multiroute.data.ConfigTransfer
 import com.multiroute.data.RouteConfigProvider
 import com.multiroute.data.RuleTarget
@@ -207,11 +208,15 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
             }
         }
         viewModelScope.launch {
-            com.multiroute.automation.AutomationEvents.mutations.collect {
-                scenarioDelegate.refreshScenarioState()
-                appRoutingDelegate.reloadStoredTargets()
-                envDelegate.refreshEnvironment()
+            AutomationEvents.scenarios.changes.collect { scenarioDelegate.refreshScenarioState() }
+        }
+        viewModelScope.launch {
+            AutomationEvents.rules.changes.collect { appRoutingDelegate.reloadStoredTargets() }
+        }
+        viewModelScope.launch {
+            AutomationEvents.hotspot.changes.collect {
                 hotspotController.refresh(includeConfig = false)
+                DualWifiManager.refreshConnectionState(getApplication())
             }
         }
         viewModelScope.launch {

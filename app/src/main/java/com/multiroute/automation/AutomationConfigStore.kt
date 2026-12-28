@@ -115,6 +115,7 @@ object AutomationConfigStore {
             }
             prefs(context).edit().putString(KEY_AUDIT_LOG, arr.toString()).apply()
         }
+        AutomationEvents.audit.notifyChanged()
         DiagnosticEventLog.record(
             "Automation",
             "${source.wireName}:${entry.command} -> $code (${entry.summary})",
@@ -142,6 +143,7 @@ object AutomationConfigStore {
 
     fun clearAuditEntries(context: Context) {
         prefs(context).edit().remove(KEY_AUDIT_LOG).apply()
+        AutomationEvents.audit.notifyChanged()
     }
 
     private fun generateToken(): String {

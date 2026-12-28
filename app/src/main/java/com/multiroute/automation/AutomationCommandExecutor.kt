@@ -26,20 +26,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-
-object AutomationEvents {
-    private val _mutations = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
-    val mutations = _mutations.asSharedFlow()
-
-    fun notifyChanged() {
-        _mutations.tryEmit(Unit)
-    }
-}
 
 data class AutomationExecutionResult(
     val ok: Boolean,
@@ -68,25 +57,28 @@ object AutomationCommandExecutor {
         val appCtx = context.applicationContext
         when (command) {
             is AutomationCommand.SetPause -> {
+                val previous = ScenarioStore.isRoutingPaused(appCtx)
                 val nextPaused = if (command.toggle) {
-                    !ScenarioStore.isRoutingPaused(appCtx)
+                    !previous
                 } else {
                     command.paused!!
                 }
                 ScenarioStore.setRoutingPaused(appCtx, nextPaused)
+                AutomationEvents.scenarios.notifyChanged(previous != nextPaused)
                 val synced = SuHelper.syncAllRouteRules(appCtx)
                 TileRefreshHelper.requestRoutingTileUpdate(appCtx)
-                AutomationEvents.notifyChanged()
                 val msg = if (nextPaused) "Routing paused" else "Routing resumed"
                 AutomationExecutionResult(synced, if (synced) "ok" else "sync_failed", msg)
             }
 
             is AutomationCommand.SetScenario -> {
                 val profiles = ScenarioStore.load(appCtx)
+                val previousMode = ScenarioStore.getMode(appCtx)
+                val previousIds = ScenarioStore.getManualIds(appCtx)
                 val result = resolveScenarioMutation(
                     profiles = profiles,
-                    currentMode = ScenarioStore.getMode(appCtx),
-                    currentManualIds = ScenarioStore.getManualIds(appCtx),
+                    currentMode = previousMode,
+                    currentManualIds = previousIds,
                     cmd = command
                 )
                 if (!result.ok) {
@@ -96,9 +88,10 @@ object AutomationCommandExecutor {
                 if (result.mode == ScenarioEngine.SelectionMode.MANUAL) {
                     ScenarioStore.setManualIds(appCtx, result.manualIds)
                 }
+                AutomationEvents.scenarios.notifyChanged(previousMode != result.mode ||
+                    (result.mode == ScenarioEngine.SelectionMode.MANUAL && previousIds != result.manualIds))
                 val synced = SuHelper.syncAllRouteRules(appCtx)
                 TileRefreshHelper.requestRoutingTileUpdate(appCtx)
-                AutomationEvents.notifyChanged()
                 AutomationExecutionResult(synced, if (synced) "ok" else "sync_failed", result.message)
             }
 
@@ -118,9 +111,10 @@ object AutomationCommandExecutor {
                     return@withContext AutomationExecutionResult(false, "app_not_found", "App not found: ${command.ruleKey}")
                 }
                 // Route target changes leave the independent block state untouched.
+                val previous = RouteConfigProvider.getTargetChannel(appCtx, command.ruleKey)
                 RouteConfigProvider.setTargetChannel(appCtx, RuleTarget(command.ruleKey, uid), command.target)
+                AutomationEvents.rules.notifyChanged(previous != command.target)
                 val synced = SuHelper.syncAllRouteRules(appCtx)
-                AutomationEvents.notifyChanged()
                 AutomationExecutionResult(
                     synced,
                     if (synced) "ok" else "sync_failed",
@@ -136,9 +130,10 @@ object AutomationCommandExecutor {
                 if (!RouteConfigProvider.isValidRuleKey(command.ruleKey)) {
                     return@withContext AutomationExecutionResult(false, "invalid_rule_key", "Invalid package/rule_key: ${command.ruleKey}")
                 }
+                val previous = RouteConfigProvider.isIpv6Disabled(appCtx, command.ruleKey)
                 RouteConfigProvider.setIpv6Disabled(appCtx, command.ruleKey, command.disabled)
+                AutomationEvents.rules.notifyChanged(previous != command.disabled)
                 val synced = SuHelper.syncAllRouteRules(appCtx)
-                AutomationEvents.notifyChanged()
                 AutomationExecutionResult(
                     synced,
                     if (synced) "ok" else "sync_failed",
@@ -148,7 +143,6 @@ object AutomationCommandExecutor {
 
             is AutomationCommand.SyncRules -> {
                 val synced = SuHelper.syncAllRouteRules(appCtx)
-                AutomationEvents.notifyChanged()
                 AutomationExecutionResult(synced, if (synced) "ok" else "sync_failed", if (synced) "Rules synced" else "Rule sync failed")
             }
 
@@ -162,14 +156,14 @@ object AutomationCommandExecutor {
                     disableAutomationOnOff = false
                 )
                 TileRefreshHelper.requestWirelessAdbTileUpdate(appCtx)
-                AutomationEvents.notifyChanged()
                 val ok = if (command.enabled) res == AdbActionResult.READY else res == AdbActionResult.OFF
+                AutomationEvents.wirelessAdb.notifyChanged(ok || currentPolicy != WirelessAdbController.policy(appCtx))
                 AutomationExecutionResult(ok, if (ok) "ok" else res.name.lowercase(), "Wireless ADB: ${res.name}")
             }
 
             is AutomationCommand.SetHotspot -> {
                 val result = HotspotController.setTetheringEnabledHeadless(appCtx, command.type, command.enabled)
-                AutomationEvents.notifyChanged()
+                AutomationEvents.hotspot.notifyChanged(result.isSuccess || result.exceptionOrNull()?.message == "tethering_state_unconfirmed")
                 result.fold(
                     onSuccess = {
                         AutomationExecutionResult(true, "ok", "Hotspot ${command.type.wireName}=${command.enabled}")
@@ -210,7 +204,8 @@ object AutomationCommandExecutor {
                         }
                     )
                 }
-                AutomationEvents.notifyChanged()
+                AutomationEvents.hotspot.notifyChanged(result.ok || result.code == "hotspot_policy_failed" ||
+                    result.code == "hotspot_settings_failed")
                 result
             }
 
@@ -527,12 +522,15 @@ object AutomationCommandExecutor {
 
             is AutomationCommand.ResetApp -> {
                 if (command.resetAll) {
+                    val blocks = RouteConfigProvider.getInternetBlockedRuleKeys(appCtx)
+                    val hadRules = blocks.isNotEmpty() || RouteConfigProvider.getAllRules(appCtx).isNotEmpty() ||
+                        RouteConfigProvider.getIpv6DisabledRuleKeys(appCtx).isNotEmpty()
                     RouteConfigProvider.clearAllRules(appCtx)
-                    RouteConfigProvider.setInternetBlocked(appCtx, RouteConfigProvider.getInternetBlockedRuleKeys(appCtx), false)
+                    RouteConfigProvider.setInternetBlocked(appCtx, blocks, false)
                     RouteConfigProvider.setIpv6DisabledRuleKeys(appCtx, emptySet())
+                    AutomationEvents.rules.notifyChanged(hadRules)
                     val synced = SuHelper.syncAllRouteRules(appCtx)
                     TileRefreshHelper.requestRoutingTileUpdate(appCtx)
-                    AutomationEvents.notifyChanged()
                     AutomationExecutionResult(
                         synced,
                         if (synced) "ok" else "sync_failed",
@@ -554,8 +552,8 @@ object AutomationCommandExecutor {
                     RouteConfigProvider.setTargetChannel(appCtx, RuleTarget(ruleKey, uid), CHANNEL_DEFAULT)
                     RouteConfigProvider.setInternetBlocked(appCtx, listOf(ruleKey), false)
                     RouteConfigProvider.setIpv6Disabled(appCtx, ruleKey, false)
+                    AutomationEvents.rules.notifyChanged(hadRule || hadIpv6)
                     val synced = SuHelper.syncAllRouteRules(appCtx)
-                    AutomationEvents.notifyChanged()
                     val data = JSONObject().apply {
                         put("ruleKey", ruleKey)
                         put("target", CHANNEL_DEFAULT)
@@ -624,9 +622,10 @@ object AutomationCommandExecutor {
         if (!RouteRuleBuilder.isValidUid(uid)) {
             return AutomationExecutionResult(false, "app_not_found", "App not found: $ruleKey")
         }
+        val previous = ruleKey in RouteConfigProvider.getInternetBlockedRuleKeys(context)
         RouteConfigProvider.setInternetBlocked(context, listOf(ruleKey), blocked)
+        AutomationEvents.rules.notifyChanged(previous != blocked)
         val synced = SuHelper.syncAllRouteRules(context)
-        AutomationEvents.notifyChanged()
         val caps = if (synced && blocked) SuHelper.probeIpv6Capabilities() else null
         val partial = caps != null && (!caps.probed || !caps.ip6Rule)
         return AutomationExecutionResult(

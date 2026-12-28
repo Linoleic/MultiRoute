@@ -38,7 +38,9 @@ import com.multiroute.automation.ParseCommandResult
 import com.multiroute.automation.parseAutomationCommand
 import com.multiroute.ui.common.ExpressiveSegmentedRow
 import com.multiroute.ui.common.SegmentedSwitchItem
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -89,8 +91,8 @@ internal fun AutomationControlPanel(uiState: MainUiState) {
     var pendingMutatingCommand by remember { mutableStateOf<AutomationCommand?>(null) }
 
     LaunchedEffect(Unit) {
-        AutomationEvents.mutations.collect {
-            auditEntries = AutomationConfigStore.loadAuditEntries(context)
+        AutomationEvents.audit.changes.collect {
+            auditEntries = withContext(Dispatchers.IO) { AutomationConfigStore.loadAuditEntries(context) }
         }
     }
 
