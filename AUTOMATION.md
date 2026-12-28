@@ -40,7 +40,7 @@ MultiRoute exposes a local, opt-in automation API so tools such as **Tasker**, *
 | `message` | `String` | Human-readable summary |
 | `data` | `String` (optional) | JSON payload for query, probe, and reset commands |
 
-### B. BroadcastReceiver (Fire-and-Forget — Tasker / MacroDroid / Automate)
+### B. BroadcastReceiver (Tasker / MacroDroid / Automate)
 
 - **Action**: `io.github.linoleic.multiroute.ACTION_AUTOMATION`
 - **Package**: `io.github.linoleic.multiroute`
@@ -49,6 +49,8 @@ MultiRoute exposes a local, opt-in automation API so tools such as **Tasker**, *
   - `cmd` (`String`): command name
   - `token` (`String`): API token from **Tools → Automation Control**
 - **Optional extras**: command parameters as `String` (booleans accept `true/false`, `1/0`, `on/off`, `yes/no`, case-insensitive).
+
+Use an explicit ordered broadcast to receive the JSON response in `resultData`. The result code is `Activity.RESULT_OK` on success and `Activity.RESULT_CANCELED` on failure. Ordinary broadcasts have no reply.
 
 ---
 

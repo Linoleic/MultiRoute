@@ -151,6 +151,7 @@ android {
         // friends) do not exist below it, so installing on an older release could only ever fail.
         minSdk = 30
         targetSdk = 36
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         versionCode = appVersionCode
         versionName = appVersionName
         // Baked into BuildConfig so the hook code can publish the identity of the code that is actually

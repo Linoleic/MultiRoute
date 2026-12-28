@@ -40,7 +40,7 @@ MultiRoute 提供默认关闭、本地鉴权的自动化控制接口，供 **Tas
 | `message` | `String` | 可读摘要信息 |
 | `data` | `String`（可选） | 查询、探测与重置命令返回的 JSON 字符串 |
 
-### B. BroadcastReceiver（异步发送 — Tasker / MacroDroid / Automate）
+### B. BroadcastReceiver（Tasker / MacroDroid / Automate）
 
 - **Action**：`io.github.linoleic.multiroute.ACTION_AUTOMATION`
 - **Package**：`io.github.linoleic.multiroute`
@@ -49,6 +49,8 @@ MultiRoute 提供默认关闭、本地鉴权的自动化控制接口，供 **Tas
   - `cmd`（`String`）：命令名称
   - `token`（`String`）：在 **工具 → 自动化控制** 中获取的 API Token
 - **可选 Extra**：各命令参数（布尔值不区分大小写，支持 `true/false`、`1/0`、`on/off`、`yes/no`）。
+
+需要回执时，请向上述组件发送有序广播。成功返回 `Activity.RESULT_OK`，失败返回 `Activity.RESULT_CANCELED`，可从 `resultData` 读取 JSON 结果。普通广播不返回结果。
 
 ---
 

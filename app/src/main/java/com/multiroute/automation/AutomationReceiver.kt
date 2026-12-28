@@ -17,6 +17,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 class AutomationReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != AutomationProtocol.ACTION_AUTOMATION) return
+        // goAsync() moves the pending result out of the receiver, clearing its ordered hint.
+        val ordered = isOrderedBroadcast
         val appCtx = context.applicationContext
         val extras = intent.extras
         val commandName = extras?.getString(AutomationProtocol.EXTRA_COMMAND)
@@ -33,7 +35,7 @@ class AutomationReceiver : BroadcastReceiver() {
             val res = AutomationExecutionResult(false, auth.code, auth.message)
             AutomationConfigStore.recordAudit(appCtx, AutomationSource.BROADCAST, commandName.orEmpty(), res.message, false, res.code)
             AutomationEvents.notifyChanged()
-            if (isOrderedBroadcast) {
+            if (ordered) {
                 resultCode = Activity.RESULT_CANCELED
                 resultData = res.toJsonString()
             }
@@ -55,7 +57,7 @@ class AutomationReceiver : BroadcastReceiver() {
             val res = AutomationExecutionResult(false, parsed.code, parsed.message)
             AutomationConfigStore.recordAudit(appCtx, AutomationSource.BROADCAST, commandName.orEmpty(), res.message, false, res.code)
             AutomationEvents.notifyChanged()
-            if (isOrderedBroadcast) {
+            if (ordered) {
                 resultCode = Activity.RESULT_CANCELED
                 resultData = res.toJsonString()
             }
@@ -64,7 +66,6 @@ class AutomationReceiver : BroadcastReceiver() {
 
         val command = (parsed as ParseCommandResult.Valid).command
         val pendingResult = goAsync()
-        val ordered = isOrderedBroadcast
         receiverScope.launch {
             try {
                 val result = withTimeoutOrNull(10_000L) {
