@@ -68,9 +68,8 @@ internal fun AutomationControlPanel(uiState: MainUiState) {
     var pauseValue by remember { mutableStateOf("toggle") }
     var scenarioMode by remember { mutableStateOf("manual") }
     var scenarioAction by remember { mutableStateOf("replace") }
-    var scenarioName by remember(uiState.scenario.scenarioProfiles) {
-        mutableStateOf(uiState.scenario.scenarioProfiles.firstOrNull()?.name.orEmpty())
-    }
+    var scenarioProfileId by remember { mutableStateOf(uiState.scenario.scenarioProfiles.firstOrNull()?.id) }
+    var scenarioName by remember { mutableStateOf("") }
     var targetPkg by remember { mutableStateOf("com.example.app") }
     var routeTarget by remember { mutableStateOf("default") }
     var internetBlocked by remember { mutableStateOf(true) }
@@ -105,16 +104,38 @@ internal fun AutomationControlPanel(uiState: MainUiState) {
     val onlineChannels = remember(uiState.channels) {
         uiState.channels.filterNot { it.isHotspot }
     }
-    val isVpnUpstreamSelected = remember(hotspotUpstream, onlineChannels) {
-        hotspotUpstream.startsWith("vpn:") || onlineChannels.any { it.isVpn && (it.id == hotspotUpstream || it.interfaceName == hotspotUpstream) }
+    val hotspotUpstreamOptions = remember(onlineChannels, uiState.supportsCellularData) {
+        buildAutomationHotspotUpstreamOptions(onlineChannels, uiState.supportsCellularData)
+    }
+    val selectedHotspotTarget = resolveAutomationHotspotTarget(hotspotUpstream, hotspotUpstreamOptions)
+    val selectedScenarioProfile = resolveAutomationScenarioProfile(
+        scenarioProfileId,
+        uiState.scenario.scenarioProfiles
+    )
+    LaunchedEffect(selectedHotspotTarget) {
+        if (hotspotUpstream != selectedHotspotTarget) hotspotUpstream = selectedHotspotTarget
+    }
+    LaunchedEffect(uiState.scenario.scenarioProfiles, scenarioProfileId) {
+        val resolved = resolveAutomationScenarioProfile(scenarioProfileId, uiState.scenario.scenarioProfiles)
+        if (resolved?.id != scenarioProfileId) {
+            scenarioProfileId = resolved?.id
+            scenarioName = ""
+        }
+    }
+    val isVpnUpstreamSelected = remember(selectedHotspotTarget, onlineChannels) {
+        onlineChannels.any {
+            it.isHotspotVpnUpstream() &&
+                (it.id.equals(selectedHotspotTarget, true) || it.interfaceName.equals(selectedHotspotTarget, true))
+        }
     }
 
+    val customScenarioName = if (uiState.scenario.scenarioProfiles.isEmpty()) scenarioName else ""
     val params = remember(
         selectedCmd,
         pauseValue,
         scenarioMode,
         scenarioAction,
-        scenarioName,
+        customScenarioName,
         targetPkg,
         routeTarget,
         internetBlocked,
@@ -123,7 +144,8 @@ internal fun AutomationControlPanel(uiState: MainUiState) {
         adbMode,
         adbPort,
         tetherType,
-        hotspotUpstream,
+        selectedHotspotTarget,
+        selectedScenarioProfile,
         hotspotKillSwitch,
         listRulesFilterApp,
         listRulesEffective,
@@ -135,13 +157,9 @@ internal fun AutomationControlPanel(uiState: MainUiState) {
                 if (pauseValue == "toggle") mapOf(AutomationProtocol.KEY_TOGGLE to "true")
                 else mapOf(AutomationProtocol.KEY_PAUSED to pauseValue)
             }
-            AutomationProtocol.CMD_SET_SCENARIO -> buildMap {
-                put(AutomationProtocol.KEY_MODE, scenarioMode)
-                if (scenarioMode == "manual") {
-                    if (scenarioName.isNotBlank()) put(AutomationProtocol.KEY_NAME, scenarioName.trim())
-                    if (scenarioAction != "replace") put(AutomationProtocol.KEY_ACTION, scenarioAction)
-                }
-            }
+            AutomationProtocol.CMD_SET_SCENARIO -> automationScenarioParams(
+                scenarioMode, scenarioAction, selectedScenarioProfile, customScenarioName
+            )
             AutomationProtocol.CMD_SET_APP_ROUTE -> mapOf(
                 AutomationProtocol.KEY_PACKAGE to targetPkg.trim(),
                 AutomationProtocol.KEY_TARGET to routeTarget
@@ -164,7 +182,7 @@ internal fun AutomationControlPanel(uiState: MainUiState) {
                 AutomationProtocol.KEY_TYPE to tetherType
             )
             AutomationProtocol.CMD_SET_HOTSPOT_UPSTREAM -> buildMap {
-                put(AutomationProtocol.KEY_TARGET, hotspotUpstream)
+                put(AutomationProtocol.KEY_TARGET, selectedHotspotTarget)
                 if (isVpnUpstreamSelected && hotspotKillSwitch.isNotEmpty()) {
                     put(AutomationProtocol.KEY_VPN_KILL_SWITCH, hotspotKillSwitch)
                 }
@@ -463,9 +481,11 @@ internal fun AutomationControlPanel(uiState: MainUiState) {
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     uiState.scenario.scenarioProfiles.forEach { profile ->
                                         FilterChip(
-                                            selected = scenarioName == profile.name,
-                                            onClick = { scenarioName = profile.name },
-                                            label = { Text(profile.name) }
+                                            selected = scenarioProfileId == profile.id,
+                                            onClick = { scenarioProfileId = profile.id },
+                                            label = {
+                                                Text(automationScenarioOptionLabel(profile, uiState.scenario.scenarioProfiles))
+                                            }
                                         )
                                     }
                                 }
@@ -618,21 +638,18 @@ internal fun AutomationControlPanel(uiState: MainUiState) {
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            FilterChip(
-                                selected = hotspotUpstream == "default",
-                                onClick = { hotspotUpstream = "default" },
-                                label = { Text(stringResource(R.string.automation_opt_policy_default)) }
-                            )
-                            FilterChip(
-                                selected = hotspotUpstream == "cellular",
-                                onClick = { hotspotUpstream = "cellular" },
-                                label = { Text(stringResource(R.string.automation_opt_upstream_cellular)) }
-                            )
-                            onlineChannels.forEach { ch ->
-                                val label = if (ch.isVpn) "VPN · ${ch.vpnAppLabel ?: ch.interfaceName}" else ch.shortName
+                            hotspotUpstreamOptions.forEach { option ->
+                                val ch = option.channel
+                                val label = when {
+                                    option.target == "default" -> stringResource(R.string.automation_opt_policy_default)
+                                    option.target == "cellular" && ch == null -> stringResource(R.string.automation_opt_upstream_cellular)
+                                    ch?.isHotspotVpnUpstream() == true -> "VPN · ${ch.vpnAppLabel ?: ch.interfaceName}"
+                                    ch != null -> ch.shortName
+                                    else -> option.target
+                                }
                                 FilterChip(
-                                    selected = hotspotUpstream == ch.id,
-                                    onClick = { hotspotUpstream = ch.id },
+                                    selected = selectedHotspotTarget.equals(option.target, ignoreCase = true),
+                                    onClick = { hotspotUpstream = option.target },
                                     label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                                 )
                             }
