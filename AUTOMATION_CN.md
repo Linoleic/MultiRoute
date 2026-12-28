@@ -179,10 +179,13 @@ MultiRoute 提供默认关闭、本地鉴权的自动化控制接口，供 **Tas
 
 列出全部场景方案、VPN 条件与过滤范围、是否命中当前网络状态，以及当前是否生效。
 
+全局暂停时，`activeScenarios` 为空，所有方案的 `isActive` 均为 `false`。条件匹配结果和手动选择仍会保留。
+
 - **参数**：无
 - **`data` JSON**：
   ```json
   {
+    "routingPaused": false,
     "mode": "auto",
     "manualScenarioIds": [],
     "count": 1,

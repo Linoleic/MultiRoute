@@ -19,6 +19,31 @@ import org.junit.Test
  */
 class ScenarioEngineTest {
     @Test
+    fun pauseSuspendsAutomaticAndManualActivationWithoutLosingSelection() {
+        val auto = ScenarioProfile("a", "Auto", trigger = ScenarioTrigger.Always)
+        val manual = ScenarioProfile("m", "Manual", trigger = ScenarioTrigger.Manual)
+        val profiles = listOf(auto, manual)
+        val observation = ScenarioObservation()
+        val manualIds = setOf(manual.id)
+        for ((mode, expected) in listOf(
+            ScenarioEngine.SelectionMode.AUTOMATIC to listOf(auto),
+            ScenarioEngine.SelectionMode.MANUAL to listOf(manual),
+            ScenarioEngine.SelectionMode.DISABLED to emptyList()
+        )) {
+            for (paused in listOf(false, true, false)) {
+                val active = ScenarioEngine.selectProfiles(profiles, observation, mode, manualIds, paused)
+                val resolution = ScenarioEngine.resolve(
+                    emptyMap(), profiles, observation, mode = mode, manualIds = manualIds, routingPaused = paused
+                )
+                assertEquals(if (paused) emptyList() else expected, active)
+                assertEquals(resolution.activeNames, active.map { it.name })
+                assertTrue(ScenarioEngine.matches(auto, observation))
+                assertFalse(ScenarioEngine.matches(manual, observation))
+            }
+        }
+    }
+
+    @Test
     fun independentBlocksSurvivePauseAndOverridesWithoutMutatingRoutes() {
         val base = mapOf(10001 to "wlan0", 10002 to "wlan1")
         val plan = ScenarioProfile(

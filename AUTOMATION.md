@@ -179,10 +179,13 @@ Returns configured base rules, optional effective targets (after active scenario
 
 Lists all scenario profiles, their VPN filter settings, whether each matches the current observation, and whether each is currently active.
 
+While routing is paused, `activeScenarios` is empty and every `isActive` is false. Trigger matches and manual selections are retained.
+
 - **Parameters**: none
 - **`data` JSON**:
   ```json
   {
+    "routingPaused": false,
     "mode": "auto",
     "manualScenarioIds": [],
     "count": 1,

@@ -145,8 +145,11 @@ object ScenarioEngine {
         profiles: List<ScenarioProfile>,
         observation: ScenarioObservation,
         mode: SelectionMode,
-        manualIds: Set<String> = emptySet()
+        manualIds: Set<String> = emptySet(),
+        routingPaused: Boolean = false
     ): List<ScenarioProfile> {
+        // Pausing suspends activation without changing trigger matches or the manual selection.
+        if (routingPaused) return emptyList()
         val candidates = when (mode) {
             SelectionMode.DISABLED -> emptyList()
             SelectionMode.MANUAL -> profiles.filter { it.enabled && it.id in manualIds }

@@ -233,13 +233,7 @@ object AutomationCommandExecutor {
                 val manualIds = ScenarioStore.getManualIds(appCtx)
                 val paused = ScenarioStore.isRoutingPaused(appCtx)
                 val obs = ScenarioObservation.fromChannels(channels)
-                val evaluation = ScenarioEngine.resolve(
-                    base = emptyMap(),
-                    profiles = profiles,
-                    observation = obs,
-                    mode = mode,
-                    manualIds = manualIds
-                )
+                val active = ScenarioEngine.selectProfiles(profiles, obs, mode, manualIds, routingPaused = paused)
                 val hotspotSettings = HotspotPolicyStore.loadSettings(appCtx)
                 val hotspotStatus = DualWifiManager.status.value
                 val data = JSONObject().apply {
@@ -253,7 +247,7 @@ object AutomationCommandExecutor {
                         }
                     )
                     put("manualScenarioIds", JSONArray(manualIds.sorted()))
-                    put("activeScenarios", JSONArray(evaluation.activeNames))
+                    put("activeScenarios", JSONArray(active.map { it.name }))
                     put("blockedAppsCount", RouteConfigProvider.getInternetBlockedRuleKeys(appCtx).size)
                     put("configuredAppsCount", RouteConfigProvider.getAllRules(appCtx).size)
                     put("onlineChannels", JSONArray(channels.filterNot { it.isHotspot }.map { it.interfaceName }))
@@ -390,7 +384,9 @@ object AutomationCommandExecutor {
                 val manualIds = ScenarioStore.getManualIds(appCtx)
                 val channels = runCatching { NetworkUtils.getActiveChannels(appCtx) }.getOrDefault(emptyList())
                 val obs = ScenarioObservation.fromChannels(channels)
-                val activeIds = ScenarioEngine.selectProfiles(profiles, obs, mode, manualIds).map { it.id }.toSet()
+                val paused = ScenarioStore.isRoutingPaused(appCtx)
+                val activeIds = ScenarioEngine.selectProfiles(profiles, obs, mode, manualIds, routingPaused = paused)
+                    .mapTo(mutableSetOf()) { it.id }
 
                 val arr = JSONArray()
                 profiles.forEach { profile ->
@@ -421,6 +417,7 @@ object AutomationCommandExecutor {
                     })
                 }
                 val data = JSONObject().apply {
+                    put("routingPaused", paused)
                     put("mode", when (mode) {
                         ScenarioEngine.SelectionMode.MANUAL -> ScenarioStore.MODE_MANUAL
                         ScenarioEngine.SelectionMode.DISABLED -> ScenarioStore.MODE_DISABLED
