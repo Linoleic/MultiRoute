@@ -272,7 +272,8 @@ internal object HotspotPolicyReconciler {
     suspend fun reconcileFromBackground(
         context: Context,
         force: Boolean = false,
-        routeChannels: List<NetworkChannel>? = null
+        routeChannels: List<NetworkChannel>? = null,
+        clearingVpnShare: Boolean = false
     ): Boolean {
         val appContext = context.applicationContext
         val policies = HotspotPolicyStore.loadPolicies(appContext)
@@ -284,7 +285,7 @@ internal object HotspotPolicyReconciler {
         val hasConfiguredPolicies = settings.hasActivePolicy() || hasVpnCidrHotspot || policies.values.any {
             it.blocked || (it.routeTarget.isNotBlank() && it.routeTarget != "default")
         }
-        if (!hasConfiguredPolicies && lastAppliedSignature == null && lastStatsSignature == null) {
+        if (!clearingVpnShare && !hasConfiguredPolicies && lastAppliedSignature == null && lastStatsSignature == null) {
             return true
         }
 
@@ -303,6 +304,9 @@ internal object HotspotPolicyReconciler {
                 }.getOrDefault(emptyList())
 
                 val tetherLines = sectionLines(baseLines, MARKER_TETHER_START, MARKER_ADDR_START)
+                if (tetherLines.none { it.isNotBlank() } || MARKER_LEASES_START !in baseLines) {
+                    return@withContext false
+                }
                 val addrLines = sectionLines(baseLines, MARKER_ADDR_START, MARKER_LEASES_START)
                 val leaseLines = sectionLines(
                     baseLines,

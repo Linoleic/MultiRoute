@@ -801,11 +801,13 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun selectHotspotPhysicalUpstream(target: String) {
-        if (hotspotController.state.value.settings.vpnShareTarget.isNotBlank()) {
-            hotspotController.setVpnShareTarget("")
-        }
+        val previousVpn = hotspotController.state.value.settings.vpnShareTarget
         viewModelScope.launch {
-            DualWifiManager.setHotspotUpstream(target)
+            if (DualWifiManager.setHotspotUpstream(target) && previousVpn.isNotBlank() &&
+                hotspotController.state.value.settings.vpnShareTarget == previousVpn
+            ) {
+                hotspotController.setVpnShareTarget("")
+            }
         }
     }
 

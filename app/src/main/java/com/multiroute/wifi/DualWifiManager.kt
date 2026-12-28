@@ -557,29 +557,34 @@ object DualWifiManager {
     }
 
     /** Serializes root commands off the main thread; obsolete requests cannot publish stale state. */
-    suspend fun setHotspotUpstream(target: String) {
+    suspend fun setHotspotUpstream(target: String): Boolean {
         val requestId = hotspotRequestId.incrementAndGet()
-        withContext(Dispatchers.IO) {
+        return withContext(Dispatchers.IO) {
             hotspotMutex.withLock {
-                if (requestId != hotspotRequestId.get()) return@withLock
-                _status.update { it.copy(isHotspotSwitching = true, hotspotUpdateFailed = false) }
-                try {
-                    val success = SuHelper.setHotspotUpstream(target)
-                    val actualTarget = SuHelper.getHotspotUpstream()
-                    val active = SuHelper.getHotspotActiveUpstream()
-                    val hookState = SuHelper.getHotspotHookStatus()
-                    if (requestId == hotspotRequestId.get()) {
-                        _status.update { it.copy(
-                            hotspotUpstreamTarget = actualTarget,
-                            hotspotUpstreamActive = active,
-                            hotspotHookState = hookState,
-                            hotspotUpdateFailed = !success
-                        ) }
-                    }
-                } finally {
-                    _status.update { it.copy(isHotspotSwitching = false) }
-                }
+                if (requestId != hotspotRequestId.get()) return@withLock false
+                writeHotspotUpstreamLocked(target) && requestId == hotspotRequestId.get()
             }
+        }
+    }
+
+    /** Caller holds the preference lock across physical and VPN sharing changes. */
+    internal fun writeHotspotUpstreamLocked(target: String): Boolean {
+        _status.update { it.copy(isHotspotSwitching = true, hotspotUpdateFailed = false) }
+        try {
+            val written = SuHelper.setHotspotUpstream(target)
+            val actualTarget = SuHelper.readHotspotUpstream()
+            val success = written && actualTarget == HotspotUpstreamPolicy.normalize(target)
+            val active = SuHelper.getHotspotActiveUpstream()
+            val hookState = SuHelper.getHotspotHookStatus()
+            _status.update { it.copy(
+                hotspotUpstreamTarget = actualTarget ?: it.hotspotUpstreamTarget,
+                hotspotUpstreamActive = active,
+                hotspotHookState = hookState,
+                hotspotUpdateFailed = !success
+            ) }
+            return success
+        } finally {
+            _status.update { it.copy(isHotspotSwitching = false) }
         }
     }
 

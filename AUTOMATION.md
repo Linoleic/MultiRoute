@@ -83,6 +83,8 @@ Use an explicit ordered broadcast to receive the JSON response in `resultData`. 
 
 `set_app_route` with any non-block target changes the route and preserves the current independent block state. Previously, `set_app_route target=default` also cleared the block; it no longer does. Use `set_app_block` with `blocked=false` to clear the block.
 
+`set_hotspot` requires both a bridge acknowledgement and confirmation of the requested tethering state. For `set_hotspot_upstream`, `hotspot_upstream_failed` means the physical write was not confirmed and VPN sharing settings were left unchanged. `hotspot_settings_failed` indicates a VPN settings save failure. `hotspot_policy_failed` means the target was saved but policy application failed.
+
 ### `get_status` Response (`data` JSON)
 
 `hotspotActive` reports the Wi-Fi hotspot state at query time. `hotspotUpstream` reports the saved physical target, which may differ from the current route. Either field is `null` if its source is unavailable.

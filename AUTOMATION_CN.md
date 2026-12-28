@@ -83,6 +83,8 @@ MultiRoute 提供默认关闭、本地鉴权的自动化控制接口，供 **Tas
 
 `set_app_route` 使用非 `block` 目标时只修改分流目标，并保留当前独立禁网状态。旧行为中 `set_app_route target=default` 会同时解除禁网，现在不会。使用 `set_app_block` 的 `blocked=false` 解除禁网。
 
+`set_hotspot` 需要桥接回执和系统共享状态双重确认。`set_hotspot_upstream` 返回 `hotspot_upstream_failed` 表示物理上游写入未确认，VPN 共享设置保持不变。`hotspot_settings_failed` 表示 VPN 共享设置保存失败。`hotspot_policy_failed` 表示目标已保存，但策略应用失败。
+
 ### `get_status` 返回示例（`data` JSON）
 
 `hotspotActive` 表示查询时的 Wi-Fi 热点状态。`hotspotUpstream` 表示保存的物理上游目标，可能与实际出口不同。无法读取时，对应字段为 `null`。

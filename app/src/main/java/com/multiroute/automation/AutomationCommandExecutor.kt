@@ -169,7 +169,6 @@ object AutomationCommandExecutor {
 
             is AutomationCommand.SetHotspot -> {
                 val result = HotspotController.setTetheringEnabledHeadless(appCtx, command.type, command.enabled)
-                DualWifiManager.refreshConnectionState(appCtx)
                 AutomationEvents.notifyChanged()
                 result.fold(
                     onSuccess = {
@@ -195,35 +194,24 @@ object AutomationCommandExecutor {
                 val matchedVpn = channels.firstOrNull {
                     it.isVpn && (it.id == target || it.interfaceName == target)
                 }
-                if (VpnTargets.isVpn(target) || matchedVpn != null) {
-                    val vpnTarget = matchedVpn?.id ?: target
-                    val current = HotspotPolicyStore.loadSettings(appCtx)
-                    HotspotPolicyStore.saveSettings(
-                        appCtx,
-                        current.copy(
-                            vpnShareTarget = vpnTarget,
-                            vpnKillSwitchEnabled = command.vpnKillSwitch ?: current.vpnKillSwitchEnabled
-                        )
-                    )
-                    HotspotPolicyReconciler.reconcileFromBackground(appCtx, force = true, routeChannels = channels)
-                    AutomationEvents.notifyChanged()
-                    AutomationExecutionResult(true, "ok", "Hotspot VPN share -> $vpnTarget")
-                } else {
-                    val current = HotspotPolicyStore.loadSettings(appCtx)
-                    if (current.vpnShareTarget.isNotEmpty() || command.vpnKillSwitch != null) {
-                        HotspotPolicyStore.saveSettings(
-                            appCtx,
-                            current.copy(
-                                vpnShareTarget = "",
-                                vpnKillSwitchEnabled = command.vpnKillSwitch ?: current.vpnKillSwitchEnabled
+                val vpnTarget = matchedVpn?.id ?: target.takeIf { VpnTargets.isVpn(it) }
+                val result = DualWifiManager.withHotspotPreferenceLock {
+                    applyHotspotUpstream(
+                        current = HotspotPolicyStore.loadSettings(appCtx),
+                        target = target,
+                        vpnTarget = vpnTarget,
+                        killSwitch = command.vpnKillSwitch,
+                        writePhysical = DualWifiManager::writeHotspotUpstreamLocked,
+                        save = { HotspotPolicyStore.commitSettings(appCtx, it) },
+                        reconcile = { clearing ->
+                            HotspotPolicyReconciler.reconcileFromBackground(
+                                appCtx, force = true, routeChannels = channels, clearingVpnShare = clearing
                             )
-                        )
-                    }
-                    DualWifiManager.setHotspotUpstream(target)
-                    HotspotPolicyReconciler.reconcileFromBackground(appCtx, force = true, routeChannels = channels)
-                    AutomationEvents.notifyChanged()
-                    AutomationExecutionResult(true, "ok", "Hotspot upstream -> $target")
+                        }
+                    )
                 }
+                AutomationEvents.notifyChanged()
+                result
             }
 
             is AutomationCommand.GetStatus -> {

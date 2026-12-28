@@ -43,6 +43,10 @@ internal object HotspotPolicyStore {
         return parseSettingsJson(prefs.getString(KEY_SETTINGS_JSON, null))
     }
 
+    internal fun commitSettings(context: Context, settings: HotspotSettings): Boolean =
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit().putString(KEY_SETTINGS_JSON, encodeSettingsJson(settings)).commit()
+
     fun saveSettings(context: Context, settings: HotspotSettings) {
         val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
         prefs.edit().putString(KEY_SETTINGS_JSON, encodeSettingsJson(settings)).apply()

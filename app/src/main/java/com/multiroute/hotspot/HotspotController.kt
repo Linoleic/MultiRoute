@@ -48,7 +48,16 @@ internal class HotspotController(
         ): Result<Unit> = withContext(Dispatchers.IO) {
             val action = if (enabled) "start-tethering" else "stop-tethering"
             val result = runHotspotBridge(context.applicationContext, action, type.wireName, timeoutSeconds = 12)
-            result.map { Unit }
+            result.exceptionOrNull()?.let { return@withContext Result.failure(it) }
+            val deadline = SystemClock.elapsedRealtime() + 2_500
+            do {
+                val lines = SuHelper.executeShellWithOutput("/system/bin/dumpsys tethering", timeoutSeconds = 2)
+                if (HotspotClientParser.tetheringActive(lines, type) == enabled) {
+                    return@withContext Result.success(Unit)
+                }
+                delay(200)
+            } while (SystemClock.elapsedRealtime() < deadline)
+            Result.failure(IllegalStateException("tethering_state_unconfirmed"))
         }
 
         internal fun runHotspotBridge(
@@ -70,11 +79,7 @@ internal class HotspotController(
             }.getOrElse { t ->
                 return Result.failure(t)
             }
-            val errLine = lines.firstOrNull { it.trim().startsWith("ERR:") }
-            if (errLine != null) {
-                return Result.failure(IllegalStateException(errLine.trim().removePrefix("ERR:")))
-            }
-            return Result.success(lines)
+            return HotspotBridgeOutputParser.parse(args, lines)
         }
     }
 

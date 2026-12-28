@@ -35,6 +35,18 @@ internal object HotspotClientParser {
         return trimmed
     }
 
+    /** An unreadable dump or an unclassified active interface cannot confirm a stop. */
+    fun tetheringActive(lines: List<String>, type: TetherType): Boolean? {
+        val active = parseTetheredInterfaces(lines)
+        if (active.any { it.type == type }) return true
+        if (lines.none { it.trim().startsWith("Upstream wanted:") || it.trim() == "Tether state:" }) return null
+        val identified = active.map { it.iface }.toSet()
+        if (lines.mapNotNull { TETHERED_STATE_REGEX.find(it)?.groupValues?.get(1) }.any { it !in identified }) {
+            return null
+        }
+        return false
+    }
+
     fun parseTetheredInterfaces(
         dumpsysLines: Collection<String>,
         ipAddrLines: Collection<String> = emptyList()
