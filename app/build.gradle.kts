@@ -46,15 +46,30 @@ fun latestGitTag(fallback: String): String {
 fun versionNameFromTag(tag: String): String =
     tag.substringAfter('-', tag).let { if (it == tag) tag.removePrefix("v") else it }
 
-/**
- * Commit count of the upstream branch, falling back to the local HEAD and finally to 1 when git
- * metadata is unavailable (a source archive, for example).
- *
- * The higher of the two is used: a clone, CI and a fork at the upstream tip therefore agree, while a
- * commit that has not been pushed yet is already reflected locally instead of lagging one behind.
- */
-fun upstreamCommitCount(): Int {
-    val counts = listOf("origin/master", "HEAD").mapNotNull { ref ->
+/** Only tags pointing at HEAD pin the history. A nearby ancestor tag must not pin branch builds. */
+fun exactReleaseTag(): String? {
+    val tags = try {
+        providers.exec {
+            commandLine("git", "tag", "--points-at", "HEAD", "--list", "[0-9]*-[0-9]*")
+            isIgnoreExitValue = true
+        }.standardOutput.asText.get().lineSequence()
+            .filter { it.matches(Regex("""[0-9]+-[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?""")) }
+            .toList()
+    } catch (_: Exception) {
+        return null
+    }
+    if (tags.size < 2) return tags.singleOrNull()
+    val requested = providers.environmentVariable("GITHUB_REF").orNull
+        ?.takeIf { it.startsWith("refs/tags/") }?.removePrefix("refs/tags/")
+    return tags.firstOrNull { it == requested }
+        ?: latestGitTag("").takeIf { it in tags }
+        ?: error("Multiple release tags point at HEAD. Supply GITHUB_REF=refs/tags/<tag>.")
+}
+
+fun versionCommitCount(tagged: Boolean): Int {
+    // The manifest commit after a release must never change the APK on a rerun.
+    val refs = if (tagged) listOf("HEAD") else listOf("origin/master", "HEAD")
+    val counts = refs.mapNotNull { ref ->
         try {
             providers.exec {
                 commandLine("git", "rev-list", "--count", ref)
@@ -64,7 +79,7 @@ fun upstreamCommitCount(): Int {
             null
         }
     }
-    return counts.maxOrNull() ?: 1
+    return counts.maxOrNull() ?: if (tagged) error("Cannot count release history") else 1
 }
 
 fun isWorkTreeDirty(): Boolean = try {
@@ -77,8 +92,7 @@ fun isWorkTreeDirty(): Boolean = try {
 }
 
 /**
- * Version identity: the code is the larger available upstream/HEAD commit count plus a fixed offset,
- * and the name comes from the latest reachable tag.
+ * Release tags use their own history. Other builds use the larger upstream/HEAD count.
  *
  * - Taking the larger count keeps local commits reflected before a push. A fork with more commits
  *   can therefore have a different code from the upstream build.
@@ -92,11 +106,12 @@ fun isWorkTreeDirty(): Boolean = try {
  */
 val versionCodeOffset = 10000
 val fallbackVersionName = "1.0.0"
-val releaseVersionName = versionNameFromTag(latestGitTag(fallbackVersionName))
+val pinnedTag = exactReleaseTag()
+val releaseVersionName = versionNameFromTag(pinnedTag ?: latestGitTag(fallbackVersionName))
 val appVersionName = (findProperty("multiRouteVersionName") as String?)?.takeIf { it.isNotBlank() }
     ?: if (isWorkTreeDirty()) "$releaseVersionName-local" else releaseVersionName
 val appVersionCode = (findProperty("multiRouteVersionCode") as String?)?.toIntOrNull()
-    ?: (versionCodeOffset + upstreamCommitCount())
+    ?: (versionCodeOffset + versionCommitCount(pinnedTag != null))
 
 /**
  * Short source fingerprint of this build: `<git-sha>[-dirty]`.

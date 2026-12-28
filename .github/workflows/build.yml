@@ -96,21 +96,20 @@ jobs:
       - name: Assemble release APK
         run: ./gradlew --no-daemon assembleRelease
 
-      - name: Report version
+      - name: Check APK version and update manifest
+        # A stable tag may still contain the previous manifest. The release workflow
+        # updates the default branch only after publishing the APK.
         run: |
+          set -euo pipefail
           AAPT2=$(find "$ANDROID_HOME/build-tools" -name aapt2 | sort | tail -1)
-          LINE=$("$AAPT2" dump badging app/build/outputs/apk/release/app-release.apk | head -1)
-          VERSION=$(echo "$LINE" | grep -oE "versionCode='[0-9]+' versionName='[^']+'" | head -1)
-          echo "::notice title=Build version::$VERSION"
-
-      - name: Check update manifest
-        # The in-manager update check reads xposed_update.json, so it has to describe the released build.
-        # A commit that is ahead of the release is normal (the manifest describes the last release); a
-        # build *older* than the manifest, or any mismatch on a tag, would advertise something wrong.
-        run: |
-          AAPT2=$(find "$ANDROID_HOME/build-tools" -name aapt2 | sort | tail -1)
-          APK_CODE=$("$AAPT2" dump badging app/build/outputs/apk/release/app-release.apk | head -1 \
-            | grep -oE "versionCode='[0-9]+'" | tr -dc '0-9')
+          LINE=$("$AAPT2" dump badging app/build/outputs/apk/release/app-release.apk | sed -n '1p')
+          APK_CODE=$(echo "$LINE" | grep -oE "versionCode='[0-9]+'" | tr -dc '0-9')
+          APK_NAME=$(echo "$LINE" | grep -oE "versionName='[^']+'" | cut -d"'" -f2)
+          echo "::notice title=Build version::$APK_CODE-$APK_NAME"
+          if [ "${GITHUB_REF_TYPE:-}" = "tag" ] && [ "$GITHUB_REF_NAME" != "$APK_CODE-$APK_NAME" ]; then
+            echo "::error title=Tag mismatch::Expected $APK_CODE-$APK_NAME"
+            exit 1
+          fi
           MANIFEST_CODE=$(grep -oE '"versionCode": *[0-9]+' xposed_update.json | tr -dc '0-9')
           echo "build=$APK_CODE manifest=$MANIFEST_CODE"
           if [ "$APK_CODE" = "$MANIFEST_CODE" ]; then
@@ -119,13 +118,6 @@ jobs:
             echo "::notice title=Update manifest::this commit is past the published release; xposed_update.json still describes $MANIFEST_CODE"
           else
             echo "::error title=Update manifest::this build ($APK_CODE) is OLDER than xposed_update.json ($MANIFEST_CODE), which would advertise a build that does not exist"
-            exit 1
-          fi
-          if [ "${GITHUB_REF_TYPE:-}" = "tag" ] && [ "$APK_CODE" != "$MANIFEST_CODE" ]; then
-            case "${GITHUB_REF_NAME:-}" in
-              *-beta*|*-rc*|*-alpha*|*-preview*) exit 0 ;;
-            esac
-            echo "::error title=Update manifest::tag ${GITHUB_REF_NAME:-} is not the release xposed_update.json describes ($MANIFEST_CODE vs $APK_CODE)"
             exit 1
           fi
 

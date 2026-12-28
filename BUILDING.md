@@ -59,7 +59,7 @@ Signing is optional for local builds:
 [`app/build.gradle.kts`](app/build.gradle.kts) derives version fields from Git history:
 
 - **`versionName`**: Latest reachable git tag (`git describe --tags --abbrev=0`); appends `-local` when the working tree has uncommitted changes.
-- **`versionCode`**: `10000` plus the higher commit count between `origin/master` and `HEAD` (defaults to `1` without Git metadata).
+- **`versionCode`** uses `10000 + git rev-list --count HEAD` when a release tag points at the checked-out commit, including pre-releases. Later pushes to `master` do not change this value. Other builds add `10000` to the larger commit count of `origin/master` and `HEAD`, or to `1` without Git metadata.
 - **`HOOK_BUILD_ID` & `HOTSPOT_HOOK_BUILD_ID`**: Embedded Git short SHA (`-dirty` when modified) and hotspot hook digest in `BuildConfig` so the app can detect when `system_server` still executes an older build.
 
 Override `versionName` and `versionCode` for custom builds:
@@ -72,13 +72,13 @@ Override `versionName` and `versionCode` for custom builds:
 
 Official releases run in [`.github/workflows/release.yml`](.github/workflows/release.yml):
 
-1. Add one `## vX.Y.Z - YYYY-MM-DD` section to [`CHANGELOG.md`](CHANGELOG.md) with `**中文**` followed by `**English**` (both non-empty, not marked `Unreleased` / `待发布`), and update [`xposed_update.json`](xposed_update.json) to match `version`, `versionCode`, and `zipUrl`.
+1. Add one `## vX.Y.Z - YYYY-MM-DD` section to [`CHANGELOG.md`](CHANGELOG.md) with `**中文**` followed by `**English**`. Use a dated heading and include both language sections with non-empty release notes. Leave [`xposed_update.json`](xposed_update.json) unchanged.
 2. Run local script checks:
    ```bash
    python3 -m unittest discover -s .github/scripts -p 'test_*.py'
    python3 .github/scripts/release_notes.py X.Y.Z CHANGELOG.md /tmp/NOTES.md
    ```
 3. Push an annotated tag named **`<versionCode>-<versionName>`** (for example `10173-1.8.0`).
-4. The workflow builds and signs the APK, checks signing certificate parity, verifies APK size <= 20 MB and metadata parity across APK, tag, and `xposed_update.json`, publishes `MultiRoute-<VersionCode>-<VersionName>.apk` on GitHub Releases, and mirrors to `Xposed-Modules-Repo/io.github.linoleic.multiroute` when `LSPOSED_REPO_TOKEN` is set.
+4. The workflow signs the APK, verifies its certificate, size (up to 20 MB), version and tag, then publishes `MultiRoute-<versionCode>-<versionName>.apk` to GitHub Releases. Stable releases update `xposed_update.json` on the default branch automatically and mirror to `Xposed-Modules-Repo/io.github.linoleic.multiroute` when `LSPOSED_REPO_TOKEN` is configured.
 
 For an alpha, beta, RC, or preview tag, keep `xposed_update.json` on the current stable version. Use the full pre-release version in the changelog heading and tag. The workflow publishes it as a pre-release on the main GitHub repository.
