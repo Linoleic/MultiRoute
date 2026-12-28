@@ -138,6 +138,44 @@ class ConfigTransferTest {
     }
 
     @Test
+    fun legacyAppearanceReplacesBothColorPreferencesDuringMerge() {
+        val custom = 0xFF009688.toInt()
+        for ((previous, dynamic, expected) in listOf(
+            Triple(custom, true, 0),
+            Triple(0, false, com.multiroute.theme.DEFAULT_STATIC_SEED_ARGB)
+        )) {
+            val appearance = JSONObject().put("themeMode", "system").put("dynamicColor", dynamic)
+                .put("language", "").put("predictiveBack", true)
+            val parsed = ConfigTransfer.parse(document(3).put("appearance", appearance).toString())!!
+            val current = mutableMapOf<String, Any>(
+                RouteConfigProvider.KEY_THEME_KEY_COLOR to previous,
+                RouteConfigProvider.KEY_DYNAMIC_COLOR to (previous == 0),
+                RouteConfigProvider.KEY_THEME_PALETTE_STYLE to "Vibrant"
+            )
+            current.putAll(parsed.rulesSettings.getValue(ConfigTransfer.Section.APPEARANCE))
+            assertEquals(expected, current[RouteConfigProvider.KEY_THEME_KEY_COLOR])
+            assertEquals(dynamic, current[RouteConfigProvider.KEY_DYNAMIC_COLOR])
+            assertEquals("Vibrant", current[RouteConfigProvider.KEY_THEME_PALETTE_STYLE])
+        }
+    }
+
+    @Test
+    fun explicitSeedTakesPrecedenceAndMalformedColorIsRejected() {
+        val appearance = JSONObject().put("themeMode", "system").put("language", "")
+        for (seed in listOf(0, 0xFF009688.toInt())) {
+            appearance.put("keyColor", seed).put("dynamicColor", seed != 0)
+            val parsed = ConfigTransfer.parse(document(3).put("appearance", appearance).toString())!!
+            val settings = parsed.rulesSettings.getValue(ConfigTransfer.Section.APPEARANCE)
+            assertEquals(seed, settings[RouteConfigProvider.KEY_THEME_KEY_COLOR])
+            assertEquals(seed == 0, settings[RouteConfigProvider.KEY_DYNAMIC_COLOR])
+        }
+        for (invalid in listOf(JSONObject.NULL, "0", 1.5, Long.MAX_VALUE)) {
+            appearance.put("keyColor", invalid)
+            assertNull(ConfigTransfer.parse(document(3).put("appearance", appearance).toString()))
+        }
+    }
+
+    @Test
     fun partialAppearanceHasNoImplicitRoutingSections() {
         val parsed = ConfigTransfer.parse(document().put("appearance", JSONObject()
             .put("themeMode", "dark").put("dynamicColor", false).put("language", "en")).toString())!!

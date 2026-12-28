@@ -325,12 +325,16 @@ object ConfigTransfer {
                     } else if (rawMode == "amoled") {
                         put(RouteConfigProvider.KEY_THEME_AMOLED, true)
                     }
-                    put(RouteConfigProvider.KEY_DYNAMIC_COLOR, a.boolean("dynamicColor"))
-                    if (a.has("keyColor")) {
-                        val kc = a.get("keyColor")
-                        require(kc is Int)
-                        put(RouteConfigProvider.KEY_THEME_KEY_COLOR, kc)
+                    // Older backups have only the switch. Replace both keys on merge so a
+                    // previously selected seed cannot override the imported preference.
+                    val dynamic = a.boolean("dynamicColor")
+                    val keyColor = if (a.has("keyColor")) {
+                        a.get("keyColor") as? Int ?: error("keyColor must be an integer")
+                    } else {
+                        RouteConfigProvider.legacyThemeKeyColor(dynamic)
                     }
+                    put(RouteConfigProvider.KEY_THEME_KEY_COLOR, keyColor)
+                    put(RouteConfigProvider.KEY_DYNAMIC_COLOR, keyColor == 0)
                     if (a.has("paletteStyle")) {
                         val style = a.string("paletteStyle")
                         val validStyles = com.multiroute.theme.ThemePaletteStyle.entries.map { it.name }.toSet()

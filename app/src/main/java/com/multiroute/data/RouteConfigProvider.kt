@@ -494,12 +494,13 @@ class RouteConfigProvider : ContentProvider() {
             val sp = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
             return if (sp.contains(KEY_THEME_KEY_COLOR)) {
                 sp.getInt(KEY_THEME_KEY_COLOR, 0)
-            } else if (!isDynamicColor(context)) {
-                com.multiroute.theme.DEFAULT_STATIC_SEED_ARGB
             } else {
-                0
+                legacyThemeKeyColor(isDynamicColor(context))
             }
         }
+
+        internal fun legacyThemeKeyColor(dynamic: Boolean): Int =
+            if (dynamic) 0 else com.multiroute.theme.DEFAULT_STATIC_SEED_ARGB
 
         fun setThemeKeyColor(context: Context, argb: Int) {
             context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
