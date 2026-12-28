@@ -1650,7 +1650,7 @@
     <string name="vpn_cidr_override_clear">Clear</string>
     <string name="ipv6_disable_title">Disable IPv6 (Force IPv4)</string>
     <string name="ipv6_disable_desc">Force IPv4 only; avoids dual-stack timeouts or IPv4-only links</string>
-    <string name="ipv6_disable_covered_by_block">Already covered by Block internet (blocks all IPv4 / IPv6)</string>
+    <string name="ipv6_disable_covered_by_block">The IPv6 setting is kept while internet access is blocked</string>
     <string name="ipv6_disable_unsupported">Kernel does not support ip -6 rule; per-app IPv6 disable is unavailable</string>
     <string name="policy_section_title">Quick policies</string>
     <string name="policy_wifi_only">Wi-Fi only</string>
@@ -1661,7 +1661,7 @@
     <string name="policy_vpn_only_blocked_short">VPN only (blocked)</string>
     <string name="policy_vpn_only_short_desc">Block off VPN</string>
     <string name="policy_vpn_only_self_disabled">Unavailable for VPN app</string>
-    <string name="persistent_block_info">Blocks stay active across scenarios and pauses. Unblocking restores the current route.</string>
+    <string name="persistent_block_info">The block stays on across scenarios and pauses. Route changes take effect after unblocking.</string>
     <string name="policy_block_internet">Block internet</string>
     <string name="policy_block_internet_desc">Restrict outbound traffic. IPv6 blocking requires kernel support.</string>
     <string name="policy_block_internet_short_desc">Stays on when paused</string>

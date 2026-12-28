@@ -655,6 +655,9 @@ private fun RoutingListStatus(message: String, modifier: Modifier = Modifier) {
     )
 }
 
+internal val AppItem.cardTarget: String
+    get() = if (internetBlocked) CHANNEL_BLOCK else targetChannelId
+
 private data class ChannelAccentColors(
     val rowContainer: Color,
     val badgeContainer: Color,
@@ -662,9 +665,9 @@ private data class ChannelAccentColors(
 )
 
 @Composable
-private fun channelAccentColors(app: AppItem, current: NetworkChannel?): ChannelAccentColors {
+private fun channelAccentColors(target: String, current: NetworkChannel?): ChannelAccentColors {
     val base = MaterialTheme.colorScheme.surfaceContainerLow
-    if (app.targetChannelId == CHANNEL_DEFAULT) {
+    if (target == CHANNEL_DEFAULT) {
         return ChannelAccentColors(
             rowContainer = base,
             badgeContainer = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -672,17 +675,22 @@ private fun channelAccentColors(app: AppItem, current: NetworkChannel?): Channel
         )
     }
     val (tint, badgeContainer, badgeContent) = when {
+        target == CHANNEL_BLOCK -> Triple(
+            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+            MaterialTheme.colorScheme.errorContainer,
+            MaterialTheme.colorScheme.onErrorContainer
+        )
         current == null -> Triple(
             MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.36f),
             MaterialTheme.colorScheme.error,
             MaterialTheme.colorScheme.onError
         )
-        app.targetChannelId.startsWith("wlan") -> Triple(
+        target.startsWith("wlan") -> Triple(
             MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
             MaterialTheme.colorScheme.primary,
             MaterialTheme.colorScheme.onPrimary
         )
-        app.targetChannelId.startsWith("rmnet") || com.multiroute.cellular.CellularTargets.isSim(app.targetChannelId) -> Triple(
+        target.startsWith("rmnet") || com.multiroute.cellular.CellularTargets.isSim(target) -> Triple(
             MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.45f),
             MaterialTheme.colorScheme.tertiary,
             MaterialTheme.colorScheme.onTertiary
@@ -718,9 +726,10 @@ private fun AppItemRow(
     onLongClick: () -> Unit = {}
 ) {
     val shapes = ListItemDefaults.segmentedShapes(index = index, count = count)
-    val isCustom = app.targetChannelId != CHANNEL_DEFAULT
-    val current = channels.firstOrNull { it.id == app.targetChannelId || it.interfaceName == app.targetChannelId }
-    val accent = channelAccentColors(app, current)
+    val target = app.cardTarget
+    val isCustom = target != CHANNEL_DEFAULT
+    val current = channels.firstOrNull { it.id == target || it.interfaceName == target }
+    val accent = channelAccentColors(target, current)
     val animatedRowContainer by animateColorAsState(
         targetValue = accent.rowContainer,
         animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
@@ -803,7 +812,7 @@ private fun AppItemRow(
                         contentColor = MaterialTheme.colorScheme.onPrimary
                     )
                 }
-                if (app.ipv6Disabled) {
+                if (app.ipv6Disabled && !app.internetBlocked) {
                     Surface(
                         modifier = Modifier.padding(start = RoutingDimensions.textGap),
                         shape = CircleShape,
@@ -897,7 +906,7 @@ private fun AppChannelBadge(
 ) {
     val context = LocalContext.current
     AnimatedContent(
-        targetState = if (app.internetBlocked) CHANNEL_BLOCK else app.targetChannelId,
+        targetState = app.cardTarget,
         modifier = modifier,
         transitionSpec = { AppMotion.content() },
         label = "channelBadge"
