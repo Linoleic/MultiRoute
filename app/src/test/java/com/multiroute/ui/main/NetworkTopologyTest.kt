@@ -2,7 +2,10 @@ package com.multiroute.ui.main
 
 import com.multiroute.data.ProxyUpstreamProfile
 import com.multiroute.model.AppItem
+import com.multiroute.model.CHANNEL_BLOCK
 import com.multiroute.model.CHANNEL_DEFAULT
+import com.multiroute.model.CHANNEL_VPN_ONLY
+import com.multiroute.model.CHANNEL_WIFI_ONLY
 import com.multiroute.model.NetworkChannel
 import com.multiroute.model.ScenarioProfile
 import com.multiroute.model.ScenarioTrigger
@@ -1037,6 +1040,57 @@ class NetworkTopologyTest {
         assertEquals(1, blocked.appCount)
         assertEquals(setOf("rmnet_data9"), blocked.targets)
         assertEquals(blocked.id, graph.edgeFrom(graph.sources.single()).to)
+    }
+
+    @Test
+    fun scenarioPolicyEndpointsAgreeAcrossTopologyEditorAndEffectiveFilters() {
+        val tunnel = vpn.copy(id = "vpn:com.example.client", isDefault = true)
+        val channels = listOf(vpn.copy(id = "tun1", interfaceName = "tun1"), tunnel, wifi, cellular)
+        val apps = (1..4).map { app(it, cellular.id).copy(uid = 10000 + it) }
+        val targets = listOf(CHANNEL_VPN_ONLY, CHANNEL_WIFI_ONLY, CHANNEL_BLOCK, "wlan9")
+        val profile = ScenarioProfile("test", "Test", trigger = ScenarioTrigger.Always,
+            overrides = apps.mapIndexed { i, app -> app.ruleKey to targets[i] }.toMap())
+        val effective = resolveEffectiveAppTargets(apps, channels, ScenarioUiState(scenarioProfiles = listOf(profile)))
+        val groups = topology(channels, apps, effectiveTargets = effective)
+            .sources.filterIsInstance<TopologyNode.RoutedApps>().associateBy { it.target }
+        val endpoints = PolicyEndpoints(channels)
+        for ((index, channel) in listOf(tunnel, wifi).withIndex()) {
+            val target = effective.targetsByRuleKey.getValue(apps[index].ruleKey)
+            assertEquals(targets[index], target)
+            assertEquals(channel, groups.getValue(target).channel)
+            assertEquals(channel, resolveScenarioOverrideTarget(target, channels).onlineChannel)
+            assertTrue(endpoints.matches(target, channel.id, channel.interfaceName))
+            assertTrue(endpoints.matches(target, channel.interfaceName, null))
+            assertTrue(endpoints.matches(target, target, null))
+            assertFalse(endpoints.matches(target, cellular.id, cellular.interfaceName))
+            assertFalse(endpoints.matches(target, CHANNEL_BLOCK, null))
+        }
+        assertFalse(endpoints.matches(CHANNEL_VPN_ONLY, "tun1", null))
+        assertTrue(resolveScenarioOverrideTarget(CHANNEL_BLOCK, channels).isBlocked)
+        assertEquals(CHANNEL_BLOCK, effective.targetsByRuleKey[apps[2].ruleKey])
+        assertEquals(cellular.id, effective.targetsByRuleKey[apps[3].ruleKey])
+    }
+
+    @Test
+    fun unavailablePoliciesBlockButOfflineInterfacesStayOffline() {
+        val channels = listOf(wifi.copy(isHotspot = true), cellular)
+        val endpoints = PolicyEndpoints(channels)
+        for (target in listOf(CHANNEL_VPN_ONLY, CHANNEL_WIFI_ONLY, CHANNEL_BLOCK)) {
+            assertTrue(resolveScenarioOverrideTarget(target, channels).isBlocked)
+            assertTrue(endpoints.matches(target, CHANNEL_BLOCK, null))
+            assertFalse(endpoints.matches(target, cellular.id, cellular.interfaceName))
+        }
+        assertFalse(resolveScenarioOverrideTarget("wlan9", channels).isBlocked)
+        assertFalse(endpoints.matches("wlan9", CHANNEL_BLOCK, null))
+    }
+
+    @Test
+    fun vpnOwnerDoesNotAppearAsRoutedThroughItsOwnTunnel() {
+        val owner = app(1, CHANNEL_VPN_ONLY).copy(uid = vpn.vpnOwnerUid)
+        val channels = listOf(vpn, wifi)
+        val effective = resolveEffectiveAppTargets(listOf(owner), channels, ScenarioUiState())
+        assertEquals(CHANNEL_BLOCK, effective.targetsByRuleKey[owner.ruleKey])
+        assertTrue(resolveScenarioOverrideTarget(CHANNEL_VPN_ONLY, channels, owner).isBlocked)
     }
 
     private fun channel(iface: String) = NetworkChannel(iface, iface, "WLAN", iface, ipAddress = null)

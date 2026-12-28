@@ -426,7 +426,7 @@ fun ChannelsTab(
             ) { mode ->
                 when (mode) {
                     ChannelViewMode.TOPOLOGY -> {
-                    Column(Modifier.fillMaxSize()) {
+                    Column(Modifier.fillMaxSize().padding(bottom = com.multiroute.theme.LocalFloatingBottomBarInset.current)) {
                         val vpnUpstreams = buildMap {
                             uiState.channels.filter { it.isVpn }.forEach { vpn ->
                                 key(vpn.id, vpn.vpnOwnerUid) {
@@ -544,6 +544,9 @@ fun ChannelsTab(
                                 fadeOut(MaterialTheme.motionScheme.fastEffectsSpec())
                         ) {
                             val activeNode = selectedNode ?: lastSelectedNode ?: return@AnimatedVisibility
+                            fun hasRoutedApps(channel: NetworkChannel) = topology.sources.any {
+                                it is TopologyNode.RoutedApps && it.channel?.interfaceName == channel.interfaceName
+                            }
                             val shortcuts = when (activeNode) {
                                 is TopologyNode.Physical -> buildList {
                                     val channel = activeNode.channel
@@ -551,20 +554,24 @@ fun ChannelsTab(
                                     add(TopologyShortcut(R.string.topology_action_test, !uiState.isTesting && !uiState.isTestingSingleChannel) {
                                         viewModel.testSingleChannel(channel)
                                     })
-                                    if (topology.sources.filterIsInstance<TopologyNode.RoutedApps>().any { it.target == channel.id }) {
+                                    if (hasRoutedApps(channel)) {
                                         add(TopologyShortcut(R.string.topology_action_routed_apps) { viewModel.openTopologyApps(channel.id) })
                                     }
                                 }
-                                is TopologyNode.Vpn -> listOf(
-                                    TopologyShortcut(R.string.topology_action_vpn_upstream, vpnUpstreams[activeNode.channel.id]?.canEdit == true) {
-                                        vpnForPicker = activeNode.channel
-                                    },
-                                    TopologyShortcut(R.string.topology_action_test, !uiState.isTesting && !uiState.isTestingSingleChannel) {
-                                        viewModel.testSingleChannel(activeNode.channel)
-                                    },
-                                    TopologyShortcut(R.string.vpn_mgmt_title) { onOpenVpnManagement() },
-                                    TopologyShortcut(R.string.topology_action_details) { inspectChannel(activeNode.channel) }
-                                )
+                                is TopologyNode.Vpn -> buildList {
+                                    val channel = activeNode.channel
+                                    add(TopologyShortcut(R.string.topology_action_vpn_upstream, vpnUpstreams[channel.id]?.canEdit == true) {
+                                        vpnForPicker = channel
+                                    })
+                                    add(TopologyShortcut(R.string.topology_action_test, !uiState.isTesting && !uiState.isTestingSingleChannel) {
+                                        viewModel.testSingleChannel(channel)
+                                    })
+                                    add(TopologyShortcut(R.string.vpn_mgmt_title) { onOpenVpnManagement() })
+                                    add(TopologyShortcut(R.string.topology_action_details) { inspectChannel(channel) })
+                                    if (hasRoutedApps(channel)) {
+                                        add(TopologyShortcut(R.string.topology_action_routed_apps) { viewModel.openTopologyApps(channel.id) })
+                                    }
+                                }
                                 is TopologyNode.ProxyGateway -> buildList {
                                     add(TopologyShortcut(R.string.topology_action_open_gateway, onClick = onOpenProxyGateway))
                                     if (activeNode.draftAppCount > 0) {
@@ -591,7 +598,7 @@ fun ChannelsTab(
                                 is TopologyNode.Blocked -> listOf(
                                     TopologyShortcut(R.string.topology_action_blocked_apps) {
                                         val filterTarget = activeNode.targets.singleOrNull()
-                                            ?: if (com.multiroute.model.CHANNEL_BLOCK in activeNode.targets) {
+                                            ?: if (activeNode.targets.all { com.multiroute.model.PolicyTargets.isPolicyTarget(it) }) {
                                                 com.multiroute.model.CHANNEL_BLOCK
                                             } else {
                                                 "configured"

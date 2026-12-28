@@ -1654,6 +1654,7 @@
     <string name="ipv6_disable_covered_by_block">The IPv6 setting is kept while internet access is blocked</string>
     <string name="ipv6_disable_unsupported">Kernel does not support ip -6 rule; per-app IPv6 disable is unavailable</string>
     <string name="policy_section_title">Quick policies</string>
+    <string name="scenario_policy_endpoint">%1$s · %2$s</string>
     <string name="policy_wifi_only">Wi-Fi only</string>
     <string name="policy_wifi_only_blocked_short">Wi-Fi only (blocked)</string>
     <string name="policy_wifi_only_desc">Allow online Wi-Fi only; block when Wi-Fi is unavailable (never falls back to cellular)</string>

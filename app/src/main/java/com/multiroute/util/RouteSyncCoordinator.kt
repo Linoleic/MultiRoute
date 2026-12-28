@@ -471,13 +471,7 @@ internal class RouteSyncCoordinator(
                     if (uid > 0) uid to channelId else null
                 }.toMap()
             },
-            hasChannel = {
-                com.multiroute.model.PolicyTargets.isPolicyTarget(it) ||
-                    CellularTargets.isSim(it) ||
-                    VpnTargets.isVpn(it) ||
-                    knownChannels.isEmpty() ||
-                    it in knownChannels
-            }
+            hasChannel = { acceptsScenarioTarget(it, knownChannels) }
         )
 
         if (resolution.activeId != null) {
@@ -831,16 +825,10 @@ internal class RouteSyncCoordinator(
         // 2. Validate interface route tables
         val wifiInterfaces = runtimeChannels
             .filter { it.transportType == "WLAN" && !it.isHotspot }
-            .sortedWith(
-                compareByDescending<com.multiroute.model.NetworkChannel> { it.isDefault }
-                    .thenBy { it.interfaceName }
-            )
+            .sortedWith(policyChannelOrder)
             .map { it.interfaceName }
         val orderedVpnInterfaces = vpnChannels.values
-            .sortedWith(
-                compareByDescending<com.multiroute.model.NetworkChannel> { it.isDefault }
-                    .thenBy { it.interfaceName }
-            )
+            .sortedWith(policyChannelOrder)
             .map { it.interfaceName }
         val hasWifiOnlyTargets = rawEffectiveRules.values.any(com.multiroute.model.PolicyTargets::isWifiOnly)
         val hasVpnOnlyTargets = rawEffectiveRules.values.any(com.multiroute.model.PolicyTargets::isVpnOnly)

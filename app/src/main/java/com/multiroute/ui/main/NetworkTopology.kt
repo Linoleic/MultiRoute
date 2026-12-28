@@ -1,15 +1,16 @@
 package com.multiroute.ui.main
 
-import com.multiroute.cellular.CellularTargets
 import com.multiroute.model.AppItem
+import com.multiroute.model.CHANNEL_BLOCK
 import com.multiroute.model.CHANNEL_DEFAULT
+import com.multiroute.model.PolicyTargets
 import com.multiroute.model.NetworkChannel
 import com.multiroute.model.ScenarioObservation
 import com.multiroute.util.ChannelFailoverResolver
 import com.multiroute.util.ScenarioEngine
 import com.multiroute.util.TransparentProxyDiagnostics
 import com.multiroute.util.VpnIntranetPassthroughPolicy
-import com.multiroute.util.VpnTargets
+import com.multiroute.util.acceptsScenarioTarget
 import com.multiroute.wifi.DualWifiStatus
 
 import kotlin.math.abs
@@ -69,8 +70,7 @@ internal fun resolveEffectiveAppTargets(
 ): EffectiveAppTargets {
     val blocked = apps.filter { it.internetBlocked && com.multiroute.util.RouteRuleBuilder.isValidUid(it.uid) }
         .mapTo(mutableSetOf()) { it.uid }
-    fun AppItem.finalTarget(route: String) =
-        if (uid in blocked) com.multiroute.model.CHANNEL_BLOCK else route
+    fun AppItem.finalTarget(route: String) = if (uid in blocked) CHANNEL_BLOCK else route
     if (scenario.routingPaused) {
         return EffectiveAppTargets(apps.associate { it.ruleKey to it.finalTarget(CHANNEL_DEFAULT) }, emptyList())
     }
@@ -96,19 +96,22 @@ internal fun resolveEffectiveAppTargets(
         }.toMap()
         for ((uid, rawTarget) in planByUid) {
             val target = ScenarioEngine.resolveOverrideChannel(rawTarget, observation) ?: continue
-            if (target == CHANNEL_DEFAULT || com.multiroute.model.PolicyTargets.isPolicyTarget(target) ||
-                CellularTargets.isSim(target) || VpnTargets.isVpn(target) ||
-                knownChannels.isEmpty() || target in knownChannels
-            ) {
+            if (target == CHANNEL_DEFAULT || acceptsScenarioTarget(target, knownChannels)) {
                 overridesByUid[uid] = target
             }
         }
     }
+    val endpoints = PolicyEndpoints(channels)
+    fun AppItem.route() = overridesByUid[uid] ?: if (clearedBase) CHANNEL_DEFAULT else targetChannelId
+    // A VPN owner cannot use its own tunnel. The sync engine blocks the entire UID.
+    for (app in apps) {
+        val target = app.route()
+        if (app.uid > 0 && PolicyTargets.isVpnOnly(target) && endpoints.channel(target) != null &&
+            endpoints.channel(target, app) == null
+        ) blocked += app.uid
+    }
     return EffectiveAppTargets(
-        apps.associate {
-            val fallback = if (clearedBase) CHANNEL_DEFAULT else it.targetChannelId
-            it.ruleKey to it.finalTarget(overridesByUid[it.uid] ?: fallback)
-        },
+        apps.associate { it.ruleKey to it.finalTarget(it.route()) },
         selected.map { it.name }
     )
 }
@@ -322,13 +325,11 @@ internal fun buildNetworkTopology(
     }
 
     val appTargets = effectiveAppTargets?.targetsByRuleKey
-    val primaryWifiNode = physical.filter { it.channel.transportType == "WLAN" }
-        .sortedWith(compareByDescending<TopologyNode.Physical> { it.channel.isDefault }.thenBy { it.channel.interfaceName })
-        .firstOrNull()
+    val endpoints = PolicyEndpoints(channels)
     val groupedApps = apps.groupBy { app ->
         val target = appTargets?.get(app.ruleKey) ?: app.targetChannelId
         when {
-            com.multiroute.model.PolicyTargets.isPolicyTarget(target) -> target
+            PolicyTargets.isPolicyTarget(target) -> target
             else -> physicalTargets[target]?.channel?.id ?: vpnTargets[target]?.channel?.id ?: target
         }
     }
@@ -340,7 +341,6 @@ internal fun buildNetworkTopology(
                 (physical.none { it.channel.isDefault } && isGlobalRoute)
             )
     }
-    val primaryVpnNode = defaultVpn ?: vpns.firstOrNull()
     groupedApps[CHANNEL_DEFAULT]?.let { defaultGroup ->
         val defaultVpnLabel = defaultVpn?.let { vpn ->
             compactVpnOwnerName(vpn.ownerName)
@@ -365,11 +365,12 @@ internal fun buildNetworkTopology(
     }
     groupedApps.keys.filter { it != CHANNEL_DEFAULT }.sorted().forEach { target ->
         val group = groupedApps.getValue(target)
-        val isWifiOnly = com.multiroute.model.PolicyTargets.isWifiOnly(target)
-        val isVpnOnly = com.multiroute.model.PolicyTargets.isVpnOnly(target)
-        val isBlock = com.multiroute.model.PolicyTargets.isBlock(target)
-        val endpoint = if (isWifiOnly) primaryWifiNode else physicalTargets[target]
-        val vpn = if (isVpnOnly) primaryVpnNode else vpnTargets[target]
+        val isWifiOnly = PolicyTargets.isWifiOnly(target)
+        val isVpnOnly = PolicyTargets.isVpnOnly(target)
+        val isBlock = PolicyTargets.isBlock(target)
+        val endpointKey = endpoints.channel(target)?.interfaceName ?: target
+        val endpoint = physicalTargets[endpointKey]
+        val vpn = vpnTargets[endpointKey]
         val previewNames = if (group.size in 1..3) {
             group.map { it.appName.ifBlank { it.packageName } }.distinct().sorted()
         } else {

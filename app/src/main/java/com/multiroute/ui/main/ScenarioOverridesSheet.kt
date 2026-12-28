@@ -52,6 +52,7 @@ import com.multiroute.cellular.CellularTargets
 import com.multiroute.model.AppItem
 import com.multiroute.model.CHANNEL_DEFAULT
 import com.multiroute.model.NetworkChannel
+import com.multiroute.model.PolicyTargets
 import com.multiroute.model.ScenarioProfile
 import com.multiroute.model.ScenarioTrigger
 import com.multiroute.theme.RoutingDimensions
@@ -68,11 +69,14 @@ internal data class ResolvedScenarioTarget(
     val symbolicSsid: String?
 ) {
     val isOnline: Boolean get() = isDefault || onlineChannel != null
+    val isBlocked: Boolean get() = PolicyTargets.isPolicyTarget(rawTarget) && onlineChannel == null
 }
 
 internal fun resolveScenarioOverrideTarget(
     rawTarget: String,
-    channels: List<NetworkChannel>
+    channels: List<NetworkChannel>,
+    app: AppItem? = null,
+    endpoints: PolicyEndpoints = PolicyEndpoints(channels)
 ): ResolvedScenarioTarget {
     if (rawTarget == CHANNEL_DEFAULT) {
         return ResolvedScenarioTarget(
@@ -82,26 +86,10 @@ internal fun resolveScenarioOverrideTarget(
             symbolicSsid = null
         )
     }
-    if (com.multiroute.model.PolicyTargets.isBlock(rawTarget)) {
-        return ResolvedScenarioTarget(
-            rawTarget = rawTarget,
-            isDefault = false,
-            onlineChannel = null,
-            symbolicSsid = null
-        )
+    if (PolicyTargets.isPolicyTarget(rawTarget)) {
+        return ResolvedScenarioTarget(rawTarget, false, endpoints.channel(rawTarget, app), null)
     }
-    val routable = channels.filter { !it.isHotspot }
-    if (com.multiroute.model.PolicyTargets.isWifiOnly(rawTarget)) {
-        val onlineWifi = routable.filter { it.transportType == "WLAN" }
-            .sortedWith(compareByDescending<NetworkChannel> { it.isDefault }.thenBy { it.interfaceName })
-            .firstOrNull()
-        return ResolvedScenarioTarget(
-            rawTarget = rawTarget,
-            isDefault = false,
-            onlineChannel = onlineWifi,
-            symbolicSsid = null
-        )
-    }
+    val routable = channels.filterNot { it.isHotspot }
     val ssid = ScenarioEngine.symbolicSsidOf(rawTarget)
     val online = if (ssid != null) {
         routable.firstOrNull { !it.ssid.isNullOrBlank() && it.ssid.equals(ssid, ignoreCase = true) }
@@ -362,13 +350,14 @@ private fun ScenarioOverridesScreenContent(
 
     val appsByRuleKey = remember(installedApps) { installedApps.associateBy { it.ruleKey } }
     val allRows = remember(profile.overrides, installedApps, appsByRuleKey, channels, showAllApps, showSystemApps) {
+        val endpoints = PolicyEndpoints(channels)
         if (!showAllApps) {
             profile.overrides.entries.map { (ruleKey, rawTarget) ->
                 ScenarioEditorRowModel(
                     ruleKey = ruleKey,
                     app = appsByRuleKey[ruleKey],
                     rawTarget = rawTarget,
-                    resolved = resolveScenarioOverrideTarget(rawTarget, channels)
+                    resolved = resolveScenarioOverrideTarget(rawTarget, channels, appsByRuleKey[ruleKey], endpoints)
                 )
             }.sortedWith(
                 compareBy<ScenarioEditorRowModel> { it.app == null }
@@ -383,7 +372,7 @@ private fun ScenarioOverridesScreenContent(
                         ruleKey = app.ruleKey,
                         app = app,
                         rawTarget = rawTarget,
-                        resolved = rawTarget?.let { resolveScenarioOverrideTarget(it, channels) }
+                        resolved = rawTarget?.let { resolveScenarioOverrideTarget(it, channels, app, endpoints) }
                     )
                 }
             val uninstalledRows = profile.overrides.entries
@@ -393,7 +382,7 @@ private fun ScenarioOverridesScreenContent(
                         ruleKey = ruleKey,
                         app = null,
                         rawTarget = rawTarget,
-                        resolved = resolveScenarioOverrideTarget(rawTarget, channels)
+                        resolved = resolveScenarioOverrideTarget(rawTarget, channels, appsByRuleKey[ruleKey], endpoints)
                     )
                 }
             (installedRows + uninstalledRows).sortedWith(
@@ -414,6 +403,11 @@ private fun ScenarioOverridesScreenContent(
                 val targetLabel = row.resolved?.let { resolved ->
                     when {
                         resolved.isDefault -> context.getString(R.string.vm_system_default)
+                        PolicyTargets.isPolicyTarget(resolved.rawTarget) -> listOfNotNull(
+                            NetworkUtils.savedTargetLabel(context, resolved.rawTarget),
+                            resolved.onlineChannel?.interfaceName,
+                            resolved.onlineChannel?.let { NetworkUtils.channelLabel(context, it) }
+                        ).joinToString(" ")
                         resolved.onlineChannel != null -> NetworkUtils.channelLabel(context, resolved.onlineChannel)
                         resolved.symbolicSsid != null -> resolved.symbolicSsid
                         else -> NetworkUtils.savedTargetLabel(context, resolved.rawTarget)
@@ -883,11 +877,21 @@ private fun ScenarioOverrideSegmentedRow(
                             MaterialTheme.colorScheme.tertiary to MaterialTheme.colorScheme.onTertiary
                         else -> MaterialTheme.colorScheme.secondary to MaterialTheme.colorScheme.onSecondary
                     }
-                    val label = if (online != null) {
-                        NetworkUtils.channelLabel(context, online)
-                    } else {
-                        val rawName = resolved.symbolicSsid ?: NetworkUtils.savedTargetLabel(context, resolved.rawTarget)
-                        stringResource(R.string.ui_channel_offline_short, rawName)
+                    val label = when {
+                        PolicyTargets.isBlock(resolved.rawTarget) -> stringResource(R.string.policy_block_internet)
+                        resolved.isBlocked -> stringResource(
+                            if (PolicyTargets.isWifiOnly(resolved.rawTarget)) R.string.policy_wifi_only_blocked_short
+                            else R.string.policy_vpn_only_blocked_short
+                        )
+                        online != null && PolicyTargets.isPolicyTarget(resolved.rawTarget) -> stringResource(
+                            R.string.scenario_policy_endpoint,
+                            NetworkUtils.savedTargetLabel(context, resolved.rawTarget), online.interfaceName
+                        )
+                        online != null -> NetworkUtils.channelLabel(context, online)
+                        else -> {
+                            val rawName = resolved.symbolicSsid ?: NetworkUtils.savedTargetLabel(context, resolved.rawTarget)
+                            stringResource(R.string.ui_channel_offline_short, rawName)
+                        }
                     }
                     Surface(
                         shape = CircleShape,
@@ -902,8 +906,11 @@ private fun ScenarioOverrideSegmentedRow(
                         ) {
                             Icon(
                                 painter = painterResource(
-                                    if (online != null) getTransportIcon(online.transportType)
-                                    else R.drawable.ic_symbol_cloud_off
+                                    when {
+                                        resolved.isBlocked -> R.drawable.ic_symbol_block
+                                        online != null -> getTransportIcon(online.transportType)
+                                        else -> R.drawable.ic_symbol_cloud_off
+                                    }
                                 ),
                                 contentDescription = null,
                                 modifier = Modifier.size(14.dp)
@@ -911,7 +918,7 @@ private fun ScenarioOverrideSegmentedRow(
                             Text(
                                 text = label,
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                maxLines = 1,
+                                maxLines = if (PolicyTargets.isPolicyTarget(resolved.rawTarget)) 2 else 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.widthIn(max = 148.dp)
                             )

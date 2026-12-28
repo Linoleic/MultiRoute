@@ -299,9 +299,10 @@ internal class AppRoutingDelegate(
             } else {
                 val effective = resolveEffectiveAppTargets(routing.baseApps, state.channels, state.scenario).targetsByRuleKey
                 val alias = state.channels.firstOrNull { it.id == channelId }?.interfaceName
+                val endpoints = PolicyEndpoints(state.channels)
                 val matched = routing.baseApps.filter { app ->
                     val target = effective[app.ruleKey] ?: app.targetChannelId
-                    target == channelId || target == alias
+                    endpoints.matches(target, channelId, alias)
                 }
                 shouldShowSystemAppsForTopology(channelId, matched)
             }
@@ -674,6 +675,7 @@ internal class AppRoutingDelegate(
             val effectiveTargets = if (routing.filterByEffectiveChannel) {
                 resolveEffectiveAppTargets(allApps, channels, state.scenario).targetsByRuleKey
             } else emptyMap()
+            val endpoints = if (routing.filterByEffectiveChannel) PolicyEndpoints(channels) else null
             val filterInterface = channels.firstOrNull { it.id == filterChannel }?.interfaceName
 
             val filtered = allApps.filter { app ->
@@ -684,13 +686,16 @@ internal class AppRoutingDelegate(
                 val matchesSys = showSys || !app.isSystemApp
                 val matchesChannel = when (filterChannel) {
                     null -> true
-                    CHANNEL_BLOCK -> if (routing.filterByEffectiveChannel) effectiveTargets[app.ruleKey] == CHANNEL_BLOCK else app.internetBlocked
+                    CHANNEL_BLOCK -> endpoints?.matches(
+                        effectiveTargets[app.ruleKey] ?: app.targetChannelId, CHANNEL_BLOCK, null
+                    ) ?: app.internetBlocked
                     "configured" -> app.targetChannelId != CHANNEL_DEFAULT
                     FILTER_PROXY_EGRESS -> matchesProxyGatewayRule(app.ruleKey, proxyGatewayRuleKeys)
                     FILTER_IPV6_DISABLED -> app.ipv6Disabled
                     else -> {
                         val target = effectiveTargets[app.ruleKey] ?: app.targetChannelId
-                        target == filterChannel || target == filterInterface
+                        endpoints?.matches(target, filterChannel, filterInterface)
+                            ?: (target == filterChannel || target == filterInterface)
                     }
                 }
                 matchesQuery && matchesSys && matchesChannel
