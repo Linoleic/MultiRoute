@@ -70,7 +70,8 @@ internal fun AutomationControlPanel(uiState: MainUiState) {
         mutableStateOf(uiState.scenario.scenarioProfiles.firstOrNull()?.name.orEmpty())
     }
     var targetPkg by remember { mutableStateOf("com.example.app") }
-    var routeTarget by remember { mutableStateOf("block") }
+    var routeTarget by remember { mutableStateOf("default") }
+    var internetBlocked by remember { mutableStateOf(true) }
     var ipv6Disabled by remember { mutableStateOf(true) }
     var toggleEnabled by remember { mutableStateOf(true) }
     var adbMode by remember { mutableStateOf("") } // "" = keep current, "tls", "tcp"
@@ -114,6 +115,7 @@ internal fun AutomationControlPanel(uiState: MainUiState) {
         scenarioName,
         targetPkg,
         routeTarget,
+        internetBlocked,
         ipv6Disabled,
         toggleEnabled,
         adbMode,
@@ -141,6 +143,10 @@ internal fun AutomationControlPanel(uiState: MainUiState) {
             AutomationProtocol.CMD_SET_APP_ROUTE -> mapOf(
                 AutomationProtocol.KEY_PACKAGE to targetPkg.trim(),
                 AutomationProtocol.KEY_TARGET to routeTarget
+            )
+            AutomationProtocol.CMD_SET_APP_BLOCK -> mapOf(
+                AutomationProtocol.KEY_PACKAGE to targetPkg.trim(),
+                AutomationProtocol.KEY_BLOCKED to internetBlocked.toString()
             )
             AutomationProtocol.CMD_SET_APP_IPV6 -> mapOf(
                 AutomationProtocol.KEY_PACKAGE to targetPkg.trim(),
@@ -489,7 +495,6 @@ internal fun AutomationControlPanel(uiState: MainUiState) {
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             listOf(
-                                "block" to R.string.automation_opt_policy_block,
                                 "wifi_only" to R.string.automation_opt_policy_wifi_only,
                                 "vpn_only" to R.string.automation_opt_policy_vpn_only,
                                 "default" to R.string.automation_opt_policy_default
@@ -511,7 +516,13 @@ internal fun AutomationControlPanel(uiState: MainUiState) {
                         }
                     }
 
+                    AutomationProtocol.CMD_SET_APP_BLOCK,
                     AutomationProtocol.CMD_SET_APP_IPV6 -> {
+                        val block = selectedCmd == AutomationProtocol.CMD_SET_APP_BLOCK
+                        val restricted = if (block) internetBlocked else ipv6Disabled
+                        val setRestricted: (Boolean) -> Unit = {
+                            if (block) internetBlocked = it else ipv6Disabled = it
+                        }
                         PackageInputWithPicker(
                             value = targetPkg,
                             onValueChange = { targetPkg = it },
@@ -519,14 +530,18 @@ internal fun AutomationControlPanel(uiState: MainUiState) {
                         )
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             FilterChip(
-                                selected = ipv6Disabled,
-                                onClick = { ipv6Disabled = true },
-                                label = { Text(stringResource(R.string.automation_opt_ipv6_disable)) }
+                                selected = restricted,
+                                onClick = { setRestricted(true) },
+                                label = {
+                                    Text(stringResource(if (block) R.string.policy_block_internet else R.string.automation_opt_ipv6_disable))
+                                }
                             )
                             FilterChip(
-                                selected = !ipv6Disabled,
-                                onClick = { ipv6Disabled = false },
-                                label = { Text(stringResource(R.string.automation_opt_ipv6_enable)) }
+                                selected = !restricted,
+                                onClick = { setRestricted(false) },
+                                label = {
+                                    Text(stringResource(if (block) R.string.unblock_internet else R.string.automation_opt_ipv6_enable))
+                                }
                             )
                         }
                     }

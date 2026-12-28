@@ -30,6 +30,7 @@ object AutomationProtocol {
     const val KEY_RULE_KEY = "rule_key"
     const val KEY_TARGET = "target"
     const val KEY_DISABLED = "disabled"
+    const val KEY_BLOCKED = "blocked"
     const val KEY_ENABLED = "enabled"
     const val KEY_PORT = "port"
     const val KEY_TYPE = "type"
@@ -46,6 +47,7 @@ object AutomationProtocol {
     const val CMD_SET_PAUSE = "set_pause"
     const val CMD_SET_SCENARIO = "set_scenario"
     const val CMD_SET_APP_ROUTE = "set_app_route"
+    const val CMD_SET_APP_BLOCK = "set_app_block"
     const val CMD_SET_APP_IPV6 = "set_app_ipv6"
     const val CMD_SYNC_RULES = "sync_rules"
     const val CMD_SET_WIRELESS_ADB = "set_wireless_adb"
@@ -65,6 +67,7 @@ object AutomationProtocol {
         CMD_SET_PAUSE,
         CMD_SET_SCENARIO,
         CMD_SET_APP_ROUTE,
+        CMD_SET_APP_BLOCK,
         CMD_SET_APP_IPV6,
         CMD_SYNC_RULES,
         CMD_SET_WIRELESS_ADB,
@@ -152,6 +155,10 @@ sealed interface AutomationCommand {
 
     data class SetAppRoute(val ruleKey: String, val target: String) : AutomationCommand {
         override val name = AutomationProtocol.CMD_SET_APP_ROUTE
+    }
+
+    data class SetAppBlock(val ruleKey: String, val blocked: Boolean) : AutomationCommand {
+        override val name = AutomationProtocol.CMD_SET_APP_BLOCK
     }
 
     data class SetAppIpv6(val ruleKey: String, val disabled: Boolean) : AutomationCommand {
@@ -307,6 +314,15 @@ fun parseAutomationCommand(commandName: String?, params: Map<String, String>): P
             val targetRaw = params[AutomationProtocol.KEY_TARGET]?.trim()?.takeIf { it.isNotEmpty() }
                 ?: return ParseCommandResult.Invalid("missing_param", "Missing 'target'")
             ParseCommandResult.Valid(AutomationCommand.SetAppRoute(ruleKey, normalizeRouteTarget(targetRaw)))
+        }
+
+        AutomationProtocol.CMD_SET_APP_BLOCK -> {
+            val ruleKey = (params[AutomationProtocol.KEY_RULE_KEY] ?: params[AutomationProtocol.KEY_PACKAGE])
+                ?.trim()?.takeIf { it.isNotEmpty() }
+                ?: return ParseCommandResult.Invalid("missing_param", "Missing 'package' or 'rule_key'")
+            val blocked = parseStrictBoolean(params[AutomationProtocol.KEY_BLOCKED])
+                ?: return ParseCommandResult.Invalid("invalid_param", "Missing or invalid 'blocked=true|false'")
+            ParseCommandResult.Valid(AutomationCommand.SetAppBlock(ruleKey, blocked))
         }
 
         AutomationProtocol.CMD_SET_APP_IPV6 -> {

@@ -40,7 +40,7 @@ class AutomationProtocolTest {
     }
 
     @Test
-    fun parseCommandCoversAllNineCommandsAndAliases() {
+    fun parseCommandCoversAllTenCommandsAndAliases() {
         val pause = (parseAutomationCommand("set_pause", mapOf("paused" to "true")) as ParseCommandResult.Valid).command
         assertEquals(AutomationCommand.SetPause(true, false), pause)
 
@@ -51,6 +51,20 @@ class AutomationProtocolTest {
 
         val block = (parseAutomationCommand("set_app_route", mapOf("package" to "com.example.app", "target" to "block")) as ParseCommandResult.Valid).command
         assertEquals(AutomationCommand.SetAppRoute("com.example.app", CHANNEL_BLOCK), block)
+        assertEquals(
+            AutomationCommand.SetAppRoute("com.example.app", CHANNEL_DEFAULT),
+            (parseAutomationCommand("set_app_route", mapOf("package" to "com.example.app", "target" to "default")) as ParseCommandResult.Valid).command
+        )
+        assertEquals(
+            AutomationCommand.SetAppBlock("com.example.app", true),
+            (parseAutomationCommand("set_app_block", mapOf("package" to "com.example.app", "blocked" to "true")) as ParseCommandResult.Valid).command
+        )
+        assertEquals(
+            AutomationCommand.SetAppBlock("com.example.app@999", false),
+            (parseAutomationCommand("set_app_block", mapOf("rule_key" to "com.example.app@999", "blocked" to "off")) as ParseCommandResult.Valid).command
+        )
+        assertEquals("missing_param", (parseAutomationCommand("set_app_block", mapOf("blocked" to "true")) as ParseCommandResult.Invalid).code)
+        assertEquals("invalid_param", (parseAutomationCommand("set_app_block", mapOf("package" to "com.example.app", "blocked" to "maybe")) as ParseCommandResult.Invalid).code)
         assertEquals(CHANNEL_WIFI_ONLY, normalizeRouteTarget("wifi_only"))
         assertEquals(CHANNEL_VPN_ONLY, normalizeRouteTarget("vpn-only"))
         assertEquals(CHANNEL_DEFAULT, normalizeRouteTarget("default"))
@@ -168,9 +182,9 @@ class AutomationProtocolTest {
 
     @Test
     fun parseDeveloperCommandsAndSafetyGuards() {
-        assertEquals(9, AutomationProtocol.TEMPLATE_COMMANDS.size)
+        assertEquals(10, AutomationProtocol.TEMPLATE_COMMANDS.size)
         assertEquals(7, AutomationProtocol.DEV_COMMANDS.size)
-        assertEquals(16, AutomationProtocol.ALL_COMMANDS.size)
+        assertEquals(17, AutomationProtocol.ALL_COMMANDS.size)
 
         val expectedReadOnly = setOf(
             "get_status",

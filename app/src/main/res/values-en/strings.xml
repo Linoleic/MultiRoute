@@ -1195,6 +1195,7 @@
     <string name="automation_cmd_set_pause">Pause/Resume</string>
     <string name="automation_cmd_set_scenario">Switch scenario</string>
     <string name="automation_cmd_set_app_route">App route</string>
+    <string name="automation_cmd_desc_set_app_block">Block or unblock internet access without changing the base route</string>
     <string name="automation_cmd_set_app_ipv6">App IPv6</string>
     <string name="automation_cmd_sync_rules">Sync rules</string>
     <string name="automation_cmd_set_wireless_adb">Wireless ADB</string>
@@ -1210,7 +1211,7 @@
     <string name="automation_cmd_get_app_traffic">App traffic</string>
     <string name="automation_cmd_desc_set_pause">Pause, resume, or toggle all routing</string>
     <string name="automation_cmd_desc_set_scenario">Switch scenario mode or apply a plan</string>
-    <string name="automation_cmd_desc_set_app_route">Set channel or policy for an app</string>
+    <string name="automation_cmd_desc_set_app_route">Change the base route without lifting an internet block</string>
     <string name="automation_cmd_desc_set_app_ipv6">Enable or disable IPv6 for an app</string>
     <string name="automation_cmd_desc_sync_rules">Reapply all kernel routing rules</string>
     <string name="automation_cmd_desc_set_wireless_adb">Toggle wireless ADB, mode, or port</string>
@@ -1222,7 +1223,7 @@
     <string name="automation_cmd_desc_list_scenarios">List scenarios, VPN filters, and matches</string>
     <string name="automation_cmd_desc_get_diagnostics">Check module, IPv6, proxy, and failover state</string>
     <string name="automation_cmd_desc_probe_channel">Test channel latency and public egress</string>
-    <string name="automation_cmd_desc_reset_app">Reset one app to default routing and IPv6</string>
+    <string name="automation_cmd_desc_reset_app">Clear the base route, internet block and IPv6 restriction</string>
     <string name="automation_cmd_desc_get_app_traffic">Check per-interface traffic and egress verdict</string>
     <string name="automation_group_control">Control &amp; Routing (%1$d)</string>
     <string name="automation_group_dev">Developer &amp; Diagnostics (%1$d)</string>
@@ -1256,7 +1257,7 @@
     <string name="automation_opt_action_toggle">Toggle</string>
     <string name="automation_opt_no_scenarios">No saved scenarios; enter a name</string>
     <string name="automation_opt_scenario_name">Scenario name</string>
-    <string name="automation_opt_policy_block">Block</string>
+    <string name="automation_cmd_set_app_block">App internet access</string>
     <string name="automation_opt_policy_wifi_only">Wi-Fi only</string>
     <string name="automation_opt_policy_vpn_only">VPN only</string>
     <string name="automation_opt_policy_default">Default</string>

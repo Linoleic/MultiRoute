@@ -1190,6 +1190,7 @@
     <string name="automation_cmd_set_pause">暂停/恢复分流</string>
     <string name="automation_cmd_set_scenario">切换场景</string>
     <string name="automation_cmd_set_app_route">单应用分流</string>
+    <string name="automation_cmd_desc_set_app_block">禁止或恢复联网，保留基础分流</string>
     <string name="automation_cmd_set_app_ipv6">单应用 IPv6</string>
     <string name="automation_cmd_sync_rules">重同步规则</string>
     <string name="automation_cmd_set_wireless_adb">无线调试</string>
@@ -1205,7 +1206,7 @@
     <string name="automation_cmd_get_app_traffic">应用流量核验</string>
     <string name="automation_cmd_desc_set_pause">暂停、恢复或切换全部分流</string>
     <string name="automation_cmd_desc_set_scenario">切换场景模式或应用指定方案</string>
-    <string name="automation_cmd_desc_set_app_route">指定应用或分身的通道与快捷策略</string>
+    <string name="automation_cmd_desc_set_app_route">更改基础分流，保留独立禁网</string>
     <string name="automation_cmd_desc_set_app_ipv6">开启或禁用指定应用的 IPv6</string>
     <string name="automation_cmd_desc_sync_rules">重新下发全部策略路由规则</string>
     <string name="automation_cmd_desc_set_wireless_adb">启停无线调试，可指定模式与端口</string>
@@ -1217,7 +1218,7 @@
     <string name="automation_cmd_desc_list_scenarios">查看场景条件、VPN 过滤与命中情况</string>
     <string name="automation_cmd_desc_get_diagnostics">查看模块、IPv6 能力、代理与回退状态</string>
     <string name="automation_cmd_desc_probe_channel">测试通道延迟与双栈公网出口</string>
-    <string name="automation_cmd_desc_reset_app">恢复单个应用的默认分流与 IPv6</string>
+    <string name="automation_cmd_desc_reset_app">清除基础分流、独立禁网和 IPv6 限制</string>
     <string name="automation_cmd_desc_get_app_traffic">查看应用各网卡流量与出口核验</string>
     <string name="automation_group_control">常用控制 (%1$d)</string>
     <string name="automation_group_dev">开发与诊断 (%1$d)</string>
@@ -1251,7 +1252,7 @@
     <string name="automation_opt_action_toggle">切换</string>
     <string name="automation_opt_no_scenarios">暂无场景方案，可手动输入名称</string>
     <string name="automation_opt_scenario_name">场景名称</string>
-    <string name="automation_opt_policy_block">禁止联网</string>
+    <string name="automation_cmd_set_app_block">单应用禁网</string>
     <string name="automation_opt_policy_wifi_only">仅限 Wi-Fi</string>
     <string name="automation_opt_policy_vpn_only">仅限 VPN</string>
     <string name="automation_opt_policy_default">系统默认</string>

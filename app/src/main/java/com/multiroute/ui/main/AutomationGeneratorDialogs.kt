@@ -403,6 +403,7 @@ internal fun commandLabelRes(cmd: String): Int = when (cmd) {
     AutomationProtocol.CMD_SET_PAUSE -> R.string.automation_cmd_set_pause
     AutomationProtocol.CMD_SET_SCENARIO -> R.string.automation_cmd_set_scenario
     AutomationProtocol.CMD_SET_APP_ROUTE -> R.string.automation_cmd_set_app_route
+    AutomationProtocol.CMD_SET_APP_BLOCK -> R.string.automation_cmd_set_app_block
     AutomationProtocol.CMD_SET_APP_IPV6 -> R.string.automation_cmd_set_app_ipv6
     AutomationProtocol.CMD_SYNC_RULES -> R.string.automation_cmd_sync_rules
     AutomationProtocol.CMD_SET_WIRELESS_ADB -> R.string.automation_cmd_set_wireless_adb
@@ -423,6 +424,7 @@ internal fun commandDescRes(cmd: String): Int = when (cmd) {
     AutomationProtocol.CMD_SET_PAUSE -> R.string.automation_cmd_desc_set_pause
     AutomationProtocol.CMD_SET_SCENARIO -> R.string.automation_cmd_desc_set_scenario
     AutomationProtocol.CMD_SET_APP_ROUTE -> R.string.automation_cmd_desc_set_app_route
+    AutomationProtocol.CMD_SET_APP_BLOCK -> R.string.automation_cmd_desc_set_app_block
     AutomationProtocol.CMD_SET_APP_IPV6 -> R.string.automation_cmd_desc_set_app_ipv6
     AutomationProtocol.CMD_SYNC_RULES -> R.string.automation_cmd_desc_sync_rules
     AutomationProtocol.CMD_SET_WIRELESS_ADB -> R.string.automation_cmd_desc_set_wireless_adb

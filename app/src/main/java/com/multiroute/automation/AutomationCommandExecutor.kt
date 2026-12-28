@@ -103,35 +103,33 @@ object AutomationCommandExecutor {
             }
 
             is AutomationCommand.SetAppRoute -> {
-                if (!RouteConfigProvider.isValidRuleKey(command.ruleKey)) {
-                    return@withContext AutomationExecutionResult(false, "invalid_rule_key", "Invalid package/rule_key: ${command.ruleKey}")
-                }
                 if (!RouteConfigProvider.isValidChannelId(command.target)) {
                     return@withContext AutomationExecutionResult(false, "invalid_target", "Invalid target: ${command.target}")
+                }
+                if (command.target == com.multiroute.model.CHANNEL_BLOCK) {
+                    return@withContext applyIndependentBlock(appCtx, command.ruleKey, true)
+                }
+                if (!RouteConfigProvider.isValidRuleKey(command.ruleKey)) {
+                    return@withContext AutomationExecutionResult(false, "invalid_rule_key", "Invalid package/rule_key: ${command.ruleKey}")
                 }
                 val secondary = if ('@' in command.ruleKey) SuHelper.listSecondaryUserInstalls() else emptyList()
                 val uid = SuHelper.resolveUidForRuleKey(appCtx, command.ruleKey, secondary)
                 if (!RouteRuleBuilder.isValidUid(uid)) {
                     return@withContext AutomationExecutionResult(false, "app_not_found", "App not found: ${command.ruleKey}")
                 }
-                // set_app_route is a replacement API. Preserve block -> default for older scripts.
-                val block = command.target == com.multiroute.model.CHANNEL_BLOCK
-                if (!block) RouteConfigProvider.setTargetChannel(appCtx, RuleTarget(command.ruleKey, uid), command.target)
-                RouteConfigProvider.setInternetBlocked(appCtx, listOf(command.ruleKey), block)
+                // Route target changes leave the independent block state untouched.
+                RouteConfigProvider.setTargetChannel(appCtx, RuleTarget(command.ruleKey, uid), command.target)
                 val synced = SuHelper.syncAllRouteRules(appCtx)
                 AutomationEvents.notifyChanged()
-                val caps = if (synced && block) SuHelper.probeIpv6Capabilities() else null
-                val partial = caps != null && (!caps.probed || !caps.ip6Rule)
                 AutomationExecutionResult(
-                    synced && !partial,
-                    when {
-                        !synced -> "sync_failed"
-                        partial -> "ipv6_block_unverified"
-                        else -> "ok"
-                    },
-                    if (partial) "Block saved, IPv6 blocking unavailable or unverified"
-                    else "${command.ruleKey} -> ${command.target}"
+                    synced,
+                    if (synced) "ok" else "sync_failed",
+                    "${command.ruleKey} -> ${command.target}"
                 )
+            }
+
+            is AutomationCommand.SetAppBlock -> {
+                return@withContext applyIndependentBlock(appCtx, command.ruleKey, command.blocked)
             }
 
             is AutomationCommand.SetAppIpv6 -> {
@@ -639,5 +637,31 @@ object AutomationCommandExecutor {
         put("latencyMs", latencyMs)
         put("serverName", serverName)
         put("usedFallback", usedFallback)
+    }
+
+    private suspend fun applyIndependentBlock(context: Context, ruleKey: String, blocked: Boolean): AutomationExecutionResult {
+        if (!RouteConfigProvider.isValidRuleKey(ruleKey)) {
+            return AutomationExecutionResult(false, "invalid_rule_key", "Invalid package/rule_key: $ruleKey")
+        }
+        val secondary = if ('@' in ruleKey) SuHelper.listSecondaryUserInstalls() else emptyList()
+        val uid = SuHelper.resolveUidForRuleKey(context, ruleKey, secondary)
+        if (!RouteRuleBuilder.isValidUid(uid)) {
+            return AutomationExecutionResult(false, "app_not_found", "App not found: $ruleKey")
+        }
+        RouteConfigProvider.setInternetBlocked(context, listOf(ruleKey), blocked)
+        val synced = SuHelper.syncAllRouteRules(context)
+        AutomationEvents.notifyChanged()
+        val caps = if (synced && blocked) SuHelper.probeIpv6Capabilities() else null
+        val partial = caps != null && (!caps.probed || !caps.ip6Rule)
+        return AutomationExecutionResult(
+            synced && !partial,
+            when {
+                !synced -> "sync_failed"
+                partial -> "ipv6_block_unverified"
+                else -> "ok"
+            },
+            if (partial) "Block saved, IPv6 blocking unavailable or unverified"
+            else "$ruleKey blocked=$blocked"
+        )
     }
 }

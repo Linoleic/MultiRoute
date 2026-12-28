@@ -52,13 +52,14 @@ MultiRoute exposes a local, opt-in automation API so tools such as **Tasker**, *
 
 ---
 
-## 3. Control & Routing Commands (9)
+## 3. Control & Routing Commands (10)
 
 | Command (`cmd`) | Parameters | Description |
 | :--- | :--- | :--- |
 | `set_pause` | `paused=<bool>` **or** `toggle=<bool>` | Pause/resume all routing globally and sync kernel rules. |
 | `set_scenario` | `mode=auto\|manual\|disabled`, optional `id=<id>` or `name=<name>`, optional `action=replace\|add\|remove\|toggle` (default `replace`) | Switch scenario selection mode or manually apply/toggle a scenario plan. Omitting `mode` while passing `id`/`name` implies `mode=manual`. |
 | `set_app_route` | `package` (or `rule_key`), `target=<target>` | Assign an app (or clone `pkg@999`) to a channel/policy and resync. |
+| `set_app_block` | `package` (or `rule_key`), `blocked=<bool>` | Independently enable or clear an app's Internet block and resync. |
 | `set_app_ipv6` | `package` (or `rule_key`), `disabled=<bool>` | Enable/disable per-app IPv6 (`unreachable`) and resync. |
 | `sync_rules` | *(none)* | Trigger a full kernel policy routing resynchronization. |
 | `set_wireless_adb` | `enabled=<bool>`, optional `mode=tls\|tcp`, optional `port=1024..65535` | Enable/disable Wireless Debugging without turning off automation. |
@@ -66,17 +67,19 @@ MultiRoute exposes a local, opt-in automation API so tools such as **Tasker**, *
 | `set_hotspot_upstream` | `target=<target>`, optional `vpn_kill_switch=<bool>` | Set hotspot upstream (`default`, `cellular`, `sub:<id>`, interface name, or VPN id/iface). |
 | `get_status` | *(none)* | Return a compact JSON summary of current state. |
 
-### Target Aliases (`set_app_route`)
+### Route Targets and Independent Blocks
 
 | Alias | Canonical Value | Meaning |
 | :--- | :--- | :--- |
 | `default` | `default` | System default routing |
-| `block` | `policy:block` | Independent block. IPv4 only without `ip -6 rule`. |
+| `block` | `policy:block` | Enable the independent Internet block. IPv4 only without `ip -6 rule`. |
 | `wifi_only` / `wifi-only` | `policy:wifi_only` | Fail-closed Wi-Fi only (no cellular fallback) |
 | `vpn_only` / `vpn-only` | `policy:vpn_only` | Fail-closed VPN only |
 | `<channelId>` / `<iface>` | *(unchanged)* | Specific channel ID (e.g., `vpn:com.example.vpn`, `wlan0`, `sim:<key>`) |
 
 > **Cloned / work-profile apps**: Use `rule_key` (or `package`) in `<pkg>@<userId>` format, e.g., `com.tencent.mm@999`.
+
+`set_app_route` with any non-block target changes the route and preserves the current independent block state. Previously, `set_app_route target=default` also cleared the block; it no longer does. Use `set_app_block` with `blocked=false` to clear the block.
 
 ### `get_status` Response (`data` JSON)
 
@@ -409,9 +412,9 @@ su -c "content call --uri content://io.github.linoleic.multiroute.automation --m
 # Check kernel traffic verification for an app
 su -c "content call --uri content://io.github.linoleic.multiroute.automation --method get_app_traffic --extra package:s:com.multiroute.probe"
 
-# Block and later reset a test app
-su -c "content call --uri content://io.github.linoleic.multiroute.automation --method set_app_route --extra package:s:com.multiroute.probe --extra target:s:block"
-su -c "content call --uri content://io.github.linoleic.multiroute.automation --method reset_app --extra package:s:com.multiroute.probe"
+# Block and unblock the probe while preserving its route and IPv6 setting
+su -c "content call --uri content://io.github.linoleic.multiroute.automation --method set_app_block --extra package:s:com.multiroute.probe --extra blocked:b:true"
+su -c "content call --uri content://io.github.linoleic.multiroute.automation --method set_app_block --extra package:s:com.multiroute.probe --extra blocked:b:false"
 
 # Clear ALL rules (explicit confirmation required)
 su -c "content call --uri content://io.github.linoleic.multiroute.automation --method reset_app --extra all:s:true --extra confirm:s:true"

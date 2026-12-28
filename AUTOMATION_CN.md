@@ -52,13 +52,14 @@ MultiRoute 提供默认关闭、本地鉴权的自动化控制接口，供 **Tas
 
 ---
 
-## 3. 控制与分流命令（9 条）
+## 3. 控制与分流命令（10 条）
 
 | 命令 (`cmd`) | 参数 | 说明 |
 | :--- | :--- | :--- |
 | `set_pause` | `paused=<bool>` **或** `toggle=<bool>` | 全局暂停/恢复分流并同步内核规则。 |
 | `set_scenario` | `mode=auto\|manual\|disabled`，可选 `id=<id>` 或 `name=<name>`，可选 `action=replace\|add\|remove\|toggle`（默认 `replace`） | 切换场景模式或手动应用/叠加/取消场景方案。仅传 `id`/`name` 时默认 `mode=manual`。 |
 | `set_app_route` | `package`（或 `rule_key`），`target=<target>` | 为应用（或分身 `pkg@999`）设置分流目标/快捷策略并重同步。 |
+| `set_app_block` | `package`（或 `rule_key`），`blocked=<bool>` | 独立启用或解除应用禁网并重同步。 |
 | `set_app_ipv6` | `package`（或 `rule_key`），`disabled=<bool>` | 开关单应用禁用 IPv6（`unreachable`）并重同步。 |
 | `sync_rules` | *（无）* | 触发一次完整内核策略路由重同步。 |
 | `set_wireless_adb` | `enabled=<bool>`，可选 `mode=tls\|tcp`，可选 `port=1024..65535` | 启停无线调试（关闭时不会关闭自动化接口）。 |
@@ -66,17 +67,19 @@ MultiRoute 提供默认关闭、本地鉴权的自动化控制接口，供 **Tas
 | `set_hotspot_upstream` | `target=<target>`，可选 `vpn_kill_switch=<bool>` | 设置热点上游（`default`、`cellular`、`sub:<id>`、网卡名或 VPN ID/网卡）。 |
 | `get_status` | *（无）* | 返回当前运行状态摘要 JSON。 |
 
-### 目标别名（`set_app_route`）
+### 分流目标与独立禁网
 
 | 别名 | 规范值 | 含义 |
 | :--- | :--- | :--- |
 | `default` | `default` | 跟随系统默认 |
-| `block` | `policy:block` | 独立禁网。缺少 `ip -6 rule` 时仅阻断 IPv4。 |
+| `block` | `policy:block` | 启用独立禁网。缺少 `ip -6 rule` 时仅阻断 IPv4。 |
 | `wifi_only` / `wifi-only` | `policy:wifi_only` | 仅限 Wi-Fi（无 Wi-Fi 时阻断，不回退蜂窝） |
 | `vpn_only` / `vpn-only` | `policy:vpn_only` | 仅限 VPN（无可用 VPN 时阻断防泄露） |
 | `<channelId>` / `<iface>` | *（原样）* | 指定通道 ID（如 `vpn:com.example.vpn`、`wlan0`、`sim:<key>`） |
 
 > **应用分身 / 工作资料**：`rule_key`（或 `package`）支持 `<包名>@<userId>` 格式，例如 `com.tencent.mm@999`。
+
+`set_app_route` 使用非 `block` 目标时只修改分流目标，并保留当前独立禁网状态。旧行为中 `set_app_route target=default` 会同时解除禁网，现在不会。使用 `set_app_block` 的 `blocked=false` 解除禁网。
 
 ### `get_status` 返回示例（`data` JSON）
 
@@ -409,9 +412,9 @@ su -c "content call --uri content://io.github.linoleic.multiroute.automation --m
 # 读取内核分应用流量与出口校验
 su -c "content call --uri content://io.github.linoleic.multiroute.automation --method get_app_traffic --extra package:s:com.multiroute.probe"
 
-# 临时禁网并还原测试应用
-su -c "content call --uri content://io.github.linoleic.multiroute.automation --method set_app_route --extra package:s:com.multiroute.probe --extra target:s:block"
-su -c "content call --uri content://io.github.linoleic.multiroute.automation --method reset_app --extra package:s:com.multiroute.probe"
+# 禁止探针联网，再解除禁网，保留原有分流和 IPv6 设置
+su -c "content call --uri content://io.github.linoleic.multiroute.automation --method set_app_block --extra package:s:com.multiroute.probe --extra blocked:b:true"
+su -c "content call --uri content://io.github.linoleic.multiroute.automation --method set_app_block --extra package:s:com.multiroute.probe --extra blocked:b:false"
 
 # 清空全部规则（必须显式传 confirm=true）
 su -c "content call --uri content://io.github.linoleic.multiroute.automation --method reset_app --extra all:s:true --extra confirm:s:true"
