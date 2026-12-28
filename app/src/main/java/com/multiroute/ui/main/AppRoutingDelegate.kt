@@ -108,6 +108,12 @@ internal class AppRoutingDelegate(
         }
     }
 
+    fun batchInternetBlockState(selectedRuleKeys: Set<String>): BatchInternetBlockState =
+        resolveBatchInternetBlockState(
+            selectedRuleKeys = selectedRuleKeys,
+            blockedRuleKeys = allApps.asSequence().filter { it.internetBlocked }.map { it.ruleKey }.toSet()
+        )
+
     fun enterSelectionMode(initialPackage: String? = null) {
         val selected = if (initialPackage != null) setOf(initialPackage) else emptySet()
         uiStateFlow.update {
@@ -159,6 +165,10 @@ internal class AppRoutingDelegate(
     }
 
     fun batchAssignChannel(channelId: String) {
+        if (channelId == CHANNEL_BLOCK) {
+            batchSetInternetBlocked(blocked = true)
+            return
+        }
         val state = uiStateFlow.value
         val channels = state.channelProbe.channels
         if (channelId != CHANNEL_DEFAULT && channels.firstOrNull { it.id == channelId }?.isHotspot == true) {
@@ -186,21 +196,48 @@ internal class AppRoutingDelegate(
         }
 
         val targets = allApps.filter { it.ruleKey in keys }.map { RuleTarget(it.ruleKey, it.uid) }
-        if (channelId == CHANNEL_BLOCK) {
-            RouteConfigProvider.setInternetBlocked(application, keys, true)
-            allApps = allApps.map { if (it.ruleKey in keys) it.copy(internetBlocked = true) else it }
-        } else {
-            RouteConfigProvider.setTargetChannels(application, targets, channelId)
-            allApps = allApps.map { if (it.ruleKey in keys) it.copy(targetChannelId = channelId) else it }
-        }
+        RouteConfigProvider.setTargetChannels(application, targets, channelId)
+        allApps = allApps.map { if (it.ruleKey in keys) it.copy(targetChannelId = channelId) else it }
 
         val channelName = when {
-            channelId == CHANNEL_BLOCK -> application.getString(R.string.policy_block_internet)
             channelId == CHANNEL_DEFAULT -> application.getString(R.string.vm_system_default)
             else -> targetChannel?.let { NetworkUtils.channelLabel(application, it) } ?: channelId
         }
 
         val count = targets.size
+        finishBatchAssignment(count, application.getString(R.string.vm_batch_assigned, count, channelName))
+    }
+
+    fun batchUnblockInternet() = batchSetInternetBlocked(blocked = false)
+
+    private fun batchSetInternetBlocked(blocked: Boolean) {
+        val keys = uiStateFlow.value.routing.selectedRuleKeys
+        if (keys.isEmpty()) return
+        val selectedKeys = allApps.asSequence()
+            .filter { it.ruleKey in keys && it.internetBlocked != blocked }
+            .mapTo(linkedSetOf()) { it.ruleKey }
+        if (selectedKeys.isEmpty()) return
+
+        RouteConfigProvider.setInternetBlocked(application, selectedKeys, blocked)
+        allApps = allApps.map { app ->
+            if (app.ruleKey in selectedKeys) app.copy(internetBlocked = blocked) else app
+        }
+        val count = selectedKeys.size
+        finishBatchAssignment(
+            count = count,
+            initialMessage = application.getString(
+                if (blocked) R.string.batch_block_pending else R.string.batch_unblock_pending,
+                count
+            ),
+            enablingBlock = blocked
+        )
+    }
+
+    private fun finishBatchAssignment(
+        count: Int,
+        initialMessage: String,
+        enablingBlock: Boolean = false
+    ) {
         uiStateFlow.update {
             it.copy(
                 routing = it.routing.copy(
@@ -208,12 +245,10 @@ internal class AppRoutingDelegate(
                     selectedRuleKeys = emptySet(),
                     showBatchAssignSheet = false
                 ),
-                snackBarMessage = application.getString(R.string.vm_batch_assigned, count, channelName)
+                snackBarMessage = initialMessage
             )
         }
-
         filterApps()
-
         scope.launch {
             uiStateFlow.update { it.copy(routing = it.routing.copy(isSyncing = true)) }
             val ok = SuHelper.syncAllRouteRules(application)
@@ -222,7 +257,7 @@ internal class AppRoutingDelegate(
                     routing = it.routing.copy(isSyncing = false),
                     snackBarMessage = when {
                         !ok -> application.getString(R.string.vm_batch_pending, count)
-                        channelId == CHANNEL_BLOCK -> blockWarning() ?: application.getString(R.string.vm_batch_ok, count)
+                        enablingBlock -> blockWarning() ?: application.getString(R.string.vm_batch_ok, count)
                         else -> application.getString(R.string.vm_batch_ok, count)
                     }
                 )

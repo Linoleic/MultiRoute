@@ -797,11 +797,13 @@ internal fun ProxyUpstreamPicker(
 @Composable
 internal fun BatchChannelSelectBottomSheet(
     selectedCount: Int,
+    internetBlockState: BatchInternetBlockState,
     channels: List<NetworkChannel>,
     blockedVpnCounts: Map<String, Int>,
     mayBypassTransparentProxy: (NetworkChannel) -> Boolean = { false },
     physicalVpnBypassWarning: (NetworkChannel) -> PhysicalVpnBypassWarning? = { null },
     onSelectChannel: (String) -> Unit,
+    onUnblockInternet: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -885,11 +887,27 @@ internal fun BatchChannelSelectBottomSheet(
             QuickPolicyRow(
                 wifiOnlySelected = null,
                 vpnOnlySelected = null,
-                blockSelected = null,
+                blockSelected = internetBlockState.hasBlockedApps && !internetBlockState.hasUnblockedApps,
                 onWifiOnlyClick = { onSelectChannel(CHANNEL_WIFI_ONLY) },
                 onVpnOnlyClick = { onSelectChannel(CHANNEL_VPN_ONLY) },
-                onBlockClick = { onSelectChannel(CHANNEL_BLOCK) }
+                onBlockClick = {
+                    if (internetBlockState.canBlock) onSelectChannel(CHANNEL_BLOCK)
+                    else if (internetBlockState.canUnblock) onUnblockInternet()
+                }
             )
+        }
+        if (internetBlockState.canBlock && internetBlockState.canUnblock) {
+            item(key = "batch-unblock-action") {
+                QuickPolicyTile(
+                    title = stringResource(R.string.unblock_internet),
+                    subtitle = stringResource(R.string.restore_route),
+                    icon = R.drawable.ic_symbol_block,
+                    selected = false,
+                    tone = QuickPolicyTone.PRIMARY,
+                    onClick = onUnblockInternet,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
         }
     }
 }

@@ -182,6 +182,8 @@
     <string name="ui_assign_channel_n">分配通道 (%1$d)</string>
     <string name="vm_test_node_set">测试节点已配置为: %1$s</string>
     <string name="vm_system_default">系统默认</string>
+    <string name="batch_block_pending">正在为 %1$d 个应用禁止联网…</string>
+    <string name="batch_unblock_pending">正在为 %1$d 个应用解除禁网…</string>
     <string name="vm_batch_assigned">已为 %1$d 个应用批量分配至: %2$s</string>
     <string name="vm_batch_ok">已为 %1$d 个应用批量生效并同步规则</string>
     <string name="vm_batch_pending">已保存 %1$d 条规则，尚未同步，请稍后重试</string>

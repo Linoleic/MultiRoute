@@ -557,6 +557,7 @@ fun MainScreen(
                         val channels = uiState.channels.filter { !it.isHotspot }
                         BatchChannelSelectBottomSheet(
                             selectedCount = uiState.selectedRuleKeys.size,
+                            internetBlockState = viewModel.batchInternetBlockState(uiState.selectedRuleKeys),
                             channels = channels,
                             blockedVpnCounts = viewModel.blockedBatchVpnCounts(channels, uiState.selectedRuleKeys),
                             mayBypassTransparentProxy = uiState::mayBypassTransparentProxy,
@@ -564,6 +565,7 @@ fun MainScreen(
                             onSelectChannel = { channelId ->
                                 viewModel.batchAssignChannel(channelId)
                             },
+                            onUnblockInternet = viewModel::batchUnblockInternet,
                             onDismiss = { viewModel.closeBatchAssignSheet() }
                         )
                     }

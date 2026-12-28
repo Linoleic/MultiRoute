@@ -246,6 +246,9 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     fun blockedBatchVpnCounts(channels: List<NetworkChannel>, selectedRuleKeys: Set<String>) =
         appRoutingDelegate.blockedBatchVpnCounts(channels, selectedRuleKeys)
 
+    internal fun batchInternetBlockState(selectedRuleKeys: Set<String>) =
+        appRoutingDelegate.batchInternetBlockState(selectedRuleKeys)
+
     override fun onCleared() {
         super.onCleared()
         envDelegate.unregisterNetworkCallbacks()
@@ -696,6 +699,7 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     }
     fun closeBatchAssignSheet() = appRoutingDelegate.closeBatchAssignSheet()
     fun batchAssignChannel(channelId: String) = appRoutingDelegate.batchAssignChannel(channelId)
+    fun batchUnblockInternet() = appRoutingDelegate.batchUnblockInternet()
     fun setSearchQuery(query: String) = appRoutingDelegate.setSearchQuery(query)
     fun toggleShowSystemApps() = appRoutingDelegate.toggleShowSystemApps()
     fun setFilterChannelId(channelId: String?) = appRoutingDelegate.setFilterChannelId(channelId)

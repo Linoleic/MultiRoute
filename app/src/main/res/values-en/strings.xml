@@ -182,6 +182,8 @@
     <string name="ui_assign_channel_n">Assign channel (%1$d)</string>
     <string name="vm_test_node_set">Test node set to: %1$s</string>
     <string name="vm_system_default">System default</string>
+    <string name="batch_block_pending">Blocking internet access for %1$d apps…</string>
+    <string name="batch_unblock_pending">Unblocking internet access for %1$d apps…</string>
     <string name="vm_batch_assigned">Assigned %1$d apps to: %2$s</string>
     <string name="vm_batch_ok">Applied and synced rules for %1$d apps</string>
     <string name="vm_batch_pending">Saved %1$d rules. Sync incomplete, retry later.</string>
