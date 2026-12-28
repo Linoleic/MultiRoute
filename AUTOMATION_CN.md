@@ -85,6 +85,8 @@ MultiRoute 提供默认关闭、本地鉴权的自动化控制接口，供 **Tas
 
 ### `get_status` 返回示例（`data` JSON）
 
+`hotspotActive` 表示查询时的 Wi-Fi 热点状态。`hotspotUpstream` 表示保存的物理上游目标，可能与实际出口不同。无法读取时，对应字段为 `null`。
+
 ```json
 {
   "routingPaused": false,

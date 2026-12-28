@@ -227,7 +227,8 @@ object AutomationCommandExecutor {
             }
 
             is AutomationCommand.GetStatus -> {
-                val channels = runCatching { NetworkUtils.getActiveChannels(appCtx) }.getOrDefault(emptyList())
+                val snapshot = runCatching { NetworkUtils.channelSnapshot(appCtx, forRouting = false) }.getOrNull()
+                val channels = snapshot?.channels.orEmpty()
                 val profiles = ScenarioStore.load(appCtx)
                 val mode = ScenarioStore.getMode(appCtx)
                 val manualIds = ScenarioStore.getManualIds(appCtx)
@@ -235,7 +236,7 @@ object AutomationCommandExecutor {
                 val obs = ScenarioObservation.fromChannels(channels)
                 val active = ScenarioEngine.selectProfiles(profiles, obs, mode, manualIds, routingPaused = paused)
                 val hotspotSettings = HotspotPolicyStore.loadSettings(appCtx)
-                val hotspotStatus = DualWifiManager.status.value
+                val physicalTarget = SuHelper.readHotspotUpstream()
                 val data = JSONObject().apply {
                     put("routingPaused", paused)
                     put(
@@ -251,8 +252,8 @@ object AutomationCommandExecutor {
                     put("blockedAppsCount", RouteConfigProvider.getInternetBlockedRuleKeys(appCtx).size)
                     put("configuredAppsCount", RouteConfigProvider.getAllRules(appCtx).size)
                     put("onlineChannels", JSONArray(channels.filterNot { it.isHotspot }.map { it.interfaceName }))
-                    put("hotspotActive", hotspotStatus.isHotspotEnabled)
-                    put("hotspotUpstream", hotspotStatus.hotspotUpstreamTarget)
+                    put("hotspotActive", snapshot?.hotspot?.isEnabled ?: JSONObject.NULL)
+                    put("hotspotUpstream", physicalTarget ?: JSONObject.NULL)
                     put("hotspotVpnShare", hotspotSettings.vpnShareTarget)
                     put("wirelessAdbMode", WirelessAdbController.policy(appCtx).mode.name.lowercase())
                 }.toString()

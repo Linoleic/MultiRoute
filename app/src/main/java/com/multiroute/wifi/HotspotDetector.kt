@@ -79,12 +79,14 @@ object HotspotDetector {
     /**
      * Probes current personal hotspot (SoftAP) state and operating frequency.
      */
-    fun checkHotspotState(context: Context): HotspotInfo {
+    fun checkHotspotState(context: Context): HotspotInfo = probeHotspotState(context) ?: HotspotInfo()
+
+    internal fun probeHotspotState(context: Context): HotspotInfo? {
         // 1. Check sticky broadcast android.net.wifi.WIFI_AP_STATE_CHANGED
         val stickyIntent = runCatching {
             context.registerReceiver(null, IntentFilter("android.net.wifi.WIFI_AP_STATE_CHANGED"))
         }.getOrNull()
-        val apState = stickyIntent?.getIntExtra("wifi_state", 11) ?: 11
+        val apState = stickyIntent?.getIntExtra("wifi_state", -1)
         val isApBroadcastActive = (apState == 13 || apState == 12)
 
         // 2. Fallback check via WifiManager reflection if broadcast is absent
@@ -93,12 +95,12 @@ object HotspotDetector {
             runCatching {
                 val method = wm?.javaClass?.getMethod("isWifiApEnabled")
                 method?.isAccessible = true
-                (method?.invoke(wm) as? Boolean) ?: false
-            }.getOrDefault(false)
+                method?.invoke(wm) as? Boolean
+            }.getOrNull()
         } else true
 
-        if (!isApBroadcastActive && !isApManagerActive) {
-            return HotspotInfo(isEnabled = false)
+        if (isApManagerActive != true) {
+            return if (isApManagerActive == false || apState == 11) HotspotInfo() else null
         }
 
         // 3. AP is active -> query nl80211 AP interfaces via `iw dev`

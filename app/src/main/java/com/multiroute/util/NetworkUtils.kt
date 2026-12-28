@@ -340,7 +340,7 @@ object NetworkUtils {
         val inventory = async { CellularSubscriptions.read(context, useLastConfirmed = true) }
         val result = mutableListOf<NetworkChannel>()
         val wifiDetails = getConnectedWifiDetails()
-        val hotspotInfo = runCatching { com.multiroute.wifi.DualWifiManager.checkHotspotState(context) }.getOrNull()
+        val hotspotInfo = runCatching { com.multiroute.wifi.HotspotDetector.probeHotspotState(context) }.getOrNull()
         val subscriptions = inventory.await()
         val activeDefault = cm.activeNetwork
 

@@ -27,11 +27,11 @@ internal class HotspotShellHelper(
         return success
     }
 
-    fun getHotspotUpstream(): String {
-        val lines = shell.executeShellWithOutput("settings get global $SETTING_HOTSPOT_UPSTREAM")
-        val res = lines.firstOrNull()?.trim() ?: ""
-        return if (res.isEmpty() || res == "null") "default" else res
-    }
+    fun getHotspotUpstream(): String = readHotspotUpstream() ?: "default"
+
+    fun readHotspotUpstream(): String? = parseSavedHotspotUpstream(
+        shell.runCommand("settings get global $SETTING_HOTSPOT_UPSTREAM")
+    )
 
     fun getHotspotActiveUpstream(): String {
         val lines = shell.executeShellWithOutput("dumpsys tethering 2>/dev/null | grep -i 'current upstream interface'")
@@ -90,5 +90,15 @@ internal class HotspotShellHelper(
         } else {
             HotspotHookState.UNKNOWN
         }
+    }
+}
+
+internal fun parseSavedHotspotUpstream(result: ShellExecResult): String? {
+    if (!result.completedCleanly || result.timedOut || result.exitCode != 0) return null
+    val value = result.output.singleOrNull()?.trim() ?: return null
+    return when {
+        value == "null" -> "default"
+        value.matches(Regex("[a-zA-Z0-9_.:-]+")) -> value
+        else -> null
     }
 }

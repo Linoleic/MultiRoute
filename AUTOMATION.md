@@ -85,6 +85,8 @@ Use an explicit ordered broadcast to receive the JSON response in `resultData`. 
 
 ### `get_status` Response (`data` JSON)
 
+`hotspotActive` reports the Wi-Fi hotspot state at query time. `hotspotUpstream` reports the saved physical target, which may differ from the current route. Either field is `null` if its source is unavailable.
+
 ```json
 {
   "routingPaused": false,

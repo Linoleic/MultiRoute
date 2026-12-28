@@ -272,6 +272,8 @@ object SuHelper {
     fun setHotspotUpstream(target: String): Boolean =
         hotspot.setHotspotUpstream(target)
 
+    internal fun readHotspotUpstream(): String? = hotspot.readHotspotUpstream()
+
     fun getHotspotUpstream(): String =
         hotspot.getHotspotUpstream()
 
