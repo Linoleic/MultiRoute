@@ -303,7 +303,7 @@ Runs reachability/RTT (`probeSingleChannelHealth`) and dual-stack IPv4/IPv6 publ
 
 ### `reset_app`
 
-Reset base routing, independent Internet blocks and IPv6 restrictions for one app or, with confirmation, all apps. Clear routing rules in Settings removes base routes only. Both actions retain scenarios.
+Reset base routing, independent Internet blocks and IPv6 restrictions for one app or, with confirmation, all apps. Clear routing rules in the App routing menu removes base routes only. Both actions retain scenarios.
 
 - **Parameters**:
   - Single app: `package` (or `rule_key`)

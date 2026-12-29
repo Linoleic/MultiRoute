@@ -5,6 +5,46 @@ Release notes are generated from the matching `## vX.Y.Z` section, verbatim. Kee
 bilingual, Chinese first: the release page is what most users read.
 -->
 
+## Unreleased
+
+**中文**
+
+### 新增
+
+- 新增独立禁网开关，支持批量操作和自动化控制，禁网时保留原分流目标（[#17](https://github.com/Linoleic/MultiRoute/issues/17)）。
+
+### 变更
+
+- 暂停分流、切换场景、恢复系统默认或清空基础分流规则时，独立禁网仍然生效，解除后按当前规则分流。
+- 出口核验只统计当前路由生效后新增的出站数据包，保留累计收发流量。
+
+### 修复
+
+- 修复场景编辑器误报「仅限 Wi-Fi」或「仅限 VPN」离线，以及从拓扑查看出口时遗漏相关应用的问题。
+- 修复自动化指令可能丢失执行结果、暂停分流后仍报告生效场景的问题。
+- 修复自动化冷启动时读取热点状态不准确，以及热点或上游设置失败时仍提示成功的问题。
+- 修复生成自动化指令时副卡热点上游目标无效、同名场景难以区分的问题。
+- 修复导入旧版配置后动态配色设置可能改变的问题。
+
+**English**
+
+### Added
+
+- Block or unblock apps without replacing saved routes, including through batch actions and automation ([#17](https://github.com/Linoleic/MultiRoute/issues/17)).
+
+### Changed
+
+- App blocks stay active across routing pauses, scenario changes and route resets until you unblock the app to resume routing under the current rules.
+- Egress verification uses only new outbound packets since the current route took effect and preserves cumulative traffic totals.
+
+### Fixed
+
+- Fixed incorrect offline labels for Wi-Fi only and VPN only in the scenario editor and missing apps in topology egress filters.
+- Fixed missing automation results and scenarios reported as active while routing was paused.
+- Fixed inaccurate hotspot status on cold start and false success reports when automation failed to change the hotspot or its upstream.
+- Fixed invalid secondary SIM hotspot targets and ambiguous scenario names in the automation command builder.
+- Fixed dynamic color settings changing when importing older backups.
+
 ## v1.20.0 - 2026-12-27
 
 **中文**

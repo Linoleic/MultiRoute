@@ -72,7 +72,7 @@ From v1.2 onward, the package ID changed from `com.multiroute` to `io.github.lin
 <details>
 <summary>Uninstalling / Cleaning Up</summary>
 
-1. Inside the app: set Hotspot Upstream back to **System Default**, disable Hotspot VPN sharing and clear hotspot client policies, disconnect any managed Secondary Wi-Fi, and run **App routing → menu → Clear all app routing rules**.
+1. Inside the app: set Hotspot Upstream back to **System Default**, disable Hotspot VPN sharing and clear hotspot client policies, disconnect any managed Secondary Wi-Fi, disable scenarios, remove app blocks and IPv6 restrictions, then select **App routing → menu → Clear routing rules**.
 2. If Dual Wi-Fi was used, revert any device/overlay changes that were applied before using MultiRoute and remove `/data/adb/service.d/01-multiroute-dualwifi.sh` if present.
 3. Disable MultiRoute in LSPosed Manager, uninstall the APK, and reboot.
 - If the app cannot be opened before removal, see [manual cleanup commands](ARCHITECTURE.md#5-manual-cleanup-commands).
@@ -86,10 +86,11 @@ From v1.2 onward, the package ID changed from `com.multiroute` to `io.github.lin
 MultiRoute provides five main destinations (**App routing**, **Channels**, **Stats**, **Tools**, and **Settings**), using bottom navigation on narrow screens and a navigation rail with list-detail panes on wide screens:
 
 ### 1. App Routing
-- **Single-app routing panel & quick policies**: Tap an app (or its `(999)` clone / work profile entry) to open its live-updating routing panel. Assign a channel or use quick policy tiles for **Wi-Fi only**, **VPN only**, or **Block internet** (tap again to reset to System Default); the list also supports quick-policy filter chips and pull-to-refresh.
-- **Batch assignment**: Long-press an item to enter multi-select mode and assign or reset multiple apps together (including quick policies).
+- **Per-app routing**: Tap an app, clone or work profile entry to assign a channel or choose **Wi-Fi only** or **VPN only**.
+- **Independent app blocks**: **Block internet** keeps the saved route and stays active across pauses and scenario changes until you tap **Unblock** to resume routing under the current rules.
+- **Batch actions**: Long-press an app to select multiple apps and change their routes, block them or unblock them together.
 - **Scenario plans**: Save assignments as named plans with primary triggers (*Wi-Fi network*, *Dual Wi-Fi online*, *Cellular only*, *Always*, or *Manual*), an optional **VPN state condition** (*Any* / *When VPN is on* / *When VPN is off*), and **VPN app filters** (*All VPNs* / *Only selected* / *Exclude selected*, e.g., excluding Tailscale), including a **Pause all base routing rules** option (falls back to system default without losing saved base rules). Plans support drag-handle reordering, per-plan enable switches, a **Plans off** mode, and a decoupled full-screen **Edit apps** editor, while the top-bar chip shows a concise label and a `+N` badge when multiple plans match. Plans re-evaluate automatically on link or VPN changes, both in the foreground and when MultiRoute is closed (with batched `ip rule` / `iptables-restore` sync and freeze-bypass wakeup).
-- **Rule actions**: Use the toolbar menu to toggle **Pause all routing** (with a 1-tap Resume banner while paused), reapply rules, or clear all app routing rules.
+- **Rule actions**: Use the toolbar menu to pause or reapply routing, or choose **Clear routing rules** to remove only base routes and keep app blocks, IPv6 restrictions and scenarios.
 
 ### 2. Channels
 - **Channel list**: View active links (`Primary Wi-Fi`, `Secondary Wi-Fi`, `Cellular`, app-labeled `VPN · <App> (<iface>)`, `Hotspot` downlinks, `Ethernet`) with live RX/TX speeds and status badges; dual-SIM devices sort the default data SIM first and show system `VALIDATED` / `Unvalidated` badges on channel cards and details.
