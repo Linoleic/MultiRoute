@@ -299,7 +299,7 @@ internal class AppRoutingDelegate(
             } else {
                 val effective = resolveEffectiveAppTargets(routing.baseApps, state.channels, state.scenario).targetsByRuleKey
                 val alias = state.channels.firstOrNull { it.id == channelId }?.interfaceName
-                val endpoints = PolicyEndpoints(state.channels)
+                val endpoints = PolicyEndpoints(state.channels, state.activeFailovers)
                 val matched = routing.baseApps.filter { app ->
                     val target = effective[app.ruleKey] ?: app.targetChannelId
                     endpoints.matches(target, channelId, alias)
@@ -675,7 +675,7 @@ internal class AppRoutingDelegate(
             val effectiveTargets = if (routing.filterByEffectiveChannel) {
                 resolveEffectiveAppTargets(allApps, channels, state.scenario).targetsByRuleKey
             } else emptyMap()
-            val endpoints = if (routing.filterByEffectiveChannel) PolicyEndpoints(channels) else null
+            val endpoints = if (routing.filterByEffectiveChannel) PolicyEndpoints(channels, state.activeFailovers) else null
             val filterInterface = channels.firstOrNull { it.id == filterChannel }?.interfaceName
 
             val filtered = allApps.filter { app ->
@@ -721,6 +721,7 @@ internal class AppRoutingDelegate(
     }
 }
 
+internal const val FILTER_TOPOLOGY_BLOCKED = "topology:blocked"
 internal const val FILTER_PROXY_EGRESS = "gateway"
 internal const val FILTER_IPV6_DISABLED = "ipv6_disabled"
 

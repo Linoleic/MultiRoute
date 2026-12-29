@@ -9,6 +9,7 @@ import com.multiroute.model.CHANNEL_WIFI_ONLY
 import com.multiroute.model.NetworkChannel
 import com.multiroute.model.ScenarioProfile
 import com.multiroute.model.ScenarioTrigger
+import com.multiroute.util.ChannelFailoverResolver
 import com.multiroute.util.CgroupHookEvidence
 import com.multiroute.util.ClashProxyUpstreamClient.Selector
 import com.multiroute.util.SocketEvidence
@@ -1022,6 +1023,44 @@ class NetworkTopologyTest {
         val blockedNoWifi = withoutWifi.egresses.filterIsInstance<TopologyNode.Blocked>().single()
         assertEquals(1, blockedNoWifi.appCount)
         assertEquals(blockedNoWifi.id, withoutWifi.edgeFrom(withoutWifi.sources.single()).to)
+    }
+
+    @Test
+    fun blockedShortcutIncludesIndependentAndOfflineBlocksButNotOtherConfiguredApps() {
+        val apps = listOf(
+            app(1).copy(internetBlocked = true), app(2, "rmnet_data9"), app(3, wifi.id),
+            app(4, CHANNEL_VPN_ONLY), app(5, "wlan9"), app(6)
+        ).mapIndexed { index, item -> item.copy(uid = 10001 + index) }
+        val channels = listOf(wifi)
+        val effective = resolveEffectiveAppTargets(apps, channels, ScenarioUiState())
+        val failovers = mapOf("rmnet_data9" to ChannelFailoverResolver.BACKUP_BLOCK_OFFLINE)
+        val graph = buildNetworkTopology(
+            channels, apps, emptyMap(), DualWifiStatus(), ProxyUpstreamUiState(), null, null,
+            effective, activeFailovers = failovers
+        )
+        val sink = graph.egresses.filterIsInstance<TopologyNode.Blocked>().single()
+        assertEquals(setOf(CHANNEL_BLOCK, "rmnet_data9", CHANNEL_VPN_ONLY), sink.targets)
+        fun filtered(endpoints: PolicyEndpoints) = apps.filter {
+            endpoints.matches(effective.targetsByRuleKey.getValue(it.ruleKey), FILTER_TOPOLOGY_BLOCKED, null)
+        }
+        val matches = filtered(PolicyEndpoints(channels, failovers))
+        assertEquals(listOf(apps[0], apps[1], apps[3]), matches)
+        assertEquals(sink.appCount, matches.size)
+        assertEquals(listOf(apps[0], apps[3]), filtered(PolicyEndpoints(channels)))
+        assertEquals(listOf(apps[0]), filtered(PolicyEndpoints(channels + vpn)))
+    }
+
+    @Test
+    fun blockedShortcutResolvesInterfaceAliasesAndIgnoresSuccessfulFailovers() {
+        for (key in listOf(cellular.id, cellular.interfaceName)) {
+            val endpoints = PolicyEndpoints(listOf(cellular, wifi), mapOf(
+                key to ChannelFailoverResolver.BACKUP_BLOCK_OFFLINE, "wlan9" to wifi.id
+            ))
+            assertTrue(endpoints.matches(cellular.id, FILTER_TOPOLOGY_BLOCKED, null))
+            assertTrue(endpoints.matches(cellular.interfaceName, FILTER_TOPOLOGY_BLOCKED, null))
+            assertFalse(endpoints.matches("wlan9", FILTER_TOPOLOGY_BLOCKED, null))
+            assertFalse(endpoints.matches(CHANNEL_WIFI_ONLY, FILTER_TOPOLOGY_BLOCKED, null))
+        }
     }
 
     @Test

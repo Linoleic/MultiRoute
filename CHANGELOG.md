@@ -21,6 +21,7 @@ bilingual, Chinese first: the release page is what most users read.
 ### 修复
 
 - 修复场景编辑器误报「仅限 Wi-Fi」或「仅限 VPN」离线，以及从拓扑查看出口时遗漏相关应用的问题。
+- 修复多种阻断原因并存时，拓扑中的「查看已阻断应用」可能漏列或误列应用的问题。
 - 修复自动化指令可能丢失执行结果、暂停分流后仍报告生效场景的问题。
 - 修复自动化冷启动时读取热点状态不准确，以及热点或上游设置失败时仍提示成功的问题。
 - 修复生成自动化指令时副卡热点上游目标无效、同名场景难以区分的问题。
@@ -40,6 +41,7 @@ bilingual, Chinese first: the release page is what most users read.
 ### Fixed
 
 - Fixed incorrect offline labels for Wi-Fi only and VPN only in the scenario editor and missing apps in topology egress filters.
+- Fixed missing or unrelated apps in the topology’s blocked apps list when multiple blocking conditions applied.
 - Fixed missing automation results and scenarios reported as active while routing was paused.
 - Fixed inaccurate hotspot status on cold start and false success reports when automation failed to change the hotspot or its upstream.
 - Fixed invalid secondary SIM hotspot targets and ambiguous scenario names in the automation command builder.

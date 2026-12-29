@@ -199,7 +199,9 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
                 .collect(appRoutingDelegate::setProxyGatewayRuleKeys)
         }
         viewModelScope.launch {
-            uiState.map { if (it.routing.filterByEffectiveChannel) it.channels to it.scenario else null }
+            uiState.map {
+                if (it.routing.filterByEffectiveChannel) Triple(it.channels, it.scenario, it.activeFailovers) else null
+            }
                 .distinctUntilChanged().collect { if (it != null) appRoutingDelegate.filterApps() }
         }
         viewModelScope.launch {

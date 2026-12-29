@@ -597,13 +597,7 @@ fun ChannelsTab(
                                 is TopologyNode.Offline -> emptyList()
                                 is TopologyNode.Blocked -> listOf(
                                     TopologyShortcut(R.string.topology_action_blocked_apps) {
-                                        val filterTarget = activeNode.targets.singleOrNull()
-                                            ?: if (activeNode.targets.all { com.multiroute.model.PolicyTargets.isPolicyTarget(it) }) {
-                                                com.multiroute.model.CHANNEL_BLOCK
-                                            } else {
-                                                "configured"
-                                            }
-                                        viewModel.openTopologyApps(filterTarget)
+                                        viewModel.openTopologyApps(FILTER_TOPOLOGY_BLOCKED)
                                     }
                                 )
                             }

@@ -285,6 +285,7 @@ private fun AppRulesContent(
                             uiState.channels.none { !it.isHotspot && (it.id == selectedTarget || it.interfaceName == selectedTarget) }
                         ) {
                             val label = when {
+                                selectedTarget == FILTER_TOPOLOGY_BLOCKED -> stringResource(R.string.topology_blocked_title)
                                 selectedTarget == CHANNEL_DEFAULT -> stringResource(R.string.vm_system_default)
                                 com.multiroute.model.PolicyTargets.isPolicyTarget(selectedTarget) ->
                                     NetworkUtils.savedTargetLabel(LocalContext.current, selectedTarget)
