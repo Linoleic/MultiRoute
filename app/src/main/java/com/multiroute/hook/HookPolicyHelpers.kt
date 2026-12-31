@@ -424,4 +424,29 @@ internal object HookPolicyHelpers {
             return true to popNextLocked()
         }
     }
+
+    data class ProviderCallAttempt<T>(val strategy: String, val invoke: () -> T?)
+
+    data class ProviderCallOutcome<T>(
+        val result: T?,
+        val strategy: String?,
+        val errors: List<String>
+    )
+
+    fun <T> invokeProviderWithFallback(attempts: List<ProviderCallAttempt<T>>): ProviderCallOutcome<T> {
+        val errors = mutableListOf<String>()
+        for (attempt in attempts) {
+            try {
+                val value = attempt.invoke()
+                if (value != null) {
+                    return ProviderCallOutcome(result = value, strategy = attempt.strategy, errors = errors)
+                }
+                errors += "${attempt.strategy}: null"
+            } catch (t: Throwable) {
+                val detail = t.message?.takeIf { it.isNotBlank() } ?: t.javaClass.simpleName
+                errors += "${attempt.strategy}: $detail"
+            }
+        }
+        return ProviderCallOutcome(result = null, strategy = null, errors = errors)
+    }
 }

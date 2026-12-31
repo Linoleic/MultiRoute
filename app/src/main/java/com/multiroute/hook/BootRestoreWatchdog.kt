@@ -1,5 +1,6 @@
 package com.multiroute.hook
 
+import android.content.AttributionSource
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
@@ -13,12 +14,15 @@ import android.net.NetworkRequest
 import android.net.Uri
 import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
+import android.os.Binder
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.IBinder
 import android.os.Process
 import android.os.SystemClock
+import android.os.UserHandle
 import android.os.UserManager
 import android.util.Log
 import com.multiroute.BuildConfig
@@ -628,7 +632,7 @@ internal class BootRestoreWatchdog(
                     HOOK_TAG,
                     "[VpnRoutes] Provider sync timed out after ${VPN_SYNC_TIMEOUT_MS}ms; falling back to broadcast"
                 )
-                dispatchRestoreBroadcast(routesOnly = true)
+                dispatchRestoreBroadcast(routesOnly = true, reason = REASON_LINK_CHANGED)
                 if (vpnSyncState.hasPending()) {
                     scheduleVpnReconcile(VPN_SYNC_DEBOUNCE_MS)
                 }
@@ -637,16 +641,32 @@ internal class BootRestoreWatchdog(
         callbackHandler.postDelayed(timeoutGuard, VPN_SYNC_TIMEOUT_MS)
         vpnSyncExecutor.execute {
             try {
-                val result = context.contentResolver.call(
-                    Uri.parse("content://" + RouteConfigProvider.AUTHORITY),
-                    RouteConfigProvider.METHOD_RESYNC_VPN_ROUTES, null, null
+                val outcome = callRouteConfigProvider(
+                    context = context,
+                    method = RouteConfigProvider.METHOD_RESYNC_VPN_ROUTES,
+                    arg = null,
+                    extras = null
                 )
-                val success = result?.getBoolean("success") == true
-                xposed.log(Log.INFO, HOOK_TAG, "[VpnRoutes] Background rule sync completed: $success")
-                if (!success) dispatchRestoreBroadcast(routesOnly = true)
+                if (outcome.result != null) {
+                    val success = outcome.result.getBoolean("success") == true
+                    xposed.log(
+                        Log.INFO,
+                        HOOK_TAG,
+                        "[VpnRoutes] Background rule sync completed: $success (via ${outcome.strategy})"
+                    )
+                    if (!success) dispatchRestoreBroadcast(routesOnly = true, reason = REASON_LINK_CHANGED)
+                } else {
+                    xposed.log(
+                        Log.WARN,
+                        HOOK_TAG,
+                        "[VpnRoutes] Provider sync failed (${outcome.errors.joinToString("; ")}; " +
+                            "${describeProviderResolution(context)})"
+                    )
+                    dispatchRestoreBroadcast(routesOnly = true, reason = REASON_LINK_CHANGED)
+                }
             } catch (t: Throwable) {
                 xposed.log(Log.WARN, HOOK_TAG, "[VpnRoutes] Provider sync failed: ${t.message}")
-                dispatchRestoreBroadcast(routesOnly = true)
+                dispatchRestoreBroadcast(routesOnly = true, reason = REASON_LINK_CHANGED)
             } finally {
                 callbackHandler.post {
                     callbackHandler.removeCallbacks(timeoutGuard)
@@ -889,35 +909,163 @@ internal class BootRestoreWatchdog(
      * 3. holds an active provider reference until sync completes so the process is not re-frozen mid-sync.
      */
     private fun dispatchRestoreViaProvider(routesOnly: Boolean, reason: String): Boolean {
-        return try {
-            val context = SystemServerEnv.systemContext() ?: return false
-            val extras = Bundle().apply {
-                putBoolean(RouteConfigProvider.EXTRA_ROUTES_ONLY, routesOnly)
-            }
-            val result = context.contentResolver.call(
-                Uri.parse("content://" + RouteConfigProvider.AUTHORITY),
-                RouteConfigProvider.METHOD_RESTORE_RULES,
-                reason,
-                extras
+        val context = SystemServerEnv.systemContext() ?: return false
+        val extras = Bundle().apply {
+            putBoolean(RouteConfigProvider.EXTRA_ROUTES_ONLY, routesOnly)
+        }
+        val outcome = callRouteConfigProvider(
+            context = context,
+            method = RouteConfigProvider.METHOD_RESTORE_RULES,
+            arg = reason,
+            extras = extras
+        )
+        val result = outcome.result
+        if (result == null) {
+            xposed.log(
+                Log.WARN,
+                HOOK_TAG,
+                "[BootRestore] Provider restore failed (${outcome.errors.joinToString("; ")}; " +
+                    "${describeProviderResolution(context)})"
             )
-            val success = result?.getBoolean("success") == true
-            if (success) {
-                xposed.log(
-                    Log.INFO,
-                    HOOK_TAG,
-                    "[BootRestore] Restore completed via provider (reason=$reason, routesOnly=$routesOnly)."
-                )
+            return false
+        }
+        val success = result.getBoolean("success") == true
+        if (success) {
+            xposed.log(
+                Log.INFO,
+                HOOK_TAG,
+                "[BootRestore] Restore completed via provider (reason=$reason, routesOnly=$routesOnly, via ${outcome.strategy})."
+            )
+        } else {
+            xposed.log(
+                Log.WARN,
+                HOOK_TAG,
+                "[BootRestore] Provider restore returned false (reason=$reason, via ${outcome.strategy}); falling back to broadcast."
+            )
+        }
+        return success
+    }
+
+    private fun callRouteConfigProvider(
+        context: Context,
+        method: String,
+        arg: String?,
+        extras: Bundle?
+    ): HookPolicyHelpers.ProviderCallOutcome<Bundle> {
+        val providerUri = Uri.parse("content://" + RouteConfigProvider.AUTHORITY)
+        val identity = Binder.clearCallingIdentity()
+        return try {
+            val attempts = listOf(
+                HookPolicyHelpers.ProviderCallAttempt(strategy = "default") {
+                    context.contentResolver.call(providerUri, method, arg, extras)
+                },
+                HookPolicyHelpers.ProviderCallAttempt(strategy = "user0") {
+                    val user0Context = createUser0Context(context)
+                        ?: throw IllegalStateException("createContextAsUser unavailable")
+                    user0Context.contentResolver.call(providerUri, method, arg, extras)
+                },
+                HookPolicyHelpers.ProviderCallAttempt(strategy = "external") {
+                    callProviderExternal(context, RouteConfigProvider.AUTHORITY, method, arg, extras)
+                }
+            )
+            HookPolicyHelpers.invokeProviderWithFallback(attempts)
+        } finally {
+            Binder.restoreCallingIdentity(identity)
+        }
+    }
+
+    private fun callProviderExternal(
+        context: Context,
+        authority: String,
+        method: String,
+        arg: String?,
+        extras: Bundle?
+    ): Bundle? {
+        val amClass = Class.forName("android.app.ActivityManager")
+        val am = amClass.getMethod("getService").invoke(null)
+            ?: throw IllegalStateException("IActivityManager unavailable")
+        val token: IBinder = Binder()
+        val getExternal = am.javaClass.getMethod(
+            "getContentProviderExternal",
+            String::class.java,
+            Int::class.javaPrimitiveType,
+            IBinder::class.java,
+            String::class.java
+        )
+        val holder = getExternal.invoke(am, authority, 0, token, "*multiroute*")
+            ?: throw IllegalStateException("getContentProviderExternal returned null")
+        try {
+            val providerField = holder.javaClass.getField("provider").apply { isAccessible = true }
+            val provider = providerField.get(holder)
+                ?: throw IllegalStateException("ContentProviderHolder.provider is null")
+            val iProviderClass = Class.forName("android.content.IContentProvider")
+            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val attribution = runCatching { context.attributionSource }.getOrNull()
+                    ?: AttributionSource.Builder(Process.myUid()).setPackageName("android").build()
+                val callMethod = iProviderClass.getMethod(
+                    "call",
+                    AttributionSource::class.java,
+                    String::class.java,
+                    String::class.java,
+                    String::class.java,
+                    Bundle::class.java
+                ).apply { isAccessible = true }
+                callMethod.invoke(provider, attribution, authority, method, arg, extras) as? Bundle
             } else {
-                xposed.log(
-                    Log.WARN,
-                    HOOK_TAG,
-                    "[BootRestore] Provider restore returned $success (reason=$reason); falling back to broadcast."
-                )
+                val callMethod = iProviderClass.getMethod(
+                    "call",
+                    String::class.java,
+                    String::class.java,
+                    String::class.java,
+                    String::class.java,
+                    String::class.java,
+                    Bundle::class.java
+                ).apply { isAccessible = true }
+                callMethod.invoke(provider, "android", null, authority, method, arg, extras) as? Bundle
             }
-            success
-        } catch (t: Throwable) {
-            xposed.log(Log.WARN, HOOK_TAG, "[BootRestore] Provider restore failed: ${t.message}")
-            false
+        } finally {
+            runCatching {
+                val removeAsUser = am.javaClass.getMethod(
+                    "removeContentProviderExternalAsUser",
+                    String::class.java,
+                    IBinder::class.java,
+                    Int::class.javaPrimitiveType
+                )
+                removeAsUser.invoke(am, authority, token, 0)
+            }.onFailure {
+                runCatching {
+                    val remove = am.javaClass.getMethod(
+                        "removeContentProviderExternal",
+                        String::class.java,
+                        IBinder::class.java
+                    )
+                    remove.invoke(am, authority, token)
+                }
+            }
+        }
+    }
+
+    private fun createUser0Context(context: Context): Context? = runCatching {
+        val method = Context::class.java.getMethod(
+            "createContextAsUser",
+            UserHandle::class.java,
+            Int::class.javaPrimitiveType
+        )
+        method.invoke(context, UserHandle.getUserHandleForUid(0), 0) as? Context
+    }.getOrNull()
+
+    private fun describeProviderResolution(context: Context): String {
+        val info = runCatching {
+            context.packageManager.resolveContentProvider(RouteConfigProvider.AUTHORITY, 0)
+        }.getOrNull() ?: runCatching {
+            createUser0Context(context)
+                ?.packageManager
+                ?.resolveContentProvider(RouteConfigProvider.AUTHORITY, 0)
+        }.getOrNull()
+        return if (info == null) {
+            "resolved=null"
+        } else {
+            "resolved=${info.packageName}/exported=${info.exported}/enabled=${info.enabled}"
         }
     }
 

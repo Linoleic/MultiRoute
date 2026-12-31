@@ -183,6 +183,43 @@ class BootRestoreWatchdogTest {
         )
     }
 
+    @Test
+    fun routeConfigProviderIsExportedWithDumpPermissionAndAuthChecks() {
+        val manifestFile = listOf(
+            File("src/main/AndroidManifest.xml"),
+            File("app/src/main/AndroidManifest.xml")
+        ).first { it.isFile }
+        val manifest = manifestFile.readText()
+        val providerBlock = Regex("""<provider[^>]*android:name="\.data\.RouteConfigProvider"[^>]*/>""")
+            .find(manifest)
+            ?.value
+        assertTrue("RouteConfigProvider declaration not found in manifest", providerBlock != null)
+        assertTrue(providerBlock!!.contains("""android:exported="true""""))
+        assertTrue(providerBlock.contains("""android:permission="android.permission.DUMP""""))
+
+        val providerFile = listOf(
+            File("src/main/java/com/multiroute/data/RouteConfigProvider.kt"),
+            File("app/src/main/java/com/multiroute/data/RouteConfigProvider.kt")
+        ).first { it.isFile }
+        val providerSource = providerFile.readText()
+        val getRouteSection = providerSource.substringAfter("METHOD_GET_ROUTE ->").substringBefore("METHOD_SET_ROUTE ->")
+        val setRouteSection = providerSource.substringAfter("METHOD_SET_ROUTE ->").substringBefore("return null\n    }")
+        assertTrue("METHOD_GET_ROUTE must check isAuthorizedInternalCallUid", getRouteSection.contains("isAuthorizedInternalCallUid"))
+        assertTrue("METHOD_SET_ROUTE must check isAuthorizedInternalCallUid", setRouteSection.contains("isAuthorizedInternalCallUid"))
+    }
+
+    @Test
+    fun watchdogIncludesUser0AndExternalProviderFallbacks() {
+        val sourceFile = listOf(
+            File("src/main/java/com/multiroute/hook/BootRestoreWatchdog.kt"),
+            File("app/src/main/java/com/multiroute/hook/BootRestoreWatchdog.kt")
+        ).first { it.isFile }
+        val source = sourceFile.readText()
+        assertTrue(source.contains("createContextAsUser"))
+        assertTrue(source.contains("getContentProviderExternal"))
+        assertTrue(source.contains("removeContentProviderExternal"))
+    }
+
     private fun extractCallArguments(source: String, prefix: String): List<String> {
         val calls = mutableListOf<String>()
         var searchFrom = 0

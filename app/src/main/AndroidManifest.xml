@@ -62,11 +62,14 @@
             </intent-filter>
         </activity>
 
-        <!-- ContentProvider to distribute routing rules to hooked apps (internal only) -->
+        <!-- ContentProvider invoked by system_server (UID 1000) to restore/resync routes even when backgrounded/frozen.
+             Exported so OEM ContentProviderHelper filters do not reject cross-package resolution, while locked down
+             by android.permission.DUMP at manifest level and strict Binder.getCallingUid() checks in call(). -->
         <provider
             android:name=".data.RouteConfigProvider"
             android:authorities="com.multiroute.provider"
-            android:exported="false" />
+            android:exported="true"
+            android:permission="android.permission.DUMP" />
 
         <!-- Exported automation API (disabled by default; gated by master switch + token / root UID) -->
         <provider

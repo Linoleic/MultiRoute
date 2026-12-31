@@ -416,6 +416,90 @@ class HookPolicyHelpersTest {
         assertTrue(cancelCount > 0)
     }
 
+    @Test
+    fun invokeProviderWithFallbackStopsOnFirstNonNullResult() {
+        val called = mutableListOf<String>()
+        val outcome = HookPolicyHelpers.invokeProviderWithFallback(
+            listOf(
+                HookPolicyHelpers.ProviderCallAttempt("default") { called += "default"; "ok" },
+                HookPolicyHelpers.ProviderCallAttempt("user0") { called += "user0"; "fallback" },
+                HookPolicyHelpers.ProviderCallAttempt("external") { called += "external"; "ext" }
+            )
+        )
+        assertEquals("ok", outcome.result)
+        assertEquals("default", outcome.strategy)
+        assertEquals(emptyList<String>(), outcome.errors)
+        assertEquals(listOf("default"), called)
+    }
+
+    @Test
+    fun invokeProviderWithFallbackRecoversViaUser0AfterUnknownAuthority() {
+        val called = mutableListOf<String>()
+        val outcome = HookPolicyHelpers.invokeProviderWithFallback(
+            listOf(
+                HookPolicyHelpers.ProviderCallAttempt("default") {
+                    called += "default"
+                    throw IllegalArgumentException("Unknown authority com.multiroute.provider")
+                },
+                HookPolicyHelpers.ProviderCallAttempt("user0") {
+                    called += "user0"
+                    "recovered"
+                },
+                HookPolicyHelpers.ProviderCallAttempt("external") {
+                    called += "external"
+                    "ext"
+                }
+            )
+        )
+        assertEquals("recovered", outcome.result)
+        assertEquals("user0", outcome.strategy)
+        assertEquals(listOf("default: Unknown authority com.multiroute.provider"), outcome.errors)
+        assertEquals(listOf("default", "user0"), called)
+    }
+
+    @Test
+    fun invokeProviderWithFallbackRecoversViaExternalAfterThrowAndNull() {
+        val outcome = HookPolicyHelpers.invokeProviderWithFallback(
+            listOf(
+                HookPolicyHelpers.ProviderCallAttempt("default") {
+                    throw IllegalArgumentException("Unknown authority com.multiroute.provider")
+                },
+                HookPolicyHelpers.ProviderCallAttempt("user0") { null },
+                HookPolicyHelpers.ProviderCallAttempt("external") { "ext_ok" }
+            )
+        )
+        assertEquals("ext_ok", outcome.result)
+        assertEquals("external", outcome.strategy)
+        assertEquals(
+            listOf(
+                "default: Unknown authority com.multiroute.provider",
+                "user0: null"
+            ),
+            outcome.errors
+        )
+    }
+
+    @Test
+    fun invokeProviderWithFallbackReturnsAllErrorsWhenEveryStrategyFails() {
+        val outcome = HookPolicyHelpers.invokeProviderWithFallback<String>(
+            listOf(
+                HookPolicyHelpers.ProviderCallAttempt("default") { throw SecurityException("denied") },
+                HookPolicyHelpers.ProviderCallAttempt("user0") { null },
+                HookPolicyHelpers.ProviderCallAttempt("external") { throw IllegalStateException() }
+            )
+        )
+        assertNull(outcome.result)
+        assertNull(outcome.strategy)
+        assertEquals(
+            listOf(
+                "default: denied",
+                "user0: null",
+                "external: IllegalStateException"
+            ),
+            outcome.errors
+        )
+    }
+
     private class Vpn
 
     private class StubVpnManagerService {

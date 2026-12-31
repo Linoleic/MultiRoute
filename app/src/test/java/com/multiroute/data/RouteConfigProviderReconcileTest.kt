@@ -1,6 +1,9 @@
 package com.multiroute.data
 
+import android.os.Process
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RouteConfigProviderReconcileTest {
@@ -79,5 +82,24 @@ class RouteConfigProviderReconcileTest {
             ),
             result
         )
+    }
+
+    @Test
+    fun `isAuthorizedSystemCallUid allows only SYSTEM_UID`() {
+        assertTrue(RouteConfigProvider.isAuthorizedSystemCallUid(Process.SYSTEM_UID))
+        assertFalse(RouteConfigProvider.isAuthorizedSystemCallUid(0))
+        assertFalse(RouteConfigProvider.isAuthorizedSystemCallUid(2000))
+        assertFalse(RouteConfigProvider.isAuthorizedSystemCallUid(10234))
+        assertFalse(RouteConfigProvider.isAuthorizedSystemCallUid(10555))
+    }
+
+    @Test
+    fun `isAuthorizedInternalCallUid allows only SYSTEM_UID and own UID`() {
+        val ownUid = 10234
+        assertTrue(RouteConfigProvider.isAuthorizedInternalCallUid(Process.SYSTEM_UID, ownUid))
+        assertTrue(RouteConfigProvider.isAuthorizedInternalCallUid(ownUid, ownUid))
+        assertFalse(RouteConfigProvider.isAuthorizedInternalCallUid(0, ownUid))
+        assertFalse(RouteConfigProvider.isAuthorizedInternalCallUid(2000, ownUid))
+        assertFalse(RouteConfigProvider.isAuthorizedInternalCallUid(10555, ownUid))
     }
 }

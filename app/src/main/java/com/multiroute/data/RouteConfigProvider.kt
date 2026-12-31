@@ -34,6 +34,12 @@ class RouteConfigProvider : ContentProvider() {
         const val METHOD_GET_ROUTE = "getRoute"
         const val METHOD_SET_ROUTE = "setRoute"
         const val KEY_CHANNEL_ID = "channel_id"
+
+        internal fun isAuthorizedSystemCallUid(callingUid: Int): Boolean =
+            callingUid == android.os.Process.SYSTEM_UID
+
+        internal fun isAuthorizedInternalCallUid(callingUid: Int, ownUid: Int): Boolean =
+            callingUid == android.os.Process.SYSTEM_UID || callingUid == ownUid
         const val KEY_KEEP_SLAVE_WIFI_SCREEN_OFF = "keep_slave_wifi_screen_off"
         private const val KEY_DUAL_WIFI_KEEP_SCREEN_OFF_ORIGINAL = "dual_wifi_keep_screen_off_original"
 
@@ -930,7 +936,7 @@ class RouteConfigProvider : ContentProvider() {
 
         when (method) {
             METHOD_RESTORE_RULES -> {
-                if (Binder.getCallingUid() != android.os.Process.SYSTEM_UID) return null
+                if (!isAuthorizedSystemCallUid(Binder.getCallingUid())) return null
                 val identity = Binder.clearCallingIdentity()
                 try {
                     val routesOnly = extras?.getBoolean(EXTRA_ROUTES_ONLY, false) == true
@@ -950,7 +956,7 @@ class RouteConfigProvider : ContentProvider() {
                 return bundle
             }
             METHOD_RESYNC_VPN_ROUTES -> {
-                if (Binder.getCallingUid() != android.os.Process.SYSTEM_UID) return null
+                if (!isAuthorizedSystemCallUid(Binder.getCallingUid())) return null
                 val identity = Binder.clearCallingIdentity()
                 try {
                     val appCtx = ctx.applicationContext
@@ -975,12 +981,14 @@ class RouteConfigProvider : ContentProvider() {
                 return bundle
             }
             METHOD_GET_ROUTE -> {
+                if (!isAuthorizedInternalCallUid(Binder.getCallingUid(), android.os.Process.myUid())) return null
                 val ruleKey = arg ?: return null
                 if (!isValidRuleKey(ruleKey)) return null
                 bundle.putString(KEY_CHANNEL_ID, getTargetChannel(ctx, ruleKey))
                 return bundle
             }
             METHOD_SET_ROUTE -> {
+                if (!isAuthorizedInternalCallUid(Binder.getCallingUid(), android.os.Process.myUid())) return null
                 val ruleKey = arg ?: return null
                 if (!isValidRuleKey(ruleKey)) return null
                 val channelId = extras?.getString(KEY_CHANNEL_ID, CHANNEL_DEFAULT) ?: CHANNEL_DEFAULT
