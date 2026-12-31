@@ -356,6 +356,9 @@ object NetworkUtils {
                 iface.startsWith("tun") || iface.startsWith("wg") || iface.startsWith("ppp") || iface.startsWith("tap")
             )
             val directOwnerUid = if (isVpn) runCatching { caps.ownerUid }.getOrDefault(-1) else -1
+            val vpnIfIndex = if (isVpn) {
+                runCatching { java.net.NetworkInterface.getByName(iface)?.index ?: -1 }.getOrDefault(-1)
+            } else -1
             val directUnderlyingIface = if (isVpn) {
                 runCatching {
                     val method = caps.javaClass.getMethod("getUnderlyingNetworks")
@@ -469,6 +472,7 @@ object NetworkUtils {
                 NetworkChannel(
                     id = iface,
                     interfaceName = iface,
+                    interfaceIndex = vpnIfIndex,
                     cellularLabel = simLabel,
                     subscriptionKey = subscription?.key,
                     subscriptionId = subscription?.subId ?: -1,

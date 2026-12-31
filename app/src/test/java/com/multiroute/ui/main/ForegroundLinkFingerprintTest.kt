@@ -66,4 +66,43 @@ class ForegroundLinkFingerprintTest {
         assertFalse(tracker.onLinkProperties(103, lpReordered))
         assertTrue(tracker.onLinkProperties(103, lpDnsChanged))
     }
+
+    @Test
+    fun vpnTopologyFingerprintDetectsSameNameRebuildAndRouteUpdates() {
+        fun vpn(
+            iface: String = "tun1",
+            ifIndex: Int = 51,
+            ownerUid: Int = 10716,
+            routes: List<String> = listOf("100.100.100.100/32", "192.168.10.0/24"),
+            dns: List<String> = listOf("100.100.100.100")
+        ) = com.multiroute.model.NetworkChannel(
+            id = "vpn:com.tailscale.ipn",
+            interfaceName = iface,
+            interfaceIndex = ifIndex,
+            transportType = "vpn",
+            shortName = iface,
+            ipAddress = "100.64.0.1",
+            allIpAddresses = listOf("100.64.0.1/32"),
+            dnsServers = dns,
+            isVpn = true,
+            vpnOwnerUid = ownerUid,
+            vpnOwnerPackage = "com.tailscale.ipn",
+            vpnRoutePrefixes = routes
+        )
+
+        val base = buildVpnTopologyFingerprint(listOf(vpn()))
+        val reordered = buildVpnTopologyFingerprint(
+            listOf(vpn(routes = listOf("192.168.10.0/24", "100.100.100.100/32")))
+        )
+        val sameNameNewIfIndex = buildVpnTopologyFingerprint(listOf(vpn(ifIndex = 57)))
+        val routeChanged = buildVpnTopologyFingerprint(
+            listOf(vpn(routes = listOf("100.100.100.100/32", "10.0.0.0/8")))
+        )
+        val ownerChanged = buildVpnTopologyFingerprint(listOf(vpn(ownerUid = 10800)))
+
+        assertTrue(base == reordered)
+        assertTrue(base != sameNameNewIfIndex)
+        assertTrue(base != routeChanged)
+        assertTrue(base != ownerChanged)
+    }
 }

@@ -21,7 +21,8 @@ internal class VpnUidRoutingHook(
     private val xposed: XposedModule,
     private val onHooksInstalled: (source: String) -> Unit = {},
     private val isSecondaryVpn: (Any) -> Boolean = { false },
-    private val activeVpnOwners: ActiveVpnOwnerRegistry = ActiveVpnOwnerRegistry()
+    private val activeVpnOwners: ActiveVpnOwnerRegistry = ActiveVpnOwnerRegistry(),
+    private val onVpnLifecycleChanged: (String?) -> Unit = {}
 ) {
     private class TrackedVpn(val handler: Handler) {
         var overridden = false
@@ -82,6 +83,8 @@ internal class VpnUidRoutingHook(
                         if (changed) {
                             refreshOthers(vpn)
                         }
+                        val iface = runCatching { api.iface.get(vpn) as? String }.getOrNull()
+                        onVpnLifecycleChanged(iface ?: "vpn:connect")
                     }.onFailure { logFailure(it) }
                     result
                 }
@@ -119,10 +122,14 @@ internal class VpnUidRoutingHook(
                 disconnect.isAccessible = true
                 xposed.deoptimize(disconnect)
                 xposed.hook(disconnect).intercept { chain ->
+                    val iface = runCatching {
+                        chain.thisObject?.let { api.iface.get(it) as? String }
+                    }.getOrNull()
                     val result = chain.proceed()
                     runCatching {
                         chain.thisObject?.let { activeVpnOwners.markInactive(it) }
                         refresh()
+                        onVpnLifecycleChanged(iface ?: "vpn:disconnect")
                     }.onFailure { logFailure(it) }
                     result
                 }

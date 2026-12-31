@@ -257,6 +257,74 @@ class HookPolicyHelpersTest {
     }
 
     @Test
+    fun buildVpnLinkSignatureDetectsIfIndexAndNetworkHandleRebuilds() {
+        val base = HookPolicyHelpers.buildVpnLinkSignature(
+            networkHandle = 1001L,
+            interfaceName = "tun1",
+            ifIndex = 51,
+            linkAddresses = listOf("100.64.0.1/32", "fd7a::1/128"),
+            routes = listOf("100.100.100.100/32", "192.168.10.0/24"),
+            dnsServers = listOf("100.100.100.100", "fd7a::53")
+        )
+        val reordered = HookPolicyHelpers.buildVpnLinkSignature(
+            networkHandle = 1001L,
+            interfaceName = "tun1",
+            ifIndex = 51,
+            linkAddresses = listOf("fd7a::1/128", "100.64.0.1/32"),
+            routes = listOf("192.168.10.0/24", "100.100.100.100/32"),
+            dnsServers = listOf("fd7a::53", "100.100.100.100")
+        )
+        val rebuiltSameName = HookPolicyHelpers.buildVpnLinkSignature(
+            networkHandle = 1001L,
+            interfaceName = "tun1",
+            ifIndex = 57,
+            linkAddresses = listOf("100.64.0.1/32", "fd7a::1/128"),
+            routes = listOf("100.100.100.100/32", "192.168.10.0/24"),
+            dnsServers = listOf("100.100.100.100", "fd7a::53")
+        )
+        val newHandle = HookPolicyHelpers.buildVpnLinkSignature(
+            networkHandle = 1002L,
+            interfaceName = "tun1",
+            ifIndex = 51,
+            linkAddresses = listOf("100.64.0.1/32", "fd7a::1/128"),
+            routes = listOf("100.100.100.100/32", "192.168.10.0/24"),
+            dnsServers = listOf("100.100.100.100", "fd7a::53")
+        )
+
+        assertEquals(base, reordered)
+        assertTrue(base != rebuiltSameName)
+        assertTrue(base != newHandle)
+    }
+
+    @Test
+    fun vpnSyncTriggerStateCoalescesInFlightChangesAndIgnoresStaleTimeoutCompletion() {
+        val state = HookPolicyHelpers.VpnSyncTriggerState()
+
+        assertNull(state.tryBegin())
+        assertTrue(state.enqueue("tun1"))
+        val first = state.tryBegin()
+        assertEquals(setOf("tun1"), first?.changed)
+        assertNull(state.tryBegin())
+
+        // Event arriving during an active sync stays queued for follow-up.
+        assertFalse(state.enqueue("tun2"))
+        assertTrue(state.hasPending())
+
+        // Timeout releases the stuck run and lets the queued follow-up start immediately.
+        assertTrue(state.timeoutIfActive(first!!.runId))
+        val second = state.tryBegin()
+        assertEquals(setOf("tun2"), second?.changed)
+
+        // Late completion from the timed-out run must NOT clear the active second run.
+        assertFalse(state.complete(first.runId))
+        assertNull(state.tryBegin())
+
+        // Normal completion of the second run finishes cleanly with no pending work.
+        assertFalse(state.complete(second!!.runId))
+        assertFalse(state.hasPending())
+    }
+
+    @Test
     fun linkStateFingerprintTrackerSuppressesDuplicateCapabilitiesAndLinkProperties() {
         val tracker = HookPolicyHelpers.LinkStateFingerprintTracker<Int>()
 

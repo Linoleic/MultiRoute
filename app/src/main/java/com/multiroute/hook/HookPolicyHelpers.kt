@@ -87,6 +87,73 @@ internal object HookPolicyHelpers {
         hasQcomSla: Boolean = false
     ): Boolean = changed.isNotEmpty() && (configured.isNotEmpty() || hasScenarioPlans || hasQcomSla)
 
+    fun buildVpnLinkSignature(
+        networkHandle: Long,
+        interfaceName: String?,
+        ifIndex: Int,
+        linkAddresses: Collection<String>,
+        routes: Collection<String>,
+        dnsServers: Collection<String>
+    ): String = buildString {
+        append(networkHandle).append('|')
+        append(interfaceName.orEmpty()).append('|')
+        append(ifIndex).append('|')
+        append(linkAddresses.sorted().joinToString(",")).append('|')
+        append(routes.sorted().joinToString("|")).append('#')
+        append(dnsServers.sorted().joinToString(","))
+    }
+
+    /**
+     * Tracks pending VPN change tokens and guards in-flight background syncs with run IDs so a
+     * timed-out Binder call cannot wedge future VPN resyncs and late completion from a stale run
+     * cannot clear a newer active run.
+     */
+    internal class VpnSyncTriggerState {
+        data class Dispatch(val runId: Long, val changed: Set<String>)
+
+        private val pending = linkedSetOf<String>()
+        private var inFlight = false
+        private var nextRunId = 0L
+        private var activeRunId = 0L
+
+        @Synchronized
+        fun enqueue(token: String?): Boolean {
+            val clean = token?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+            pending.add(clean)
+            return !inFlight
+        }
+
+        @Synchronized
+        fun tryBegin(): Dispatch? {
+            if (inFlight || pending.isEmpty()) return null
+            val snapshot = pending.toSet()
+            pending.clear()
+            nextRunId++
+            activeRunId = nextRunId
+            inFlight = true
+            return Dispatch(activeRunId, snapshot)
+        }
+
+        @Synchronized
+        fun complete(runId: Long): Boolean {
+            if (!inFlight || activeRunId != runId) return false
+            inFlight = false
+            activeRunId = 0L
+            return pending.isNotEmpty()
+        }
+
+        @Synchronized
+        fun timeoutIfActive(runId: Long): Boolean {
+            if (!inFlight || activeRunId != runId) return false
+            inFlight = false
+            activeRunId = 0L
+            return true
+        }
+
+        @Synchronized
+        fun hasPending(): Boolean = pending.isNotEmpty()
+    }
+
     fun isConnectivityServiceName(serviceName: String): Boolean =
         serviceName.contains("ConnectivityService")
 

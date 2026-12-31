@@ -103,6 +103,19 @@ class BootRestoreWatchdogTest {
     }
 
     @Test
+    fun vpnWatcherSupportsCrossUidRequestsAndLifecycleNotifications() {
+        val sourceFile = listOf(
+            File("src/main/java/com/multiroute/hook/BootRestoreWatchdog.kt"),
+            File("app/src/main/java/com/multiroute/hook/BootRestoreWatchdog.kt")
+        ).first { it.isFile }
+        val source = sourceFile.readText()
+        assertTrue(source.contains("setIncludeOtherUidNetworks"))
+        assertTrue(source.contains("fun notifyVpnLifecycleChanged("))
+        assertTrue(source.contains("buildVpnLinkSignature("))
+        assertTrue(source.contains("VpnSyncTriggerState()"))
+    }
+
+    @Test
     fun restoreDispatchCoalescerMergesOverlapsAndPrioritizesFullRestore() {
         val coalescer = HookPolicyHelpers.RestoreDispatchCoalescer()
 

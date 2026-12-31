@@ -56,7 +56,10 @@ class MultiRouteModule : XposedModule() {
         MultiVpnHook(
             xposed = this,
             onHooksInstalled = { source -> beaconPublisher.publish(source, "hooks") },
-            onSecondaryVpnChanged = { vpnUidHook.refresh() },
+            onSecondaryVpnChanged = {
+                vpnUidHook.refresh()
+                bootWatchdog.notifyVpnLifecycleChanged("vpn:secondary")
+            },
             activeVpnOwners = activeVpnOwners
         )
     }
@@ -66,7 +69,8 @@ class MultiRouteModule : XposedModule() {
             xposed = this,
             onHooksInstalled = { source -> beaconPublisher.publish(source, "hooks") },
             isSecondaryVpn = { multiVpnHook.isSecondaryVpn(it) },
-            activeVpnOwners = activeVpnOwners
+            activeVpnOwners = activeVpnOwners,
+            onVpnLifecycleChanged = { iface -> bootWatchdog.notifyVpnLifecycleChanged(iface) }
         )
     }
 

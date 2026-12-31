@@ -73,6 +73,8 @@ internal class BootRestoreWatchdog(
         private const val REASON_LINK_CHANGED = "link_changed"
         private const val LINK_CHANGE_DEBOUNCE_MS = 1_800L
         private const val LINK_CHANGE_MAX_WAIT_MS = 4_500L
+        private const val VPN_SYNC_DEBOUNCE_MS = 500L
+        private const val VPN_SYNC_TIMEOUT_MS = 25_000L
         internal val POST_UNLOCK_RETRY_DELAYS_MS = longArrayOf(15_000L, 45_000L, 120_000L)
         private const val ACTION_TETHER_STATE_CHANGED = "android.net.conn.TETHER_STATE_CHANGED"
         private const val ACTION_WIFI_AP_STATE_CHANGED = "android.net.wifi.WIFI_AP_STATE_CHANGED"
@@ -120,6 +122,11 @@ internal class BootRestoreWatchdog(
     private val adbTriggerConfig = HookPolicyHelpers.AdbTriggerConfigStore()
     private val restoreCoalescer = HookPolicyHelpers.RestoreDispatchCoalescer()
     private val restoreWorker = Executors.newSingleThreadExecutor { Thread(it, "MultiRoute-RestoreSync") }
+    private val vpnSyncState = HookPolicyHelpers.VpnSyncTriggerState()
+    private val vpnSyncExecutor = Executors.newCachedThreadPool { runnable ->
+        Thread(runnable, "MultiRoute-VpnSync").apply { isDaemon = true }
+    }
+    private val vpnReconcile = Runnable { runVpnReconcile() }
     private val callbackHandler: Handler by lazy {
         val thread = HandlerThread("MultiRoute-Watchdog").apply {
             isDaemon = true
@@ -571,124 +578,189 @@ internal class BootRestoreWatchdog(
         false
     }
 
+    private fun scheduleVpnReconcile(delayMs: Long = VPN_SYNC_DEBOUNCE_MS) {
+        callbackHandler.removeCallbacks(vpnReconcile)
+        callbackHandler.postDelayed(vpnReconcile, delayMs)
+    }
+
+    fun notifyVpnLifecycleChanged(iface: String?) {
+        val token = iface?.trim()?.takeIf { it.isNotEmpty() } ?: "vpn:lifecycle"
+        callbackHandler.post {
+            vpnSyncState.enqueue(token)
+            scheduleVpnReconcile(VPN_SYNC_DEBOUNCE_MS)
+        }
+    }
+
+    private fun runVpnReconcile() {
+        val dispatch = vpnSyncState.tryBegin() ?: return
+        val configured = runCatching {
+            File(RouteRuleBuilder.CONFIGURED_ROUTE_INTERFACES).readText().trim().split(' ')
+                .filter { it.isNotEmpty() }.toSet()
+        }.getOrDefault(emptySet())
+        if (dispatch.changed.isNotEmpty()) {
+            onRefreshVpnUids()
+        }
+        val shouldSync = HookPolicyHelpers.shouldTriggerVpnSync(
+            changed = dispatch.changed,
+            configured = configured,
+            hasScenarioPlans = hasScenarioPlans(),
+            hasQcomSla = hasQcomSlaActive()
+        )
+        if (!shouldSync) {
+            if (vpnSyncState.complete(dispatch.runId)) {
+                scheduleVpnReconcile(VPN_SYNC_DEBOUNCE_MS)
+            }
+            return
+        }
+        val context = SystemServerEnv.systemContext() ?: run {
+            if (vpnSyncState.complete(dispatch.runId)) {
+                scheduleVpnReconcile(VPN_SYNC_DEBOUNCE_MS)
+            }
+            return
+        }
+        val timeoutGuard = Runnable {
+            if (vpnSyncState.timeoutIfActive(dispatch.runId)) {
+                xposed.log(
+                    Log.WARN,
+                    HOOK_TAG,
+                    "[VpnRoutes] Provider sync timed out after ${VPN_SYNC_TIMEOUT_MS}ms; falling back to broadcast"
+                )
+                dispatchRestoreBroadcast(routesOnly = true)
+                if (vpnSyncState.hasPending()) {
+                    scheduleVpnReconcile(VPN_SYNC_DEBOUNCE_MS)
+                }
+            }
+        }
+        callbackHandler.postDelayed(timeoutGuard, VPN_SYNC_TIMEOUT_MS)
+        vpnSyncExecutor.execute {
+            try {
+                val result = context.contentResolver.call(
+                    Uri.parse("content://" + RouteConfigProvider.AUTHORITY),
+                    RouteConfigProvider.METHOD_RESYNC_VPN_ROUTES, null, null
+                )
+                val success = result?.getBoolean("success") == true
+                xposed.log(Log.INFO, HOOK_TAG, "[VpnRoutes] Background rule sync completed: $success")
+                if (!success) dispatchRestoreBroadcast(routesOnly = true)
+            } catch (t: Throwable) {
+                xposed.log(Log.WARN, HOOK_TAG, "[VpnRoutes] Provider sync failed: ${t.message}")
+                dispatchRestoreBroadcast(routesOnly = true)
+            } finally {
+                callbackHandler.post {
+                    callbackHandler.removeCallbacks(timeoutGuard)
+                    if (vpnSyncState.complete(dispatch.runId)) {
+                        scheduleVpnReconcile(VPN_SYNC_DEBOUNCE_MS)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun buildVpnNetworkRequest(includeOtherUidNetworks: Boolean): NetworkRequest {
+        val builder = NetworkRequest.Builder()
+            .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)
+            .addTransportType(NetworkCapabilities.TRANSPORT_VPN)
+        if (includeOtherUidNetworks) {
+            runCatching {
+                NetworkRequest.Builder::class.java
+                    .getMethod("setIncludeOtherUidNetworks", Boolean::class.javaPrimitiveType)
+                    .invoke(builder, true)
+            }.onFailure { t ->
+                xposed.log(Log.WARN, HOOK_TAG, "[VpnRoutes] setIncludeOtherUidNetworks unavailable: ${t.message}")
+            }
+        }
+        return builder.build()
+    }
+
+    private fun vpnLinkSignature(network: Network, properties: LinkProperties): String {
+        val iface = properties.interfaceName
+        val ifIndex = iface?.let {
+            runCatching { java.net.NetworkInterface.getByName(it)?.index ?: -1 }.getOrDefault(-1)
+        } ?: -1
+        return HookPolicyHelpers.buildVpnLinkSignature(
+            networkHandle = network.networkHandle,
+            interfaceName = iface,
+            ifIndex = ifIndex,
+            linkAddresses = properties.linkAddresses.map { it.toString() },
+            routes = properties.routes.map { it.toString() },
+            dnsServers = properties.dnsServers.mapNotNull { it.hostAddress }
+        )
+    }
+
     private fun registerVpnChangeCallback() {
         if (vpnCallbackRegistered) return
         try {
             val context = SystemServerEnv.systemContext() ?: return
             val cm = context.getSystemService(ConnectivityManager::class.java) ?: return
             val handler = callbackHandler
-            val worker = Executors.newSingleThreadExecutor { Thread(it, "MultiRoute-VpnSync") }
             val interfaces = mutableMapOf<Network, String>()
             val routeSignatures = mutableMapOf<Network, String>()
-            val changed = mutableSetOf<String>()
-            var syncInFlight = false
-            fun routeSignature(properties: LinkProperties): String =
-                properties.routes.map { it.toString() }.sorted().joinToString("|") +
-                    "#" + properties.dnsServers.mapNotNull { it.hostAddress }.sorted().joinToString(",")
-            lateinit var reconcile: Runnable
-            reconcile = Runnable {
-                if (syncInFlight) return@Runnable
-                val configured = runCatching {
-                    File(RouteRuleBuilder.CONFIGURED_ROUTE_INTERFACES).readText().trim().split(' ')
-                        .filter { it.isNotEmpty() }.toSet()
-                }.getOrDefault(emptySet())
-                val changedSnapshot = changed.toSet()
-                changed.clear()
-                if (changedSnapshot.isNotEmpty()) {
-                    onRefreshVpnUids()
-                }
-                val shouldSync = HookPolicyHelpers.shouldTriggerVpnSync(
-                    changed = changedSnapshot,
-                    configured = configured,
-                    hasScenarioPlans = hasScenarioPlans(),
-                    hasQcomSla = hasQcomSlaActive()
-                )
-                if (shouldSync) {
-                    syncInFlight = true
-                    worker.execute {
-                        try {
-                            val result = context.contentResolver.call(
-                                Uri.parse("content://" + RouteConfigProvider.AUTHORITY),
-                                RouteConfigProvider.METHOD_RESYNC_VPN_ROUTES, null, null
-                            )
-                            val success = result?.getBoolean("success") == true
-                            xposed.log(Log.INFO, HOOK_TAG, "[VpnRoutes] Background rule sync completed: $success")
-                            if (!success) dispatchRestoreBroadcast(routesOnly = true)
-                        } catch (t: Throwable) {
-                            xposed.log(Log.WARN, HOOK_TAG, "[VpnRoutes] Provider sync failed: ${t.message}")
-                            dispatchRestoreBroadcast(routesOnly = true)
-                        } finally {
-                            handler.post {
-                                syncInFlight = false
-                                if (changed.isNotEmpty()) {
-                                    handler.removeCallbacks(reconcile)
-                                    handler.postDelayed(reconcile, 400L)
-                                }
-                            }
-                        }
-                    }
-                }
+            fun queue(iface: String?) {
+                if (iface == null) return
+                vpnSyncState.enqueue(iface)
+                scheduleVpnReconcile(VPN_SYNC_DEBOUNCE_MS)
             }
             slaTopologyResync = {
-                handler.post {
-                    changed.add("sla:topology")
-                    handler.removeCallbacks(reconcile)
-                    handler.postDelayed(reconcile, 1500L)
+                callbackHandler.post {
+                    vpnSyncState.enqueue("sla:topology")
+                    scheduleVpnReconcile(1500L)
                 }
             }
-            cm.registerNetworkCallback(
-                NetworkRequest.Builder()
-                    .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
-                    .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)
-                    .addTransportType(NetworkCapabilities.TRANSPORT_VPN)
-                    .build(),
-                object : ConnectivityManager.NetworkCallback() {
-                    override fun onAvailable(network: Network) {
-                        val lp = runCatching { cm.getLinkProperties(network) }.getOrNull()
-                        val current = lp?.interfaceName
-                        if (lp != null) {
-                            routeSignatures[network] = routeSignature(lp)
-                        }
-                        if (current != null) {
-                            val previous = interfaces.put(network, current)
-                            activeVpnCount = interfaces.size
-                            if (previous != current) {
-                                queue(previous)
-                                queue(current)
-                            }
-                        } else {
-                            queue("vpn:available")
-                        }
+            val vpnCallback = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    val lp = runCatching { cm.getLinkProperties(network) }.getOrNull()
+                    val current = lp?.interfaceName
+                    if (lp != null) {
+                        routeSignatures[network] = vpnLinkSignature(network, lp)
                     }
-
-                    override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) {
-                        val current = properties.interfaceName
-                        val previous = if (current == null) interfaces.remove(network) else interfaces.put(network, current)
-                        val sig = routeSignature(properties)
-                        val prevSig = routeSignatures.put(network, sig)
+                    if (current != null) {
+                        val previous = interfaces.put(network, current)
                         activeVpnCount = interfaces.size
-                        if (previous == current && prevSig == sig) return
-                        queue(previous)
+                        if (previous != null && previous != current) {
+                            queue(previous)
+                        }
                         queue(current)
+                    } else {
+                        queue("vpn:available")
                     }
+                }
 
-                    override fun onLost(network: Network) {
-                        val lost = interfaces.remove(network)
-                        routeSignatures.remove(network)
-                        activeVpnCount = interfaces.size
-                        queue(lost ?: "vpn:lost")
-                    }
+                override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) {
+                    val current = properties.interfaceName
+                    val previous = if (current == null) interfaces.remove(network) else interfaces.put(network, current)
+                    val sig = vpnLinkSignature(network, properties)
+                    val prevSig = routeSignatures.put(network, sig)
+                    activeVpnCount = interfaces.size
+                    if (previous == current && prevSig == sig) return
+                    queue(previous)
+                    queue(current ?: "vpn:link")
+                }
 
-                    private fun queue(iface: String?) {
-                        if (iface == null) return
-                        changed.add(iface)
-                        handler.removeCallbacks(reconcile)
-                        handler.postDelayed(reconcile, 400L)
-                    }
-                },
-                handler
-            )
-            vpnCallbackRegistered = true
+                override fun onLost(network: Network) {
+                    val lost = interfaces.remove(network)
+                    routeSignatures.remove(network)
+                    activeVpnCount = interfaces.size
+                    queue(lost ?: "vpn:lost")
+                }
+            }
+            for (includeOtherUids in booleanArrayOf(true, false)) {
+                try {
+                    cm.registerNetworkCallback(
+                        buildVpnNetworkRequest(includeOtherUidNetworks = includeOtherUids),
+                        vpnCallback,
+                        handler
+                    )
+                    vpnCallbackRegistered = true
+                    break
+                } catch (t: Throwable) {
+                    if (!includeOtherUids) throw t
+                    xposed.log(
+                        Log.WARN,
+                        HOOK_TAG,
+                        "[VpnRoutes] Falling back to standard VPN NetworkRequest: ${t.message}"
+                    )
+                }
+            }
         } catch (t: Throwable) {
             xposed.log(Log.WARN, HOOK_TAG, "[VpnRoutes] Could not watch VPN links: ${t.message}", t)
         }

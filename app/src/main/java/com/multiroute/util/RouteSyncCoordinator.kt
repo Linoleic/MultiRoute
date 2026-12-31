@@ -546,6 +546,33 @@ internal class RouteSyncCoordinator(
             .toSortedSet()
     }
 
+    private suspend fun ensureVpnCidrTargetsReady(
+        context: Context,
+        runtimeChannels: List<com.multiroute.model.NetworkChannel>,
+        vpnChannels: Map<String, com.multiroute.model.NetworkChannel>,
+        initialTargets: List<VpnIntranetPassthroughPolicy.VpnPassthroughTarget>
+    ): Triple<
+        List<com.multiroute.model.NetworkChannel>,
+        Map<String, com.multiroute.model.NetworkChannel>,
+        List<VpnIntranetPassthroughPolicy.VpnPassthroughTarget>
+        > {
+        if (initialTargets.isEmpty()) {
+            return Triple(runtimeChannels, vpnChannels, initialTargets)
+        }
+        val cidrIfaces = initialTargets.map { it.interfaceName }.toSet()
+        val ready = getInterfacesWithDefaultRoute(cidrIfaces, cidrIfaces)
+        if (ready.containsAll(cidrIfaces)) {
+            return Triple(runtimeChannels, vpnChannels, initialTargets)
+        }
+        val pending = cidrIfaces - ready
+        Log.i(TAG, "[RouteSync] Waiting for secondary VPN CIDR table readiness: $pending")
+        delay(650L)
+        val refreshedChannels = NetworkUtils.channelSnapshot(context, forRouting = true).channels
+        val refreshedVpnChannels = refreshedChannels.filter { it.isVpn }.associateBy { it.interfaceName }
+        val refreshedTargets = resolveVpnCidrPassthroughTargets(context, refreshedChannels, refreshedVpnChannels)
+        return Triple(refreshedChannels, refreshedVpnChannels, refreshedTargets)
+    }
+
     private fun resolveVpnCidrPassthroughTargets(
         context: Context,
         runtimeChannels: List<com.multiroute.model.NetworkChannel>,
@@ -704,8 +731,14 @@ internal class RouteSyncCoordinator(
             DiagnosticEventLog.record("RouteSync", "Routing paused, persistent blocks still apply")
         }
         timings.mark("config")
-        val vpnChannels = runtimeChannels.filter { it.isVpn }.associateBy { it.interfaceName }
-        val vpnCidrTargets = resolveVpnCidrPassthroughTargets(context, runtimeChannels, vpnChannels)
+        val initialVpnChannels = runtimeChannels.filter { it.isVpn }.associateBy { it.interfaceName }
+        val initialVpnCidrTargets = resolveVpnCidrPassthroughTargets(context, runtimeChannels, initialVpnChannels)
+        val (readyRuntimeChannels, vpnChannels, vpnCidrTargets) = ensureVpnCidrTargetsReady(
+            context = context,
+            runtimeChannels = runtimeChannels,
+            vpnChannels = initialVpnChannels,
+            initialTargets = initialVpnCidrTargets
+        )
         if (vpnCidrTargets.isNotEmpty()) {
             Log.i(
                 TAG,
@@ -713,9 +746,9 @@ internal class RouteSyncCoordinator(
                     vpnCidrTargets.joinToString { "${it.interfaceName}(${it.ownerPackage})=${it.prefixes.size} prefixes" }
             )
         }
-        val simInterfaces = runtimeChannels.filter { CellularTargets.isSim(it.id) }
+        val simInterfaces = readyRuntimeChannels.filter { CellularTargets.isSim(it.id) }
             .groupBy({ it.id }, { it.interfaceName })
-        val vpnInterfaces = runtimeChannels.filter { VpnTargets.isVpn(it.id) }
+        val vpnInterfaces = readyRuntimeChannels.filter { VpnTargets.isVpn(it.id) }
             .groupBy({ it.id }, { it.interfaceName })
         val rawEffectiveRules = scenario.effectiveRules
         val uidRules = rawEffectiveRules.mapNotNull { (uid, target) ->

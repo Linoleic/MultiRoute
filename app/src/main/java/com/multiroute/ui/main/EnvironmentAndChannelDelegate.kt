@@ -147,20 +147,14 @@ internal class EnvironmentAndChannelDelegate(
         vpnChannelRefreshJob = scope.launch {
             delay(350L)
             try {
-                val previousVpnIfaces = uiStateFlow.value.channelProbe.channels
-                    .filter { it.isVpn }
-                    .map { it.interfaceName }
-                    .toSet()
+                val previousVpnFingerprint = buildVpnTopologyFingerprint(uiStateFlow.value.channelProbe.channels)
                 val (channels, supportedVpn) = loadActiveChannels()
                 uiStateFlow.update {
                     it.copy(channelProbe = it.channelProbe.copy(channels = channels, supportedAndroidVpn = supportedVpn))
                 }
                 onRefreshScenario()
-                val newVpnIfaces = channels
-                    .filter { it.isVpn }
-                    .map { it.interfaceName }
-                    .toSet()
-                if (previousVpnIfaces != newVpnIfaces) {
+                val newVpnFingerprint = buildVpnTopologyFingerprint(channels)
+                if (previousVpnFingerprint != newVpnFingerprint) {
                     withContext(Dispatchers.IO) { SuHelper.syncAllRouteRules(application) }
                 }
             } catch (e: CancellationException) {
@@ -1230,3 +1224,19 @@ internal fun buildForegroundLinkKey(
     append('|')
     append(dnsServers.sorted().joinToString(","))
 }
+
+internal fun buildVpnTopologyFingerprint(channels: Collection<NetworkChannel>): Set<String> =
+    channels.asSequence()
+        .filter { it.isVpn }
+        .map { ch ->
+            buildString {
+                append(ch.interfaceName).append('|')
+                append(ch.interfaceIndex).append('|')
+                append(ch.vpnOwnerUid).append('|')
+                append(ch.vpnOwnerPackage.orEmpty()).append('|')
+                append(ch.allIpAddresses.sorted().joinToString(",")).append('|')
+                append(ch.vpnRoutePrefixes.sorted().joinToString(",")).append('|')
+                append(ch.dnsServers.sorted().joinToString(","))
+            }
+        }
+        .toSet()

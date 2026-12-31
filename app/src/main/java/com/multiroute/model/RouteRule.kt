@@ -55,7 +55,8 @@ data class NetworkChannel(
     val subscriptionId: Int = -1,
     val cellularSlot: Int = -1,
     val isDefaultDataSim: Boolean = false,
-    val cellularRestricted: Boolean = false
+    val cellularRestricted: Boolean = false,
+    val interfaceIndex: Int = -1   // Kernel ifindex when known (used to detect same-name VPN rebuilds)
 )
 
 data class AppItem(
