@@ -137,6 +137,9 @@ object SuHelper {
     val activeFailoverMap: kotlinx.coroutines.flow.StateFlow<Map<String, String>>
         get() = routeSync.activeFailoverMap
 
+    val routeSyncCompleted: kotlinx.coroutines.flow.SharedFlow<Unit>
+        get() = routeSync.routeSyncCompleted
+
     suspend fun syncAllRouteRules(context: Context): Boolean =
         routeSync.syncAllRouteRules(context)
 

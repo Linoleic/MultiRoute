@@ -375,12 +375,19 @@ internal object HookPolicyHelpers {
         data class RestoreRequest(val reason: String, val routesOnly: Boolean)
 
         private var inFlight = false
+        private var nextToken = 0L
+        private var activeToken = 0L
         private val pending = LinkedHashMap<String, Boolean>()
+
+        @Synchronized
+        fun currentToken(): Long = activeToken
 
         @Synchronized
         fun submit(reason: String, routesOnly: Boolean): RestoreRequest? {
             if (!inFlight) {
                 inFlight = true
+                nextToken++
+                activeToken = nextToken
                 return RestoreRequest(reason, routesOnly)
             }
             val existing = pending[reason]
@@ -388,16 +395,33 @@ internal object HookPolicyHelpers {
             return null
         }
 
-        @Synchronized
-        fun completeAndNext(): RestoreRequest? {
+        private fun popNextLocked(): RestoreRequest? {
             if (pending.isEmpty()) {
                 inFlight = false
+                activeToken = 0L
                 return null
             }
             val nextEntry = pending.entries.firstOrNull { !it.value } ?: pending.entries.first()
             pending.remove(nextEntry.key)
             inFlight = true
+            nextToken++
+            activeToken = nextToken
             return RestoreRequest(nextEntry.key, nextEntry.value)
+        }
+
+        @Synchronized
+        fun completeAndNext(): RestoreRequest? = completeAndNext(activeToken)
+
+        @Synchronized
+        fun completeAndNext(expectedToken: Long): RestoreRequest? {
+            if (!inFlight || activeToken != expectedToken) return null
+            return popNextLocked()
+        }
+
+        @Synchronized
+        fun timeoutAndNext(expectedToken: Long): Pair<Boolean, RestoreRequest?> {
+            if (!inFlight || activeToken != expectedToken) return false to null
+            return true to popNextLocked()
         }
     }
 }

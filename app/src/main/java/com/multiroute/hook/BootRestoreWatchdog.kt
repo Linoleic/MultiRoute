@@ -75,6 +75,7 @@ internal class BootRestoreWatchdog(
         private const val LINK_CHANGE_MAX_WAIT_MS = 4_500L
         private const val VPN_SYNC_DEBOUNCE_MS = 500L
         private const val VPN_SYNC_TIMEOUT_MS = 25_000L
+        private const val RESTORE_SYNC_TIMEOUT_MS = 25_000L
         internal val POST_UNLOCK_RETRY_DELAYS_MS = longArrayOf(15_000L, 45_000L, 120_000L)
         private const val ACTION_TETHER_STATE_CHANGED = "android.net.conn.TETHER_STATE_CHANGED"
         private const val ACTION_WIFI_AP_STATE_CHANGED = "android.net.wifi.WIFI_AP_STATE_CHANGED"
@@ -121,7 +122,9 @@ internal class BootRestoreWatchdog(
     private val linkStateTracker = HookPolicyHelpers.LinkStateFingerprintTracker<Network>()
     private val adbTriggerConfig = HookPolicyHelpers.AdbTriggerConfigStore()
     private val restoreCoalescer = HookPolicyHelpers.RestoreDispatchCoalescer()
-    private val restoreWorker = Executors.newSingleThreadExecutor { Thread(it, "MultiRoute-RestoreSync") }
+    private val restoreWorker = Executors.newCachedThreadPool { runnable ->
+        Thread(runnable, "MultiRoute-RestoreSync").apply { isDaemon = true }
+    }
     private val vpnSyncState = HookPolicyHelpers.VpnSyncTriggerState()
     private val vpnSyncExecutor = Executors.newCachedThreadPool { runnable ->
         Thread(runnable, "MultiRoute-VpnSync").apply { isDaemon = true }
@@ -834,18 +837,44 @@ internal class BootRestoreWatchdog(
      */
     private fun dispatchRestoreBroadcast(routesOnly: Boolean = false, reason: String = REASON_BOOT) {
         val first = restoreCoalescer.submit(reason, routesOnly) ?: return
-        restoreWorker.execute {
-            var current: HookPolicyHelpers.RestoreDispatchCoalescer.RestoreRequest? = first
-            while (current != null) {
-                val req = current
-                try {
-                    if (!dispatchRestoreViaProvider(req.routesOnly, req.reason)) {
-                        if (!sendRestoreBroadcastInProcess(req.routesOnly, req.reason)) {
-                            sendRestoreBroadcastViaShell(req.routesOnly, req.reason)
-                        }
+        runRestoreRequest(first, restoreCoalescer.currentToken())
+    }
+
+    private fun runRestoreRequest(
+        req: HookPolicyHelpers.RestoreDispatchCoalescer.RestoreRequest,
+        token: Long
+    ) {
+        val timeoutGuard = Runnable {
+            val (timedOut, next) = restoreCoalescer.timeoutAndNext(token)
+            if (timedOut) {
+                xposed.log(
+                    Log.WARN,
+                    HOOK_TAG,
+                    "[BootRestore] Restore sync timed out after ${RESTORE_SYNC_TIMEOUT_MS}ms (reason=${req.reason}); falling back to broadcast"
+                )
+                restoreWorker.execute {
+                    if (!sendRestoreBroadcastInProcess(req.routesOnly, req.reason)) {
+                        sendRestoreBroadcastViaShell(req.routesOnly, req.reason)
                     }
-                } finally {
-                    current = restoreCoalescer.completeAndNext()
+                }
+                if (next != null) {
+                    runRestoreRequest(next, restoreCoalescer.currentToken())
+                }
+            }
+        }
+        callbackHandler.postDelayed(timeoutGuard, RESTORE_SYNC_TIMEOUT_MS)
+        restoreWorker.execute {
+            try {
+                if (!dispatchRestoreViaProvider(req.routesOnly, req.reason)) {
+                    if (!sendRestoreBroadcastInProcess(req.routesOnly, req.reason)) {
+                        sendRestoreBroadcastViaShell(req.routesOnly, req.reason)
+                    }
+                }
+            } finally {
+                callbackHandler.removeCallbacks(timeoutGuard)
+                val next = restoreCoalescer.completeAndNext(token)
+                if (next != null) {
+                    runRestoreRequest(next, restoreCoalescer.currentToken())
                 }
             }
         }

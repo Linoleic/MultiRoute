@@ -150,6 +150,39 @@ class BootRestoreWatchdogTest {
         )
     }
 
+    @Test
+    fun restoreDispatchCoalescerTimeoutAdvancesAndIgnoresStaleCompletion() {
+        val coalescer = HookPolicyHelpers.RestoreDispatchCoalescer()
+
+        val first = coalescer.submit("link_changed", routesOnly = true)
+        val firstToken = coalescer.currentToken()
+        assertEquals("link_changed", first?.reason)
+
+        // Queue a full boot restore while the first request is stuck.
+        assertEquals(null, coalescer.submit("boot", routesOnly = false))
+
+        // Timeout unlocks the stuck run and advances to the queued full restore.
+        val (timedOut, next) = coalescer.timeoutAndNext(firstToken)
+        assertTrue(timedOut)
+        assertEquals(
+            HookPolicyHelpers.RestoreDispatchCoalescer.RestoreRequest("boot", routesOnly = false),
+            next
+        )
+        val secondToken = coalescer.currentToken()
+        assertTrue(secondToken != firstToken)
+
+        // A late completion or duplicate timeout from the stale token must be ignored.
+        assertEquals(null, coalescer.completeAndNext(firstToken))
+        assertEquals(false to null, coalescer.timeoutAndNext(firstToken))
+
+        // Completing the active second token clears the coalescer cleanly.
+        assertEquals(null, coalescer.completeAndNext(secondToken))
+        assertEquals(
+            HookPolicyHelpers.RestoreDispatchCoalescer.RestoreRequest("user_unlocked", routesOnly = false),
+            coalescer.submit("user_unlocked", routesOnly = false)
+        )
+    }
+
     private fun extractCallArguments(source: String, prefix: String): List<String> {
         val calls = mutableListOf<String>()
         var searchFrom = 0

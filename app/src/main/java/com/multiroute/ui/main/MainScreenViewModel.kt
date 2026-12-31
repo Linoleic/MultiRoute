@@ -228,6 +228,11 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
                 }
             }
         }
+        viewModelScope.launch {
+            SuHelper.routeSyncCompleted.collect {
+                envDelegate.refreshChannelsFromBackgroundSync()
+            }
+        }
         envDelegate.loadTestServerConfig()
         envDelegate.refreshEnvironment()
         envDelegate.registerNetworkCallbacks()

@@ -27,6 +27,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 
@@ -56,6 +57,8 @@ internal class RouteSyncCoordinator(
     private val supportsRestore6 by lazy { shell.executeCommand(DnsFirewall.probe(ipv6 = true)) }
     private val _activeFailoverMap = MutableStateFlow<Map<String, String>>(emptyMap())
     val activeFailoverMap: StateFlow<Map<String, String>> = _activeFailoverMap.asStateFlow()
+    private val _routeSyncCompleted = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val routeSyncCompleted: kotlinx.coroutines.flow.SharedFlow<Unit> = _routeSyncCompleted.asSharedFlow()
     private val statsSlotAllocator = StatsSlotAllocator()
     @Volatile private var verification: EgressVerificationWindow? = null
 
@@ -232,7 +235,7 @@ internal class RouteSyncCoordinator(
         for (iface in safeIfaces) {
             if (result[iface].isNullOrEmpty()) {
                 val lines = shell.executeShellWithOutput(
-                    "ip route show dev $iface proto kernel 2>/dev/null; ip -6 route show dev $iface proto kernel 2>/dev/null",
+                    "${RouteRuleBuilder.IP_BIN} route show dev $iface proto kernel 2>/dev/null; ${RouteRuleBuilder.IP_BIN} -6 route show dev $iface proto kernel 2>/dev/null",
                     timeoutSeconds = 2
                 )
                 for (line in lines) {
@@ -535,7 +538,8 @@ internal class RouteSyncCoordinator(
             hotspotClientTargets
         val needsVpnWatch = (RouteConfigProvider.isMultiVpnEnabled(context) &&
             RouteConfigProvider.getMultiVpnCidrPassthroughPackages(context).isNotEmpty()) ||
-            allTargets.any(VpnTargets::isVpn)
+            allTargets.any(VpnTargets::isVpn) ||
+            allTargets.any(com.multiroute.model.PolicyTargets::isVpnOnly)
         val vpnCidrWatch = if (needsVpnWatch) {
             listOf(RouteRuleBuilder.VPN_CIDR_WATCH_SENTINEL)
         } else {
@@ -856,7 +860,7 @@ internal class RouteSyncCoordinator(
         val ipv6DisabledUids = resolveIpv6DisabledUids(context)
 
         // 2. Validate interface route tables
-        val wifiInterfaces = runtimeChannels
+        val wifiInterfaces = readyRuntimeChannels
             .filter { it.transportType == "WLAN" && !it.isHotspot }
             .sortedWith(policyChannelOrder)
             .map { it.interfaceName }
@@ -895,7 +899,7 @@ internal class RouteSyncCoordinator(
             )
             timings.mark("apply")
             if (!success) return false
-            val cleared = syncStatsAccounting(context, runtimeChannels, ipv6Caps, emptyList(), emptyList())
+            val cleared = syncStatsAccounting(context, readyRuntimeChannels, ipv6Caps, emptyList(), emptyList())
             timings.mark("stats")
             val vpnPkgRoutes = if (hasAnyConfiguredTargets) {
                 collectVpnPackageRoutes(rawEffectiveRules, emptyMap(), vpnChannels)
@@ -926,7 +930,7 @@ internal class RouteSyncCoordinator(
             notifyRouteRulesChanged(context)
             timings.mark("cache")
             runCatching {
-                com.multiroute.hotspot.HotspotPolicyReconciler.reconcileFromBackground(context, routeChannels = runtimeChannels)
+                com.multiroute.hotspot.HotspotPolicyReconciler.reconcileFromBackground(context, routeChannels = readyRuntimeChannels)
             }.onFailure {
                 Log.w(TAG, "Background hotspot policy reconcile failed: ${it.message}")
             }
@@ -1082,10 +1086,10 @@ internal class RouteSyncCoordinator(
                 .map { it.ownerUid to it.prefixes.filter(RouteRuleBuilder::isValidPrefix).distinct().sorted() }
                 .filter { it.second.isNotEmpty() }
                 .sortedBy { it.first }
-            val accountingIfaces = runtimeChannels.filterNot { it.isHotspot }.map { it.interfaceName } + activeChannelMap.keys
+            val accountingIfaces = readyRuntimeChannels.filterNot { it.isHotspot }.map { it.interfaceName } + activeChannelMap.keys
             val accounting = syncStatsAccounting(
                 context = context,
-                channels = runtimeChannels,
+                channels = readyRuntimeChannels,
                 ipv6 = ipv6Caps,
                 routedUids = routedUids,
                 accountingInterfaces = accountingIfaces,
@@ -1169,7 +1173,7 @@ internal class RouteSyncCoordinator(
             notifyRouteRulesChanged(context)
             timings.mark("cache")
             runCatching {
-                com.multiroute.hotspot.HotspotPolicyReconciler.reconcileFromBackground(context, routeChannels = runtimeChannels)
+                com.multiroute.hotspot.HotspotPolicyReconciler.reconcileFromBackground(context, routeChannels = readyRuntimeChannels)
             }.onFailure {
                 Log.w(TAG, "Background hotspot policy reconcile failed: ${it.message}")
             }
@@ -1307,6 +1311,7 @@ internal class RouteSyncCoordinator(
     }
 
     private fun notifyRouteRulesChanged(context: Context) {
+        _routeSyncCompleted.tryEmit(Unit)
         runCatching {
             context.sendBroadcast(Intent(ModuleStateParser.ACTION_ROUTES_CHANGED).setPackage("android"))
         }.onFailure { Log.w(TAG, "Could not notify system_server of route changes", it) }

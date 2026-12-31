@@ -37,9 +37,20 @@ internal object HotspotBackgroundWatcher {
     private val vpnInterfaces = ConcurrentHashMap<Network, String>()
     private val vpnRouteSignatures = ConcurrentHashMap<Network, String>()
 
-    private fun routeSignature(properties: LinkProperties): String =
-        properties.routes.map { it.toString() }.sorted().joinToString("|") +
-            "#" + properties.dnsServers.mapNotNull { it.hostAddress }.sorted().joinToString(",")
+    private fun routeSignature(network: Network, properties: LinkProperties): String {
+        val iface = properties.interfaceName
+        val ifIndex = iface?.let {
+            runCatching { java.net.NetworkInterface.getByName(it)?.index ?: -1 }.getOrDefault(-1)
+        } ?: -1
+        return com.multiroute.hook.HookPolicyHelpers.buildVpnLinkSignature(
+            networkHandle = network.networkHandle,
+            interfaceName = iface,
+            ifIndex = ifIndex,
+            linkAddresses = properties.linkAddresses.map { it.toString() },
+            routes = properties.routes.map { it.toString() },
+            dnsServers = properties.dnsServers.mapNotNull { it.hostAddress }
+        )
+    }
 
     @Volatile
     private var pendingJob: Job? = null
@@ -78,7 +89,7 @@ internal object HotspotBackgroundWatcher {
                         val lp = runCatching { cm.getLinkProperties(network) }.getOrNull()
                         val iface = lp?.interfaceName
                         if (lp != null) {
-                            vpnRouteSignatures[network] = routeSignature(lp)
+                            vpnRouteSignatures[network] = routeSignature(network, lp)
                         }
                         if (iface != null) {
                             vpnInterfaces[network] = iface
@@ -89,7 +100,7 @@ internal object HotspotBackgroundWatcher {
                     override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
                         val current = linkProperties.interfaceName
                         val previous = if (current == null) vpnInterfaces.remove(network) else vpnInterfaces.put(network, current)
-                        val sig = routeSignature(linkProperties)
+                        val sig = routeSignature(network, linkProperties)
                         val prevSig = vpnRouteSignatures.put(network, sig)
                         if (previous != current || prevSig != sig) {
                             scheduleReconcile(appContext)

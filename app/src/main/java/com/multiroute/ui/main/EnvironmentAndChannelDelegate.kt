@@ -69,6 +69,7 @@ internal class EnvironmentAndChannelDelegate(
     private var lastNetworkChangeTime = 0L
     private var recoveryJob: Job? = null
     private var vpnChannelRefreshJob: Job? = null
+    private var bgSyncChannelRefreshJob: Job? = null
     private var transparentProxyRefreshJob: Job? = null
     private var lastTransparentProxyRefreshMs: Long? = null
     private var environmentRefreshCount = 0
@@ -188,6 +189,24 @@ internal class EnvironmentAndChannelDelegate(
         } catch (_: Exception) {}
     }
 
+    fun refreshChannelsFromBackgroundSync() {
+        bgSyncChannelRefreshJob?.cancel()
+        bgSyncChannelRefreshJob = scope.launch {
+            delay(250L)
+            try {
+                val (channels, supportedVpn) = loadActiveChannels()
+                uiStateFlow.update {
+                    it.copy(channelProbe = it.channelProbe.copy(channels = channels, supportedAndroidVpn = supportedVpn))
+                }
+                onRefreshScenario()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("MainViewModel", "Could not refresh channels after background sync", e)
+            }
+        }
+    }
+
     fun unregisterNetworkCallbacks() {
         try {
             connectivityManager?.unregisterNetworkCallback(networkCallback)
@@ -196,6 +215,7 @@ internal class EnvironmentAndChannelDelegate(
             connectivityManager?.unregisterNetworkCallback(vpnChannelCallback)
         } catch (_: Exception) {}
         vpnChannelRefreshJob?.cancel()
+        bgSyncChannelRefreshJob?.cancel()
         transparentProxyRefreshJob?.cancel()
     }
 
