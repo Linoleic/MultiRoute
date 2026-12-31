@@ -5,6 +5,26 @@ Release notes are generated from the matching `## vX.Y.Z` section, verbatim. Kee
 bilingual, Chinese first: the release page is what most users read.
 -->
 
+## v1.21.1 - 2026-12-31
+
+**中文**
+
+### 修复
+
+- 修复副 VPN 重连或以同名接口重建后，CIDR 穿透规则仍指向旧路由表导致内网无法访问的问题（[#18](https://github.com/Linoleic/MultiRoute/issues/18)）。
+- 修复热点共享 VPN 或热点内网穿透在 VPN 同名重建后未同步刷新路由表的问题。
+- 修复后台网络同步完成后主界面通道状态未及时更新，以及单应用「仅限 VPN」规则下未监听 VPN 切换的问题。
+- 修复后台恢复或同步任务异常挂起时可能阻断后续自动恢复的问题。
+
+**English**
+
+### Fixed
+
+- Fixed secondary VPN CIDR passthrough rules remaining pointed at stale routing tables after reconnect or same-name interface rebuild ([#18](https://github.com/Linoleic/MultiRoute/issues/18)).
+- Fixed hotspot VPN sharing and CIDR passthrough rules not refreshing when the upstream VPN rebuilds with the same interface name.
+- Fixed the foreground channel list lagging after background route syncs and VPN changes not being watched for per-app "VPN Only" rules.
+- Fixed stalled background restore or sync runs blocking subsequent automatic recoveries.
+
 ## v1.21.0 - 2026-12-29
 
 **中文**
