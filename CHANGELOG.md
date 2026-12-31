@@ -5,6 +5,24 @@ Release notes are generated from the matching `## vX.Y.Z` section, verbatim. Kee
 bilingual, Chinese first: the release page is what most users read.
 -->
 
+## v1.21.2-beta.1 - 2026-12-31
+
+**中文**
+
+### 修复
+
+- 增强后台与冻结状态下的规则同步唤醒链路，新增多路径回退与解析诊断，修复 ColorOS 等系统上后台同步报未知权威并被冻结拦截的问题（[#18](https://github.com/Linoleic/MultiRoute/issues/18)）。
+- 补全内部规则接口的调用方身份校验与系统权限保护。
+- 修复 VPN 后台同步超时或失败回退广播时误触发完整开机恢复流程的问题。
+
+**English**
+
+### Fixed
+
+- Hardened background and frozen-state rule sync wakeups with multi-path fallbacks and resolution diagnostics to fix unknown-authority failures on ColorOS and similar ROMs ([#18](https://github.com/Linoleic/MultiRoute/issues/18)).
+- Added strict caller UID and system permission checks across all internal routing provider methods.
+- Fixed VPN sync timeout or fallback broadcasts triggering a full boot-restore flow instead of a lightweight link resync.
+
 ## v1.21.1 - 2026-12-31
 
 **中文**
