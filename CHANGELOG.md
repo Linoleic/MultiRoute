@@ -5,6 +5,34 @@ Release notes are generated from the matching `## vX.Y.Z` section, verbatim. Kee
 bilingual, Chinese first: the release page is what most users read.
 -->
 
+## v1.21.2 - 2027-01-01
+
+**中文**
+
+### 新增
+
+- 设置 → 网络新增「后台运行与省电策略」条目，支持检测电池优化与后台限制状态、Root 一键加入白名单，并提供 ColorOS / HyperOS / OriginOS 专属后台配置引导。
+- 诊断报告新增后台省电策略、Doze 白名单及进程冻结状态采样，并在文档 FAQ 中补充强管控后台系统的配置说明。
+
+### 修复
+
+- 增强后台与冻结状态下的规则同步唤醒链路，新增多路径回退与解析诊断，修复 ColorOS 等系统上后台同步报未知权威并被冻结拦截的问题（[#18](https://github.com/Linoleic/MultiRoute/issues/18)）。
+- 补全内部规则接口的调用方身份校验与系统权限保护。
+- 放宽开机首次全量恢复的超时时间，并修复 VPN 后台同步超时或失败回退广播时误触发完整开机恢复流程的问题。
+
+**English**
+
+### Added
+
+- Added a Background & battery policy entry under Settings → Network to inspect battery optimization and background restriction status, grant whitelist access via Root, and show OEM-specific guidance for ColorOS, HyperOS, and OriginOS.
+- Added background power policy, Doze whitelist, and process cgroup sampling to diagnostic reports, along with FAQ guidance for aggressive background-freezing ROMs.
+
+### Fixed
+
+- Hardened background and frozen-state rule sync wakeups with multi-path fallbacks and resolution diagnostics to fix unknown-authority failures on ColorOS and similar ROMs ([#18](https://github.com/Linoleic/MultiRoute/issues/18)).
+- Added strict caller UID and system permission checks across all internal routing provider methods.
+- Relaxed the initial full boot-restore timeout and fixed VPN sync timeout or fallback broadcasts triggering a full boot-restore flow instead of a lightweight link resync.
+
 ## v1.21.2-beta.1 - 2026-12-31
 
 **中文**
