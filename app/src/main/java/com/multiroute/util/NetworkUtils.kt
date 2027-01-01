@@ -20,17 +20,9 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import java.net.BindException
 import java.net.HttpURLConnection
-import java.net.InetAddress
-import java.net.InetSocketAddress
 import java.net.NoRouteToHostException
-import java.net.Socket
 import java.net.URI
 import java.net.URL
-import java.util.concurrent.Callable
-import java.util.concurrent.ExecutorCompletionService
-import java.util.concurrent.Executors
-import java.util.concurrent.Future
-import java.util.concurrent.TimeUnit
 
 object NetworkUtils {
 
@@ -94,15 +86,6 @@ object NetworkUtils {
         val txLinkSpeedMbps: Int = 0
     )
 
-    private val WIFI_BSSID_REGEX = Regex("""BSSID:\s*([0-9a-fA-F:]{17})""")
-    private val WIFI_FREQ_REGEX = Regex("""Frequency:\s*(\d+)\s*MHz""")
-    private val WIFI_RSSI_REGEX = Regex("""(?:RSSI|SignalStrength):\s*(-?\d+)""")
-    private val WIFI_IP_REGEX = Regex("""IP:\s*/?([0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3})""")
-    private val WIFI_PRIMARY_REGEX = Regex("""IsPrimary:\s*(\d+)""")
-    private val WIFI_TX_SPEED_REGEX = Regex("""(?:^|,\s*)Tx Link speed:\s*(\d+)\s*Mbps""")
-    private val WIFI_RX_SPEED_REGEX = Regex("""(?:^|,\s*)Rx Link speed:\s*(\d+)\s*Mbps""")
-    private val WIFI_LEGACY_SPEED_REGEX = Regex("""(?:^|,\s*)Link speed:\s*(\d+)\s*Mbps""")
-
     /**
      * Resolves currently connected Wi-Fi details (SSID, BSSID, frequency, RSSI, IP, PHY link speed,
      * and role) per interface (wlan0, wlan1) using cmd wifi status with dumpsys wifi fallback.
@@ -147,101 +130,11 @@ object NetworkUtils {
         return result
     }
 
-    internal fun isAuthoritativeWifiStatusOutput(lines: List<String>): Boolean = lines.any { line ->
-        line.contains("Wifi is enabled", ignoreCase = true) ||
-            line.contains("Wifi is disabled", ignoreCase = true) ||
-            line.contains("Wifi is not connected", ignoreCase = true) ||
-            line.contains("Wifi is connected", ignoreCase = true) ||
-            line.contains("ClientModeManager", ignoreCase = true)
-    }
+    internal fun isAuthoritativeWifiStatusOutput(lines: List<String>): Boolean =
+        ChannelStatusParser.isAuthoritativeWifiStatusOutput(lines)
 
-    internal fun parseWifiStatusDetails(lines: List<String>): Map<String, WifiConnectionDetails> {
-        val result = mutableMapOf<String, WifiConnectionDetails>()
-        var currentIface: String? = null
-        var currentSsid: String? = null
-        var currentBssid: String? = null
-        var currentFreq = 0
-        var currentRssi = 0
-        var currentIp: String? = null
-        var currentIsPrimary = false
-        var currentHasExplicitRole = false
-        var currentIsLocalOnly = false
-        var currentRxLinkSpeedMbps = 0
-        var currentTxLinkSpeedMbps = 0
-
-        fun saveCurrent() {
-            val iface = currentIface
-            val ssid = currentSsid
-            if (iface != null && ssid != null && !currentIsLocalOnly) {
-                result[iface] = WifiConnectionDetails(
-                    ssid = ssid,
-                    bssid = currentBssid,
-                    frequencyMhz = currentFreq,
-                    rssi = currentRssi,
-                    iface = iface,
-                    ip = currentIp,
-                    isPrimary = if (currentHasExplicitRole) currentIsPrimary else (iface == "wlan0"),
-                    rxLinkSpeedMbps = currentRxLinkSpeedMbps,
-                    txLinkSpeedMbps = currentTxLinkSpeedMbps
-                )
-            }
-        }
-
-        lines.forEach { line ->
-            if (line.contains("iface=")) {
-                saveCurrent()
-                val iface = line.substringAfter("iface=").substringBefore(" ").substringBefore("}")
-                val role = line.substringAfter("role=", "").substringBefore(" ").substringBefore("}")
-                currentIface = iface
-                currentSsid = null
-                currentBssid = null
-                currentFreq = 0
-                currentRssi = 0
-                currentIp = null
-                currentHasExplicitRole = role.isNotEmpty()
-                currentIsLocalOnly = role.contains("LOCAL_ONLY", ignoreCase = true)
-                currentIsPrimary = role.contains("PRIMARY", ignoreCase = true)
-                currentRxLinkSpeedMbps = 0
-                currentTxLinkSpeedMbps = 0
-            } else if (line.contains("Wifi is connected to \"")) {
-                val ssid = line.substringAfter("Wifi is connected to \"").substringBefore("\"")
-                if (ssid.isNotEmpty() && ssid != "<unknown ssid>") {
-                    currentSsid = ssid
-                }
-            } else if (line.contains("WifiInfo:") && currentIface != null) {
-                val bssidMatch = WIFI_BSSID_REGEX.find(line)
-                if (bssidMatch != null && bssidMatch.groupValues[1] != "02:00:00:00:00:00") {
-                    currentBssid = bssidMatch.groupValues[1].lowercase()
-                }
-                WIFI_FREQ_REGEX.find(line)?.groupValues?.get(1)?.toIntOrNull()?.let {
-                    currentFreq = it
-                }
-                WIFI_RSSI_REGEX.find(line)?.groupValues?.get(1)?.toIntOrNull()?.let {
-                    currentRssi = it
-                }
-                WIFI_IP_REGEX.find(line)?.groupValues?.get(1)?.let {
-                    currentIp = it
-                }
-                when (WIFI_PRIMARY_REGEX.find(line)?.groupValues?.get(1)) {
-                    "1" -> {
-                        currentHasExplicitRole = true
-                        currentIsPrimary = true
-                    }
-                    "0" -> {
-                        currentHasExplicitRole = true
-                        currentIsPrimary = false
-                    }
-                }
-                val rxMbps = WIFI_RX_SPEED_REGEX.find(line)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it > 0 } ?: 0
-                val txMbps = WIFI_TX_SPEED_REGEX.find(line)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it > 0 } ?: 0
-                val legacyMbps = WIFI_LEGACY_SPEED_REGEX.find(line)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it > 0 } ?: 0
-                currentRxLinkSpeedMbps = if (rxMbps > 0) rxMbps else legacyMbps
-                currentTxLinkSpeedMbps = if (txMbps > 0) txMbps else legacyMbps
-            }
-        }
-        saveCurrent()
-        return result
-    }
+    internal fun parseWifiStatusDetails(lines: List<String>): Map<String, WifiConnectionDetails> =
+        ChannelStatusParser.parseWifiStatusDetails(lines)
 
     /**
      * Resolves currently connected Wi-Fi SSIDs per interface (wlan0, wlan1)
@@ -260,53 +153,8 @@ object NetworkUtils {
         val ownerPackage: String? = null
     )
 
-    private val NET_ID_TO_IFACE_REGEX =
-        Regex("""NetworkAgentInfo\{network\{(\d+)\}.*?InterfaceName:\s*([a-zA-Z0-9_.-]+)""")
-    private val VPN_TRANSPORT_REGEX =
-        Regex("""Transports:\s*[A-Z0-9_|]*VPN\b""")
-    private val IFACE_NAME_REGEX =
-        Regex("""InterfaceName:\s*([a-zA-Z0-9_.-]+)""")
-    private val OWNER_UID_REGEX =
-        Regex("""OwnerUid:\s*(\d+)""")
-    private val ADMIN_UID_REGEX =
-        Regex("""AdminUids:\s*\[(\d+)""")
-    private val VPN_EXTRA_PKG_REGEX =
-        Regex("""extra:\s*VPN:([a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z0-9_]+)+)""")
-    private val UNDERLYING_NET_REGEX =
-        Regex("""UnderlyingNetworks:\s*\[(\d+)""")
-
-    /**
-     * Parses VPN connection details line-by-line from `dumpsys connectivity` output so multiple
-     * concurrent VPNs never match across adjacent `NetworkAgentInfo` entries.
-     */
-    internal fun parseVpnDetailsFromDumpsys(text: String): Map<String, VpnConnectionDetails> {
-        val result = mutableMapOf<String, VpnConnectionDetails>()
-        val agentLines = text.lineSequence()
-            .filter { it.contains("NetworkAgentInfo{") }
-            .toList()
-        val netIdToIface = mutableMapOf<String, String>()
-        for (line in agentLines) {
-            val m = NET_ID_TO_IFACE_REGEX.find(line) ?: continue
-            netIdToIface[m.groupValues[1]] = m.groupValues[2]
-        }
-        for (line in agentLines) {
-            val isVpnLine = line.contains("ni{VPN") || VPN_TRANSPORT_REGEX.containsMatchIn(line)
-            if (!isVpnLine) continue
-            val vpnIface = IFACE_NAME_REGEX.find(line)?.groupValues?.get(1) ?: continue
-            val ownerUid = OWNER_UID_REGEX.find(line)?.groupValues?.get(1)?.toIntOrNull()
-                ?: ADMIN_UID_REGEX.find(line)?.groupValues?.get(1)?.toIntOrNull()
-                ?: -1
-            val ownerPackage = VPN_EXTRA_PKG_REGEX.find(line)?.groupValues?.get(1)
-            val underlyingNetId = UNDERLYING_NET_REGEX.find(line)?.groupValues?.get(1)
-            val underlyingIface = underlyingNetId?.let { netIdToIface[it] }
-            result[vpnIface] = VpnConnectionDetails(
-                ownerUid = ownerUid,
-                underlyingIface = underlyingIface,
-                ownerPackage = ownerPackage
-            )
-        }
-        return result
-    }
+    internal fun parseVpnDetailsFromDumpsys(text: String): Map<String, VpnConnectionDetails> =
+        ChannelStatusParser.parseVpnDetailsFromDumpsys(text)
 
     /**
      * Resolves active VPN connection details (ownerUid, underlying network interface, owner package)
@@ -717,31 +565,8 @@ object NetworkUtils {
         return saved.takeIf { isValidProbeUrl(it) }
     }
 
-    internal fun raceProbes(timeoutMs: Long, tasks: List<() -> Boolean>): Boolean {
-        if (tasks.isEmpty()) return false
-        val completion = ExecutorCompletionService<Boolean>(dnsExecutor)
-        val futures = ArrayList<Future<Boolean>>(tasks.size)
-        val deadlineNs = System.nanoTime() + timeoutMs.coerceAtLeast(1L) * 1_000_000L
-        try {
-            for (task in tasks) {
-                futures.add(completion.submit(Callable { runCatching { task() }.getOrDefault(false) }))
-            }
-            repeat(futures.size) {
-                val remainNs = (deadlineNs - System.nanoTime()).coerceAtLeast(0L)
-                if (remainNs <= 0L) return false
-                val done = runCatching { completion.poll(remainNs, TimeUnit.NANOSECONDS) }.getOrNull()
-                    ?: return false
-                if (runCatching { done.get() }.getOrDefault(false)) {
-                    return true
-                }
-            }
-            return false
-        } finally {
-            for (future in futures) {
-                future.cancel(true)
-            }
-        }
-    }
+    internal fun raceProbes(timeoutMs: Long, tasks: List<() -> Boolean>): Boolean =
+        NetworkProbe.raceProbes(timeoutMs, tasks)
 
     internal const val EGRESS_DNS_TIMEOUT_MS = 1500L
     internal const val EGRESS_PRIMARY_CONNECT_TIMEOUT_MS = 2500
@@ -752,212 +577,23 @@ object NetworkUtils {
     internal const val EGRESS_CUSTOM_HARD_TIMEOUT_MS = 5000L
     internal const val MIN_ATTEMPT_BUDGET_MS = 250L
 
-    private val dnsExecutor = Executors.newCachedThreadPool { r ->
-        Thread(r, "multiroute-dns").apply { isDaemon = true }
-    }
-
     internal fun remainingBudgetMs(deadlineNs: Long, nowNs: Long = System.nanoTime()): Long =
-        ((deadlineNs - nowNs) / 1_000_000L).coerceAtLeast(0L)
+        NetworkProbe.remainingBudgetMs(deadlineNs, nowNs)
 
-    internal fun boundedStepTimeoutMs(
-        deadlineNs: Long,
-        maxStepMs: Int,
-        nowNs: Long = System.nanoTime()
-    ): Int = remainingBudgetMs(deadlineNs, nowNs)
-        .coerceAtMost(maxStepMs.toLong())
-        .toInt()
-        .coerceAtLeast(0)
+    internal fun boundedStepTimeoutMs(deadlineNs: Long, maxStepMs: Int, nowNs: Long = System.nanoTime()): Int =
+        NetworkProbe.boundedStepTimeoutMs(deadlineNs, maxStepMs, nowNs)
 
-    internal fun selectRepresentativeRtt(firstRttMs: Long, secondRttMs: Long?): Long {
-        val first = firstRttMs.coerceAtLeast(1L)
-        return if (secondRttMs != null && secondRttMs > 0L) {
-            minOf(first, secondRttMs)
-        } else {
-            first
-        }
-    }
+    internal fun selectRepresentativeRtt(firstRttMs: Long, secondRttMs: Long?): Long =
+        NetworkProbe.selectRepresentativeRtt(firstRttMs, secondRttMs)
 
-    private fun resolveHostWithTimeout(
-        network: Network,
-        host: String,
-        timeoutMs: Long
-    ): InetAddress? {
-        if (timeoutMs <= 0L) return null
-        val future = dnsExecutor.submit<InetAddress> { network.getByName(host) }
-        return try {
-            future.get(timeoutMs, TimeUnit.MILLISECONDS)
-        } catch (_: Exception) {
-            future.cancel(true)
-            null
-        }
-    }
+    internal fun parseHttpStatusCode(statusLine: String?): Int? = NetworkProbe.parseHttpStatusCode(statusLine)
 
-    internal fun parseHttpStatusCode(statusLine: String?): Int? {
-        val trimmed = statusLine?.trim()?.takeIf { it.startsWith("HTTP/") } ?: return null
-        val parts = trimmed.split(Regex("\\s+"))
-        return parts.getOrNull(1)?.toIntOrNull()
-    }
-
-    /**
-     * Rapidly probes whether [network] has working public Internet access via lightweight HTTP 204
-     * and measures the pure TCP handshake 1-RTT in milliseconds (excluding DNS resolution and HTTP
-     * body round-trips) for HTTP endpoints. When [stabilizeRtt] is true, performs an immediate second
-     * TCP handshake to the resolved IP and picks the minimum to filter radio wake-up spikes.
-     */
     fun probeNetworkRtt(
-        network: Network,
-        customUrl: String? = null,
-        stabilizeRtt: Boolean = true
-    ): InternetProbeResult {
-        val probeUrls = resolveProbeUrls(customUrl)
-        val totalDeadlineNs = System.nanoTime() + PROBE_RTT_HARD_TIMEOUT_MS * 1_000_000L
+        network: Network, customUrl: String? = null, stabilizeRtt: Boolean = true
+    ): InternetProbeResult = NetworkProbe.probeNetworkRtt(network, customUrl, stabilizeRtt)
 
-        for (probeUrl in probeUrls) {
-            if (remainingBudgetMs(totalDeadlineNs) < MIN_ATTEMPT_BUDGET_MS) break
-            val attemptDeadlineNs = if (probeUrls.size > 1) {
-                minOf(totalDeadlineNs, System.nanoTime() + PROBE_PER_URL_CAP_MS * 1_000_000L)
-            } else {
-                totalDeadlineNs
-            }
-            val (result, hardRouteFail) = probeSingleUrl(network, probeUrl, attemptDeadlineNs, stabilizeRtt)
-            if (result.reachable) return result
-            if (hardRouteFail) break
-        }
-        return InternetProbeResult(reachable = false, rttMs = null)
-    }
-
-    private fun probeSingleUrl(
-        network: Network,
-        probeUrl: String,
-        deadlineNs: Long,
-        stabilizeRtt: Boolean
-    ): Pair<InternetProbeResult, Boolean> {
-        val url = runCatching { URL(probeUrl) }.getOrNull()
-            ?: return InternetProbeResult(false, null) to false
-        if (url.protocol.equals("http", ignoreCase = true)) {
-            var socket: Socket? = null
-            try {
-                val host = url.host
-                val port = if (url.port > 0) url.port else 80
-                val dnsTimeout = boundedStepTimeoutMs(deadlineNs, PROBE_DNS_TIMEOUT_MS.toInt()).toLong()
-                val addr = resolveHostWithTimeout(network, host, dnsTimeout)
-                    ?: return InternetProbeResult(false, null) to false
-                val connectTimeout = boundedStepTimeoutMs(deadlineNs, PROBE_CONNECT_TIMEOUT_MS)
-                val readTimeout = boundedStepTimeoutMs(deadlineNs, PROBE_READ_TIMEOUT_MS)
-                if (connectTimeout < MIN_ATTEMPT_BUDGET_MS || readTimeout < MIN_ATTEMPT_BUDGET_MS) {
-                    return InternetProbeResult(false, null) to false
-                }
-
-                socket = network.socketFactory.createSocket()
-                socket.soTimeout = readTimeout
-                val startedNs = System.nanoTime()
-                socket.connect(InetSocketAddress(addr, port), connectTimeout)
-                val firstRttMs = ((System.nanoTime() - startedNs) / 1_000_000L).coerceAtLeast(1L)
-
-                val path = buildString {
-                    append(url.path.ifEmpty { "/" })
-                    url.query?.let { append('?').append(it) }
-                }
-                val hostHeader = if (url.port > 0 && url.port != 80) "$host:${url.port}" else host
-                val request = "GET $path HTTP/1.1\r\n" +
-                    "Host: $hostHeader\r\n" +
-                    "User-Agent: Mozilla/5.0 (Android; Mobile)\r\n" +
-                    "Connection: close\r\n\r\n"
-                val out = socket.getOutputStream()
-                out.write(request.toByteArray(Charsets.US_ASCII))
-                out.flush()
-
-                val statusLine = socket.getInputStream().bufferedReader().readLine()
-                val code = parseHttpStatusCode(statusLine)
-                if (InternetProbePolicy.isSuccessStatus(code)) {
-                    try { socket.close() } catch (_: Exception) {}
-                    socket = null
-
-                    val secondRttMs = if (stabilizeRtt && remainingBudgetMs(deadlineNs) >= 500L) {
-                        runCatching {
-                            val stepTimeout = boundedStepTimeoutMs(deadlineNs, PROBE_STABILIZE_CONNECT_TIMEOUT_MS)
-                            if (stepTimeout < MIN_ATTEMPT_BUDGET_MS) return@runCatching null
-                            network.socketFactory.createSocket().use { s2 ->
-                                val t0 = System.nanoTime()
-                                s2.connect(InetSocketAddress(addr, port), stepTimeout)
-                                ((System.nanoTime() - t0) / 1_000_000L).coerceAtLeast(1L)
-                            }
-                        }.getOrNull()
-                    } else null
-
-                    return InternetProbeResult(
-                        reachable = true,
-                        rttMs = selectRepresentativeRtt(firstRttMs, secondRttMs)
-                    ) to false
-                }
-            } catch (_: NoRouteToHostException) {
-                return InternetProbeResult(false, null) to true
-            } catch (_: BindException) {
-                return InternetProbeResult(false, null) to true
-            } catch (_: Exception) {
-                // Try fallback probe URL
-            } finally {
-                try { socket?.close() } catch (_: Exception) {}
-            }
-        } else {
-            var conn: HttpURLConnection? = null
-            try {
-                val dnsTimeout = boundedStepTimeoutMs(deadlineNs, PROBE_DNS_TIMEOUT_MS.toInt()).toLong()
-                resolveHostWithTimeout(network, url.host, dnsTimeout)
-                    ?: return InternetProbeResult(false, null) to false
-                val connectTimeout = boundedStepTimeoutMs(deadlineNs, PROBE_CONNECT_TIMEOUT_MS)
-                val readTimeout = boundedStepTimeoutMs(deadlineNs, PROBE_READ_TIMEOUT_MS)
-                if (connectTimeout < MIN_ATTEMPT_BUDGET_MS || readTimeout < MIN_ATTEMPT_BUDGET_MS) {
-                    return InternetProbeResult(false, null) to false
-                }
-
-                val startedNs = System.nanoTime()
-                conn = network.openConnection(url) as HttpURLConnection
-                conn.instanceFollowRedirects = false
-                conn.connectTimeout = connectTimeout
-                conn.readTimeout = readTimeout
-                conn.requestMethod = "GET"
-                conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Android; Mobile)")
-                val code = conn.responseCode
-                if (InternetProbePolicy.isSuccessStatus(code)) {
-                    val elapsedMs = ((System.nanoTime() - startedNs) / 1_000_000L).coerceAtLeast(1L)
-                    return InternetProbeResult(reachable = true, rttMs = elapsedMs) to false
-                }
-            } catch (_: NoRouteToHostException) {
-                return InternetProbeResult(false, null) to true
-            } catch (_: BindException) {
-                return InternetProbeResult(false, null) to true
-            } catch (_: Exception) {
-                // Try fallback probe URL
-            } finally {
-                try { conn?.disconnect() } catch (_: Exception) {}
-            }
-        }
-        return InternetProbeResult(reachable = false, rttMs = null) to false
-    }
-
-    /**
-     * Rapidly probes whether [network] has working public Internet access via lightweight HTTP 204.
-     * Races all built-in endpoints concurrently (or probes [customUrl] with one quick retry) to
-     * prevent single-endpoint timeouts or cellular wake-up hiccups from causing false offline reports.
-     */
-    fun checkNetworkInternet(network: Network, customUrl: String? = null): Boolean {
-        val urls = resolveProbeUrls(customUrl)
-        val deadlineNs = System.nanoTime() + PROBE_CONCURRENT_HARD_TIMEOUT_MS * 1_000_000L
-        if (urls.size == 1) {
-            val (first, hardFail) = probeSingleUrl(network, urls[0], deadlineNs, stabilizeRtt = false)
-            if (first.reachable) return true
-            if (hardFail || remainingBudgetMs(deadlineNs) < 700L) return false
-            runCatching { Thread.sleep(200L) }
-            return probeSingleUrl(network, urls[0], deadlineNs, stabilizeRtt = false).first.reachable
-        }
-        return raceProbes(
-            timeoutMs = PROBE_CONCURRENT_HARD_TIMEOUT_MS,
-            tasks = urls.map { url ->
-                { probeSingleUrl(network, url, deadlineNs, stabilizeRtt = false).first.reachable }
-            }
-        )
-    }
+    fun checkNetworkInternet(network: Network, customUrl: String? = null): Boolean =
+        NetworkProbe.checkNetworkInternet(network, customUrl)
 
     @Suppress("DEPRECATION")
     suspend fun probeSingleChannelHealth(
@@ -1201,7 +837,7 @@ object NetworkUtils {
             ?: return CaptivePortalPolicy.SingleEndpointProbeResult(CaptivePortalPolicy.EndpointProbeOutcome.UNREACHABLE)
         val deadlineNs = System.nanoTime() + 2500L * 1_000_000L
         val dnsTimeout = boundedStepTimeoutMs(deadlineNs, 1200).toLong()
-        if (resolveHostWithTimeout(network, url.host, dnsTimeout) == null) {
+        if (NetworkProbe.resolveHostWithTimeout(network, url.host, dnsTimeout) == null) {
             return CaptivePortalPolicy.SingleEndpointProbeResult(CaptivePortalPolicy.EndpointProbeOutcome.DNS_FAILED)
         }
         val connectTimeout = boundedStepTimeoutMs(deadlineNs, 1500)
@@ -1286,7 +922,7 @@ object NetworkUtils {
         var conn: HttpURLConnection? = null
         try {
             val url = URL(trimmed)
-            if (resolveHostWithTimeout(selectedNet, url.host, EGRESS_DNS_TIMEOUT_MS) == null) {
+            if (NetworkProbe.resolveHostWithTimeout(selectedNet, url.host, EGRESS_DNS_TIMEOUT_MS) == null) {
                 return@withContext TestServerProbeResult(ok = false, error = "DNS timeout", viaVpn = viaVpn)
             }
             val startedNs = System.nanoTime()
@@ -1416,7 +1052,7 @@ object NetworkUtils {
         try {
             val url = URL(primaryUrl)
             val dnsTimeout = boundedStepTimeoutMs(deadlineNs, EGRESS_DNS_TIMEOUT_MS.toInt()).toLong()
-            val resolved = resolveHostWithTimeout(network, url.host, dnsTimeout)
+            val resolved = NetworkProbe.resolveHostWithTimeout(network, url.host, dnsTimeout)
             if (resolved == null) {
                 if (isCustom) return null to (ERR_CUSTOM_CONNECT + "DNS timeout")
             } else {
@@ -1468,7 +1104,7 @@ object NetworkUtils {
             try {
                 val url = URL(fallbackUrl)
                 val dnsTimeout = boundedStepTimeoutMs(deadlineNs, EGRESS_DNS_TIMEOUT_MS.toInt()).toLong()
-                resolveHostWithTimeout(network, url.host, dnsTimeout) ?: continue
+                NetworkProbe.resolveHostWithTimeout(network, url.host, dnsTimeout) ?: continue
                 val connectTimeout = boundedStepTimeoutMs(deadlineNs, EGRESS_FALLBACK_CONNECT_TIMEOUT_MS)
                 val readTimeout = boundedStepTimeoutMs(deadlineNs, EGRESS_FALLBACK_READ_TIMEOUT_MS)
                 if (connectTimeout < MIN_ATTEMPT_BUDGET_MS || readTimeout < MIN_ATTEMPT_BUDGET_MS) break
