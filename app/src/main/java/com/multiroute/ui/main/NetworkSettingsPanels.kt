@@ -101,68 +101,67 @@ private fun BackgroundKeepAliveCard(
         !status.ignoringBatteryOptimizations -> R.string.settings_bg_keepalive_warning
         else -> R.string.settings_bg_keepalive_ok
     }
-    val statusColor = when {
-        status.needsAttention -> MaterialTheme.colorScheme.error
-        else -> MaterialTheme.colorScheme.primary
-    }
     val oemHintRes = when (status.oemGuide) {
         OemBackgroundGuide.COLOROS -> R.string.settings_bg_keepalive_hint_coloros
         OemBackgroundGuide.HYPEROS -> R.string.settings_bg_keepalive_hint_hyperos
         OemBackgroundGuide.ORIGINOS -> R.string.settings_bg_keepalive_hint_originos
         OemBackgroundGuide.GENERIC -> null
     }
+    val iconTint = if (!status.needsAttention) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
 
-    Surface(
-        shape = ListItemDefaults.segmentedShapes(index = index, count = count).shape,
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_symbol_power_settings_new),
-                    contentDescription = null,
-                    tint = if (status.needsAttention) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 2.dp).size(22.dp)
+    SegmentedListItem(
+        onClick = {
+            runCatching {
+                context.startActivity(BackgroundKeepAlivePolicy.buildAppDetailsIntent(context.packageName))
+            }
+        },
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        shapes = ListItemDefaults.segmentedShapes(index = index, count = count),
+        colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        leadingContent = {
+            Icon(
+                painter = painterResource(R.drawable.ic_symbol_power_settings_new),
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(22.dp)
+            )
+        },
+        content = {
+            Text(
+                text = stringResource(R.string.settings_bg_keepalive_title),
+                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium)
+            )
+        },
+        supportingContent = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = stringResource(statusTextRes),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
+                if (oemHintRes != null) {
                     Text(
-                        text = stringResource(R.string.settings_bg_keepalive_title),
-                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium)
+                        text = stringResource(oemHintRes),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (status.needsAttention) {
+                            MaterialTheme.colorScheme.tertiary
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        }
                     )
-                    Text(
-                        text = stringResource(statusTextRes),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = statusColor
-                    )
-                    if (oemHintRes != null) {
-                        Text(
-                            text = stringResource(oemHintRes),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
                 }
             }
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(start = 38.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (status.needsAttention && isRootGranted) {
+        },
+        trailingContent = {
+            when {
+                applying -> LoadingIndicator(modifier = Modifier.size(24.dp))
+                status.needsAttention && isRootGranted -> {
                     FilledTonalButton(
-                        enabled = !applying,
                         onClick = {
                             applying = true
                             scope.launch {
@@ -178,47 +177,28 @@ private fun BackgroundKeepAliveCard(
                                     Toast.LENGTH_SHORT
                                 ).show()
                             }
-                        }
+                        },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.defaultMinSize(minWidth = 1.dp, minHeight = 32.dp)
                     ) {
-                        Text(stringResource(R.string.settings_bg_keepalive_whitelist_action))
+                        Text(
+                            text = stringResource(R.string.settings_bg_keepalive_whitelist_action),
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1
+                        )
                     }
                 }
-                if (status.needsAttention) {
-                    OutlinedButton(
-                        onClick = {
-                            runCatching {
-                                context.startActivity(BackgroundKeepAlivePolicy.buildAppDetailsIntent(context.packageName))
-                            }
-                        }
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_symbol_open_in_new),
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(stringResource(R.string.settings_bg_keepalive_open_app_info))
-                    }
-                } else {
-                    TextButton(
-                        onClick = {
-                            runCatching {
-                                context.startActivity(BackgroundKeepAlivePolicy.buildAppDetailsIntent(context.packageName))
-                            }
-                        }
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_symbol_open_in_new),
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(stringResource(R.string.settings_bg_keepalive_open_app_info))
-                    }
+                else -> {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_symbol_open_in_new),
+                        contentDescription = stringResource(R.string.settings_bg_keepalive_open_app_info),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
         }
-    }
+    )
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
