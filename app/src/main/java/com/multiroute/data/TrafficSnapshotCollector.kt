@@ -3,7 +3,6 @@ package com.multiroute.data
 import android.content.Context
 import android.provider.Settings
 import com.multiroute.model.NetworkChannel
-import com.multiroute.util.AppTrafficStatsParser
 import com.multiroute.util.NetworkUtils
 import com.multiroute.util.ProcNetDevParser
 import com.multiroute.util.RouteRuleBuilder
@@ -30,11 +29,7 @@ object TrafficSnapshotCollector {
             runCatching {
                 val procLines = SuHelper.executeShellWithOutput("cat /proc/net/dev", timeoutSeconds = 2)
                 val procCounters = ProcNetDevParser.parse(procLines)
-                val statsLines = SuHelper.executeShellWithOutput(
-                    RouteRuleBuilder.buildStatsReadCommand(),
-                    timeoutSeconds = 3
-                )
-                val appCounters = AppTrafficStatsParser.parseBidirectionalChainOutput(statsLines)
+                val appCounters = SuHelper.sampleHistoryCounters().orEmpty()
                 if (procCounters.isEmpty() && appCounters.isEmpty()) return@withLock false
 
                 val bootCount = runCatching {

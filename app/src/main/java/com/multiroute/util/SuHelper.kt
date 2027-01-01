@@ -225,6 +225,14 @@ object SuHelper {
 
     fun hasAppTrafficTargets(): Boolean = routeSync.hasAppTrafficTargets()
 
+    internal fun sampleHistoryCounters(): StatsCounters? {
+        val caps = probeIpv6Capabilities()
+        if (!caps.probed) return null
+        return StatsFirewall.sample(caps.ip6tablesMangle) { binary ->
+            shell.runCommand(StatsFirewall.read(binary, wait = false), timeoutSeconds = 3, sensitive = true)
+        }
+    }
+
     suspend fun readAppTrafficStats(): Map<Int, AppTrafficSnapshot> =
         withContext(Dispatchers.IO) { routeSync.readAppTrafficStats() }
 

@@ -32,6 +32,23 @@ internal object StatsFirewall {
     fun read(binary: String, wait: Boolean) =
         if (wait) "$binary -w 2 -t mangle -S -v" else "$binary -t mangle -S -v"
 
+    // Match the inventory used for pre-edit checkpoints. Never replace a combined
+    // baseline with a partial family total, even when the other family succeeded.
+    fun sample(includeV6: Boolean, readTable: (String) -> ShellExecResult): StatsCounters? {
+        val binaries = listOfNotNull(RouteRuleBuilder.IPTABLES_BIN,
+            RouteRuleBuilder.IP6TABLES_BIN.takeIf { includeV6 })
+        return try {
+            sum(binaries.map { binary ->
+                val result = readTable(binary)
+                if (!result.completedCleanly || result.timedOut || result.exitCode != 0) return null
+                // An empty target exposes all existing counters. No edits are executed.
+                plan(binary, result.output, emptyList()).counters
+            })
+        } catch (_: IllegalArgumentException) {
+            null // Incomplete inventory or unrecognized vendor output.
+        }
+    }
+
     // Filter before parsing. Avoid spawning a shell pipeline and copying the whole table
     // through a shell variable on every link resync.
     private fun managed(line: String): Boolean =

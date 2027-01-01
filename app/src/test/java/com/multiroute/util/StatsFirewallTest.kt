@@ -29,6 +29,27 @@ class StatsFirewallTest {
         "-A MULTIROUTE_STATS_IN -m connmark --mark 0x20400000/0x3fc00000 -i wlan0 -j RETURN"
     ).map { "$bin -t mangle $it;" }
 
+    @Test fun failedFamilyReadDoesNotResetHistoryOrLoseInterfaceSamples() {
+        val state = TrafficHistoryState()
+        fun sample(bytes: Long, v6: ShellExecResult) {
+            val counters = StatsFirewall.sample(includeV6 = true) { binary ->
+                if (binary == bin) ShellExecResult(0, old, completedCleanly = true) else v6
+            }
+            TrafficHistoryCodec.recordSnapshotBidirectional(state,
+                mapOf("wlan0" to InterfaceByteCounters(bytes, 0)), counters.orEmpty(), 1)
+        }
+        val ok = ShellExecResult(0, old, completedCleanly = true)
+        sample(100, ok)
+        sample(110, ShellExecResult(1, base, completedCleanly = true))
+        sample(120, ShellExecResult(0, old.take(1), completedCleanly = true))
+        sample(130, ok)
+        val totals = state.appDaily.values.single().values.single().getValue("wlan0")
+        assertEquals(600L, totals.txBytes)
+        assertEquals(1800L, totals.rxBytes)
+        assertEquals(30L, state.channelDaily.values.single().getValue("wlan0").rxBytes)
+        assertEquals(300L, StatsFirewall.sample(false) { ok }!![10234]!!["wlan0"]!!.txBytes)
+    }
+
     @Test fun coldStartAdoptsBothDirectionsWithoutResetOrDoubleCounting() {
         val update = StatsFirewall.plan(bin, old, desired)
         assertTrue(update.edits.isEmpty())
