@@ -214,6 +214,17 @@ NetProxy 的本机 `socket_assign` 跟随当前默认出口，直接指派到其
 </details>
 
 <details>
+<summary><strong>ColorOS / HyperOS / OriginOS 上退后台或重启后规则未自动恢复</strong></summary>
+
+这些系统会冻结后台应用并拦截唤醒广播，可能导致开机恢复或副 VPN 重连后的规则同步延迟或失效。请先在**设置 → 网络**的「后台运行与省电策略」卡片中一键加入电池优化白名单，再进入系统应用详情开启以下选项：
+
+- **ColorOS / realme / 一加**：开启「自启动」「关联启动」「允许完全后台行为」，并将电池优化设为「不优化 / 无限制」。
+- **HyperOS / MIUI**：开启「自启动」，并将省电策略设为「无限制」。
+- **OriginOS / iQOO**：开启「允许自启动」与「允许后台高耗电」。
+
+</details>
+
+<details>
 <summary><strong>已知限制有哪些？</strong></summary>
 
 - 在内核层处理 IPv4/IPv6 双栈策略路由且不经过用户态 VPN；IPv4 53 端口直接改写至通道解析器，IPv6 DNS 则根据内核探测能力提供三级治理（`ip6tables -t nat` / `filter` / `ip -6 rule`）与分应用禁用 IPv6，Private DNS（DoT）与 DoH 不作改写。

@@ -96,6 +96,13 @@ object SuHelper {
         executeCommand("settings put global mobile_data_always_on 0")
     }
 
+    suspend fun addSelfToBatteryWhitelist(context: Context): Boolean = withContext(Dispatchers.IO) {
+        val cmd = BackgroundKeepAlivePolicy.buildWhitelistCommands(context.packageName) ?: return@withContext false
+        executeCommand(cmd)
+        val status = BackgroundKeepAlivePolicy.inspect(context)
+        status.ignoringBatteryOptimizations && !status.backgroundRestricted
+    }
+
     fun getInterfacesWithDefaultRoute(candidateIfaces: Collection<String>): Set<String> =
         routeSync.getInterfacesWithDefaultRoute(candidateIfaces)
 

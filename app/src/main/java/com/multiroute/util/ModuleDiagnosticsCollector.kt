@@ -420,6 +420,40 @@ internal class ModuleDiagnosticsCollector(
                 diag.mobileDataPreferredUids.ifEmpty { context.getString(R.string.diag_empty) }
             )
         )
+        runCatching {
+            val bgStatus = BackgroundKeepAlivePolicy.inspect(context)
+            val pid = android.os.Process.myPid()
+            val bgLines = shell.executeShellWithOutput(
+                "echo __MR_BG_WL__; /system/bin/dumpsys deviceidle whitelist 2>/dev/null; " +
+                    "echo __MR_BG_CG__; /system/bin/cat /proc/$pid/cgroup 2>/dev/null",
+                timeoutSeconds = 2
+            )
+            val wlIdx = bgLines.indexOfFirst { it.trim() == "__MR_BG_WL__" }
+            val cgIdx = bgLines.indexOfFirst { it.trim() == "__MR_BG_CG__" }
+            val wlLines = if (wlIdx >= 0) {
+                val wlEnd = if (cgIdx > wlIdx) cgIdx else bgLines.size
+                bgLines.subList(wlIdx + 1, wlEnd)
+            } else {
+                emptyList()
+            }
+            val cgLines = if (cgIdx >= 0) bgLines.subList(cgIdx + 1, bgLines.size) else emptyList()
+            val inDozeWhitelist = BackgroundKeepAlivePolicy.parseDeviceIdleWhitelistContains(wlLines, context.packageName)
+            val cgroupSummary = BackgroundKeepAlivePolicy.parseProcessCgroupSummary(cgLines)
+            val yes = context.getString(R.string.diag_yes)
+            val no = context.getString(R.string.diag_no)
+            sb.appendLine(
+                context.getString(
+                    R.string.diag_bg_policy,
+                    if (bgStatus.ignoringBatteryOptimizations) yes else no,
+                    if (bgStatus.backgroundRestricted) yes else no,
+                    if (inDozeWhitelist) yes else no,
+                    bgStatus.oemGuide.name
+                )
+            )
+            if (cgroupSummary.isNotEmpty()) {
+                sb.appendLine(context.getString(R.string.diag_process_cgroup, cgroupSummary))
+            }
+        }
         sb.appendLine()
 
         // 2. 双 Wi-Fi 硬件与并发状态 (STA + STA)

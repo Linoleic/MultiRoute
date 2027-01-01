@@ -1969,4 +1969,19 @@
     <string name="unblock_internet">解除禁网</string>
     <string name="restore_route">恢复当前分流</string>
     <string name="block_ipv6_warning">IPv6 禁网不可用或未经验证，应用仍可能通过 IPv6 联网。</string>
+    <string name="settings_bg_keepalive_title">后台运行与省电策略</string>
+    <string name="settings_bg_keepalive_ok">已加入忽略电池优化，后台未被系统限制</string>
+    <string name="settings_bg_keepalive_warning">尚未忽略电池优化，退后台后可能影响规则自动恢复与副 VPN 同步</string>
+    <string name="settings_bg_keepalive_restricted">系统已限制后台活动，可能导致规则自动恢复与副 VPN 同步失效</string>
+    <string name="settings_bg_keepalive_hint_coloros">ColorOS / realme / 一加建议同时在系统应用详情中开启「自启动、关联启动、允许完全后台行为」</string>
+    <string name="settings_bg_keepalive_hint_hyperos">HyperOS / MIUI 建议同时在系统应用详情中开启「自启动」并将省电策略设为「无限制」</string>
+    <string name="settings_bg_keepalive_hint_originos">OriginOS / iQOO 建议同时在系统应用详情中开启「允许自启动」与「允许后台高耗电」</string>
+    <string name="settings_bg_keepalive_whitelist_action">一键加入白名单</string>
+    <string name="settings_bg_keepalive_whitelist_ok">已加入电池优化白名单</string>
+    <string name="settings_bg_keepalive_whitelist_failed">未能自动加入白名单，请前往应用详情手动设置</string>
+    <string name="settings_bg_keepalive_open_app_info">应用详情</string>
+    <string name="diag_bg_policy">• 后台与省电策略: 忽略电池优化=%1$s · 后台受限=%2$s · Doze白名单=%3$s · OEM=%4$s</string>
+    <string name="diag_process_cgroup">• 进程 cgroup: %1$s</string>
+    <string name="diag_yes">是</string>
+    <string name="diag_no">否</string>
 </resources>

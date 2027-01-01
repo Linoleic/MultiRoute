@@ -214,6 +214,17 @@ The preview includes apps whose UIDs are in the active VPN's coverage and have n
 </details>
 
 <details>
+<summary><strong>Rules do not auto-restore after reboot or backgrounding on ColorOS / HyperOS / OriginOS</strong></summary>
+
+These ROMs aggressively freeze background apps and defer wakeup broadcasts, which can block boot recovery or secondary VPN resyncs. First use **Settings → Network → Background & battery policy** to add MultiRoute to the battery whitelist, then enable the matching options in App info:
+
+- **ColorOS / realme / OnePlus**: Enable **Auto-launch**, **Associated launch**, and **Allow background activity**, and set battery optimization to unrestricted.
+- **HyperOS / MIUI**: Enable **Autostart** and set **Battery saver** to **No restrictions**.
+- **OriginOS / iQOO**: Allow **Autostart** and **High background power usage**.
+
+</details>
+
+<details>
 <summary><strong>Known limitations</strong></summary>
 
 - Routing rules install both IPv4 and IPv6 kernel tables without a userspace VPN; IPv4 port 53 is redirected to the channel resolver while IPv6 DNS uses kernel-probed 3-tier handling (`ip6tables -t nat` / `filter` / `ip -6 rule`) plus optional per-app IPv6 disable, leaving Private DNS (DoT) and DoH untouched.

@@ -79,7 +79,12 @@ internal class BootRestoreWatchdog(
         private const val LINK_CHANGE_MAX_WAIT_MS = 4_500L
         private const val VPN_SYNC_DEBOUNCE_MS = 500L
         private const val VPN_SYNC_TIMEOUT_MS = 25_000L
-        private const val RESTORE_SYNC_TIMEOUT_MS = 25_000L
+        internal const val FULL_RESTORE_SYNC_TIMEOUT_MS = 45_000L
+        internal const val ROUTES_ONLY_RESTORE_SYNC_TIMEOUT_MS = 25_000L
+
+        internal fun restoreSyncTimeoutMs(routesOnly: Boolean): Long =
+            if (routesOnly) ROUTES_ONLY_RESTORE_SYNC_TIMEOUT_MS else FULL_RESTORE_SYNC_TIMEOUT_MS
+
         internal val POST_UNLOCK_RETRY_DELAYS_MS = longArrayOf(15_000L, 45_000L, 120_000L)
         private const val ACTION_TETHER_STATE_CHANGED = "android.net.conn.TETHER_STATE_CHANGED"
         private const val ACTION_WIFI_AP_STATE_CHANGED = "android.net.wifi.WIFI_AP_STATE_CHANGED"
@@ -864,13 +869,14 @@ internal class BootRestoreWatchdog(
         req: HookPolicyHelpers.RestoreDispatchCoalescer.RestoreRequest,
         token: Long
     ) {
+        val timeoutMs = restoreSyncTimeoutMs(req.routesOnly)
         val timeoutGuard = Runnable {
             val (timedOut, next) = restoreCoalescer.timeoutAndNext(token)
             if (timedOut) {
                 xposed.log(
                     Log.WARN,
                     HOOK_TAG,
-                    "[BootRestore] Restore sync timed out after ${RESTORE_SYNC_TIMEOUT_MS}ms (reason=${req.reason}); falling back to broadcast"
+                    "[BootRestore] Restore sync timed out after ${timeoutMs}ms (reason=${req.reason}); falling back to broadcast"
                 )
                 restoreWorker.execute {
                     if (!sendRestoreBroadcastInProcess(req.routesOnly, req.reason)) {
@@ -882,7 +888,7 @@ internal class BootRestoreWatchdog(
                 }
             }
         }
-        callbackHandler.postDelayed(timeoutGuard, RESTORE_SYNC_TIMEOUT_MS)
+        callbackHandler.postDelayed(timeoutGuard, timeoutMs)
         restoreWorker.execute {
             try {
                 if (!dispatchRestoreViaProvider(req.routesOnly, req.reason)) {

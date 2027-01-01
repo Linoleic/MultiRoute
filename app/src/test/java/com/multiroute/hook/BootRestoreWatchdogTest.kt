@@ -90,6 +90,12 @@ class BootRestoreWatchdogTest {
     }
 
     @Test
+    fun restoreSyncTimeoutIsRelaxedForFullBootRestoreOnly() {
+        assertEquals(45_000L, BootRestoreWatchdog.restoreSyncTimeoutMs(routesOnly = false))
+        assertEquals(25_000L, BootRestoreWatchdog.restoreSyncTimeoutMs(routesOnly = true))
+    }
+
+    @Test
     fun restoreBroadcastIncludesStoppedPackagesFlag() {
         val sourceFile = listOf(
             File("src/main/java/com/multiroute/hook/BootRestoreWatchdog.kt"),

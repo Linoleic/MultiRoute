@@ -1974,4 +1974,19 @@
     <string name="unblock_internet">Unblock</string>
     <string name="restore_route">Resume routing</string>
     <string name="block_ipv6_warning">IPv6 blocking is unavailable or unverified. Apps may still connect over IPv6.</string>
+    <string name="settings_bg_keepalive_title">Background &amp; battery policy</string>
+    <string name="settings_bg_keepalive_ok">Ignoring battery optimizations with unrestricted background activity</string>
+    <string name="settings_bg_keepalive_warning">Battery optimization is active, which may delay automatic rule restore and VPN resync</string>
+    <string name="settings_bg_keepalive_restricted">Background activity is restricted by the system, which may break automatic rule restore and VPN resync</string>
+    <string name="settings_bg_keepalive_hint_coloros">On ColorOS / realme / OnePlus, also enable Auto-launch, Associated launch, and Allow background activity in App info</string>
+    <string name="settings_bg_keepalive_hint_hyperos">On HyperOS / MIUI, also enable Autostart and set Battery saver to No restrictions in App info</string>
+    <string name="settings_bg_keepalive_hint_originos">On OriginOS / iQOO, also allow Autostart and High background power usage in App info</string>
+    <string name="settings_bg_keepalive_whitelist_action">Allow via Root</string>
+    <string name="settings_bg_keepalive_whitelist_ok">Added to battery optimization whitelist</string>
+    <string name="settings_bg_keepalive_whitelist_failed">Could not update whitelist automatically; adjust it in App info</string>
+    <string name="settings_bg_keepalive_open_app_info">App info</string>
+    <string name="diag_bg_policy">• Background &amp; power policy: ignoringBatteryOpt=%1$s · restricted=%2$s · dozeWhitelist=%3$s · oem=%4$s</string>
+    <string name="diag_process_cgroup">• Process cgroup: %1$s</string>
+    <string name="diag_yes">yes</string>
+    <string name="diag_no">no</string>
 </resources>

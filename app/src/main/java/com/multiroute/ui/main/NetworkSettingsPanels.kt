@@ -42,13 +42,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.multiroute.BuildConfig
 import com.multiroute.R
 import com.multiroute.data.RouteConfigProvider
+import com.multiroute.util.BackgroundKeepAlivePolicy
 import com.multiroute.util.CaptivePortalPolicy
 import com.multiroute.util.CgroupHookEvidence
 import com.multiroute.util.Ipv6DnsMode
 import com.multiroute.util.ModuleStatus
+import com.multiroute.util.OemBackgroundGuide
 import com.multiroute.util.SocketEvidence
 import com.multiroute.util.SuHelper
 import com.multiroute.util.TransparentProxyDiagnostics
@@ -78,25 +82,173 @@ internal fun computeDetectionSectionLayout(
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
+private fun BackgroundKeepAliveCard(
+    isRootGranted: Boolean,
+    index: Int,
+    count: Int
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var status by remember { mutableStateOf(BackgroundKeepAlivePolicy.inspect(context)) }
+    var applying by remember { mutableStateOf(false) }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        status = BackgroundKeepAlivePolicy.inspect(context)
+    }
+
+    val statusTextRes = when {
+        status.backgroundRestricted -> R.string.settings_bg_keepalive_restricted
+        !status.ignoringBatteryOptimizations -> R.string.settings_bg_keepalive_warning
+        else -> R.string.settings_bg_keepalive_ok
+    }
+    val statusColor = when {
+        status.needsAttention -> MaterialTheme.colorScheme.error
+        else -> MaterialTheme.colorScheme.primary
+    }
+    val oemHintRes = when (status.oemGuide) {
+        OemBackgroundGuide.COLOROS -> R.string.settings_bg_keepalive_hint_coloros
+        OemBackgroundGuide.HYPEROS -> R.string.settings_bg_keepalive_hint_hyperos
+        OemBackgroundGuide.ORIGINOS -> R.string.settings_bg_keepalive_hint_originos
+        OemBackgroundGuide.GENERIC -> null
+    }
+
+    Surface(
+        shape = ListItemDefaults.segmentedShapes(index = index, count = count).shape,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_symbol_power_settings_new),
+                    contentDescription = null,
+                    tint = if (status.needsAttention) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 2.dp).size(22.dp)
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_bg_keepalive_title),
+                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium)
+                    )
+                    Text(
+                        text = stringResource(statusTextRes),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = statusColor
+                    )
+                    if (oemHintRes != null) {
+                        Text(
+                            text = stringResource(oemHintRes),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(start = 38.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (status.needsAttention && isRootGranted) {
+                    FilledTonalButton(
+                        enabled = !applying,
+                        onClick = {
+                            applying = true
+                            scope.launch {
+                                val ok = SuHelper.addSelfToBatteryWhitelist(context)
+                                status = BackgroundKeepAlivePolicy.inspect(context)
+                                applying = false
+                                Toast.makeText(
+                                    context,
+                                    context.getString(
+                                        if (ok) R.string.settings_bg_keepalive_whitelist_ok
+                                        else R.string.settings_bg_keepalive_whitelist_failed
+                                    ),
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
+                    ) {
+                        Text(stringResource(R.string.settings_bg_keepalive_whitelist_action))
+                    }
+                }
+                if (status.needsAttention) {
+                    OutlinedButton(
+                        onClick = {
+                            runCatching {
+                                context.startActivity(BackgroundKeepAlivePolicy.buildAppDetailsIntent(context.packageName))
+                            }
+                        }
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_symbol_open_in_new),
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.settings_bg_keepalive_open_app_info))
+                    }
+                } else {
+                    TextButton(
+                        onClick = {
+                            runCatching {
+                                context.startActivity(BackgroundKeepAlivePolicy.buildAppDetailsIntent(context.packageName))
+                            }
+                        }
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_symbol_open_in_new),
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.settings_bg_keepalive_open_app_info))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
 internal fun NetworkSettingsPanel(uiState: MainUiState, viewModel: MainScreenViewModel) {
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         SettingsSectionLabel(com.multiroute.R.string.settings_connection_keepalive)
-        SegmentedSwitchItem(
-            title = stringResource(com.multiroute.R.string.settings_keep_cellular),
-            summary = stringResource(
-                if (uiState.supportsCellularData) com.multiroute.R.string.settings_keep_cellular_desc
-                else com.multiroute.R.string.settings_cellular_unsupported
-            ),
-            checked = uiState.isMobileDataAlwaysOn,
-            enabled = uiState.supportsCellularData,
-            icon = R.drawable.ic_symbol_signal_cellular_alt,
-            index = 0,
-            count = 1,
-            onCheckedChange = { viewModel.toggleMobileDataAlwaysOn() }
-        )
+        Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+            SegmentedSwitchItem(
+                title = stringResource(com.multiroute.R.string.settings_keep_cellular),
+                summary = stringResource(
+                    if (uiState.supportsCellularData) com.multiroute.R.string.settings_keep_cellular_desc
+                    else com.multiroute.R.string.settings_cellular_unsupported
+                ),
+                checked = uiState.isMobileDataAlwaysOn,
+                enabled = uiState.supportsCellularData,
+                icon = R.drawable.ic_symbol_signal_cellular_alt,
+                index = 0,
+                count = 2,
+                onCheckedChange = { viewModel.toggleMobileDataAlwaysOn() }
+            )
+            BackgroundKeepAliveCard(
+                isRootGranted = uiState.isRootGranted,
+                index = 1,
+                count = 2
+            )
+        }
 
         Spacer(Modifier.height(4.dp))
         SettingsSectionLabel(com.multiroute.R.string.settings_routing_behavior)
