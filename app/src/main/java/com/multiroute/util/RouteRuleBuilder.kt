@@ -432,19 +432,8 @@ object RouteRuleBuilder {
             iface.startsWith("wg") || iface.startsWith("ppp")
 
     fun buildConnmarkProbeCommand(): String =
-        "/system/bin/grep -qwi connmark /proc/net/ip_tables_matches 2>/dev/null && " +
-            "/system/bin/grep -qi CONNMARK /proc/net/ip_tables_targets 2>/dev/null && " +
-            "$IPTABLES_BIN -t mangle -m connmark -h >/dev/null 2>&1"
+        AccountingRules.buildConnmarkProbeCommand()
 
-    /**
-     * Builds IPv4 + IPv6 `mangle POSTROUTING` accounting commands in [STATS_MANGLE_CHAIN]
-     * for [routedUids] across [accountingInterfaces], plus a non-loopback catch-all rule per UID.
-     * When [enableBidirectional] is true, also stamps signed CONNMARK bits 22..29 on outbound packets
-     * and creates [STATS_IN_MANGLE_CHAIN] in `mangle INPUT` for incoming RX accounting.
-     * Excludes non-routable link-local/multicast/broadcast traffic chain-wide and private LAN
-     * subnets for [lanBypassUids] so legitimate LAN bypass traffic is not misreported as escape.
-     * Drops and deletes the chains cleanly when [routedUids] has no valid entries.
-     */
     fun buildStatsAccountingCommands(
         routedUids: Collection<Int>,
         accountingInterfaces: Collection<String>,
@@ -453,133 +442,17 @@ object RouteRuleBuilder {
         lanBypassExtraPrefixes: Collection<String> = emptyList(),
         vpnPassthroughCidrs: List<Pair<Int, List<String>>> = emptyList(),
         uidSlots: Map<Int, Int> = emptyMap()
-    ): List<String> {
-        val safeUids = routedUids.filter(::isValidUid).distinct().sorted()
-        val safeIfaces = accountingInterfaces
-            .filter { isValidInterfaceName(it) && it != "lo" }
-            .distinct()
-            .sorted()
-            .take(12)
-        val safeLanExtra = lanBypassExtraPrefixes
-            .filter { isValidPrefix(it) && !isLinkLocalIpv6Prefix(it) }
-            .distinct()
-            .sorted()
-        val safeVpnCidrs = vpnPassthroughCidrs.mapNotNull { (ownerUid, prefixes) ->
-            val valid = prefixes.filter(::isValidPrefix).distinct().sorted()
-            if (valid.isEmpty()) null else ownerUid to valid
-        }
-
-        val commands = mutableListOf<String>()
-        val maskHex = "0x${STATS_CONNMARK_MASK.toString(16)}"
-        val v4ChainSkipCidrs = listOf("169.254.0.0/16", "224.0.0.0/4", "255.255.255.255/32")
-        val v6ChainSkipCidrs = listOf("fe80::/10", "ff00::/8")
-        val v4InSkipCidrs = listOf("169.254.0.0/16", "224.0.0.0/4")
-        val v6InSkipCidrs = listOf("fe80::/10", "ff00::/8")
-        val v4LanCidrs = listOf("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16") +
-            safeLanExtra.filterNot { it.contains(':') }
-        val v6LanCidrs = listOf("fc00::/7") +
-            safeLanExtra.filter { it.contains(':') }
-
-        for (bin in listOf(IPTABLES_BIN, IP6TABLES_BIN)) {
-            val isV6 = bin == IP6TABLES_BIN
-            if (safeUids.isEmpty() || !enableBidirectional) {
-                commands.add("$bin -t mangle -D INPUT -j $STATS_IN_MANGLE_CHAIN 2>/dev/null || true;")
-                commands.add("$bin -t mangle -F $STATS_IN_MANGLE_CHAIN 2>/dev/null || true;")
-                commands.add("$bin -t mangle -X $STATS_IN_MANGLE_CHAIN 2>/dev/null || true;")
-            }
-            if (safeUids.isEmpty()) {
-                commands.add("$bin -t mangle -D POSTROUTING -j $STATS_MANGLE_CHAIN 2>/dev/null || true;")
-                commands.add("$bin -t mangle -F $STATS_MANGLE_CHAIN 2>/dev/null || true;")
-                commands.add("$bin -t mangle -X $STATS_MANGLE_CHAIN 2>/dev/null || true;")
-            } else {
-                commands.add("$bin -t mangle -N $STATS_MANGLE_CHAIN 2>/dev/null || true;")
-                commands.add("$bin -t mangle -F $STATS_MANGLE_CHAIN;")
-                commands.add(
-                    "$bin -t mangle -C POSTROUTING -j $STATS_MANGLE_CHAIN 2>/dev/null || " +
-                        "$bin -t mangle -A POSTROUTING -j $STATS_MANGLE_CHAIN;"
-                )
-                for (cidr in if (isV6) v6ChainSkipCidrs else v4ChainSkipCidrs) {
-                    commands.add("$bin -t mangle -A $STATS_MANGLE_CHAIN -d $cidr -j RETURN;")
-                }
-                if (enableBidirectional) {
-                    commands.add("$bin -t mangle -N $STATS_IN_MANGLE_CHAIN 2>/dev/null || true;")
-                    commands.add("$bin -t mangle -F $STATS_IN_MANGLE_CHAIN;")
-                    commands.add(
-                        "$bin -t mangle -C INPUT -j $STATS_IN_MANGLE_CHAIN 2>/dev/null || " +
-                            "$bin -t mangle -A INPUT -j $STATS_IN_MANGLE_CHAIN;"
-                    )
-                    for (cidr in if (isV6) v6InSkipCidrs else v4InSkipCidrs) {
-                        commands.add("$bin -t mangle -A $STATS_IN_MANGLE_CHAIN -s $cidr -j RETURN;")
-                    }
-                }
-                safeUids.forEachIndexed { idx, uid ->
-                    val skipLan = uid in lanBypassUids
-                    val lanCidrs = if (isV6) v6LanCidrs else v4LanCidrs
-                    val vpnCidrsForUid = safeVpnCidrs
-                        .asSequence()
-                        .filter { (ownerUid, _) -> ownerUid != uid }
-                        .flatMap { (_, cidrs) -> cidrs.asSequence() }
-                        .filter { if (isV6) it.contains(':') else !it.contains(':') }
-                        .toList()
-                    val uidSkipCidrs = buildList {
-                        if (skipLan) addAll(lanCidrs)
-                        addAll(vpnCidrsForUid)
-                    }.distinct()
-                    for (cidr in uidSkipCidrs) {
-                        commands.add(
-                            "$bin -t mangle -A $STATS_MANGLE_CHAIN -m owner --uid-owner $uid -d $cidr -j RETURN;"
-                        )
-                    }
-                    val slot = uidSlots[uid]?.takeIf { it in 1..STATS_CONNMARK_MAX_UIDS }
-                        ?: if (uidSlots.isEmpty() && idx < STATS_CONNMARK_MAX_UIDS) idx + 1 else null
-                    val markHex = if (enableBidirectional && slot != null) {
-                        statsConnmarkHexForSlot(slot)
-                    } else null
-                    if (markHex != null) {
-                        commands.add(
-                            "$bin -t mangle -A $STATS_MANGLE_CHAIN -m owner --uid-owner $uid " +
-                                "-j CONNMARK --set-xmark $markHex/$maskHex;"
-                        )
-                    }
-                    for (iface in safeIfaces) {
-                        commands.add("$bin -t mangle -A $STATS_MANGLE_CHAIN -m owner --uid-owner $uid -o $iface -j RETURN;")
-                    }
-                    commands.add("$bin -t mangle -A $STATS_MANGLE_CHAIN -m owner --uid-owner $uid ! -o lo -j RETURN;")
-                    if (markHex != null) {
-                        for (cidr in uidSkipCidrs) {
-                            commands.add(
-                                "$bin -t mangle -A $STATS_IN_MANGLE_CHAIN -m connmark --mark $markHex/$maskHex -s $cidr -j RETURN;"
-                            )
-                        }
-                        for (iface in safeIfaces) {
-                            commands.add(
-                                "$bin -t mangle -A $STATS_IN_MANGLE_CHAIN -m connmark --mark $markHex/$maskHex -i $iface -j RETURN;"
-                            )
-                        }
-                        commands.add(
-                            "$bin -t mangle -A $STATS_IN_MANGLE_CHAIN -m connmark --mark $markHex/$maskHex ! -i lo -j RETURN;"
-                        )
-                    }
-                }
-            }
-        }
-        return commands
-    }
+    ): List<String> =
+        AccountingRules.buildStatsAccountingCommands(
+            routedUids, accountingInterfaces, enableBidirectional,
+            lanBypassUids, lanBypassExtraPrefixes, vpnPassthroughCidrs, uidSlots
+        )
 
     fun buildStatsResetCommands(): String =
-        "$IPTABLES_BIN -t mangle -Z $STATS_MANGLE_CHAIN 2>/dev/null || true; " +
-            "$IP6TABLES_BIN -t mangle -Z $STATS_MANGLE_CHAIN 2>/dev/null || true; " +
-            "$IPTABLES_BIN -t mangle -Z $STATS_IN_MANGLE_CHAIN 2>/dev/null || true; " +
-            "$IP6TABLES_BIN -t mangle -Z $STATS_IN_MANGLE_CHAIN 2>/dev/null || true;"
+        AccountingRules.buildStatsResetCommands()
 
     fun buildStatsReadCommand(): String =
-        "$IPTABLES_BIN -t mangle -L $STATS_MANGLE_CHAIN -nvx 2>/dev/null; " +
-            "echo '${AppTrafficStatsParser.V6_SEPARATOR}'; " +
-            "$IP6TABLES_BIN -t mangle -L $STATS_MANGLE_CHAIN -nvx 2>/dev/null; " +
-            "echo '${AppTrafficStatsParser.IN_V4_SEPARATOR}'; " +
-            "$IPTABLES_BIN -t mangle -L $STATS_IN_MANGLE_CHAIN -nvx 2>/dev/null; " +
-            "echo '${AppTrafficStatsParser.IN_V6_SEPARATOR}'; " +
-            "$IP6TABLES_BIN -t mangle -L $STATS_IN_MANGLE_CHAIN -nvx 2>/dev/null"
+        AccountingRules.buildStatsReadCommand()
 
     internal fun buildRouteReadinessProbe(iface: String, splitVpn: Boolean): String {
         val routeArgs = if (splitVpn) "type unicast dev $iface" else ""
@@ -590,55 +463,20 @@ object RouteRuleBuilder {
         }
     }
 
-    /** Maps every assigned UID to the resolvers of the channel it was assigned to. */
     fun resolveUidResolvers(
         channelToUidsMap: Map<String, List<Int>>,
         channelResolvers: Map<String, List<String>>,
         excludedUids: Set<Int> = emptySet()
-    ): Map<Int, List<String>> {
-        if (channelResolvers.isEmpty()) return emptyMap()
-        val result = mutableMapOf<Int, List<String>>()
-        for ((iface, uids) in channelToUidsMap) {
-            // Only IPv4 resolvers for now: the redirect below is an iptables (not ip6tables) rule.
-            val resolvers = channelResolvers[iface].orEmpty().filter { it.isNotBlank() && !it.contains(':') }
-            if (resolvers.isEmpty()) continue
-            for (uid in uids) {
-                if (uid in excludedUids) continue
-                result[uid] = resolvers
-            }
-        }
-        return result
-    }
+    ): Map<Int, List<String>> =
+        DnsRules.resolveUidResolvers(channelToUidsMap, channelResolvers, excludedUids)
 
-    /** Maps every assigned UID to the valid global/ULA IPv6 resolvers of its assigned channel. */
     fun resolveUidIpv6Resolvers(
         channelToUidsMap: Map<String, List<Int>>,
         channelResolvers: Map<String, List<String>>,
         excludedUids: Set<Int> = emptySet()
-    ): Map<Int, List<String>> {
-        if (channelResolvers.isEmpty()) return emptyMap()
-        val result = mutableMapOf<Int, List<String>>()
-        for ((iface, uids) in channelToUidsMap) {
-            val resolvers = channelResolvers[iface].orEmpty()
-                .mapNotNull(Ipv6Governance::normalizeGlobalIpv6Address)
-                .distinct()
-            if (resolvers.isEmpty()) continue
-            for (uid in uids) {
-                if (!isValidUid(uid) || uid in excludedUids) continue
-                result[uid] = resolvers
-            }
-        }
-        return result
-    }
+    ): Map<Int, List<String>> =
+        DnsRules.resolveUidIpv6Resolvers(channelToUidsMap, channelResolvers, excludedUids)
 
-    /**
-     * Builds 3-tier IPv6 DNS governance commands gated by probed [capabilities]:
-     * - L1: `ip6tables -t nat` DNAT + `mangle` fwmark + `ip -6 rule` + `MASQUERADE` when supported
-     * - L2: `ip6tables -t filter` `REJECT` (`icmp6-port-unreachable` / `tcp-reset`) for instant IPv4 DNS fallback
-     * - L3: `ip -6 rule ... ipproto udp/tcp dport 53 unreachable` when `ip6tables -t filter` is absent
-     *
-     * Never invokes `ip6tables -t nat` when [Ipv6KernelCapabilities.ip6tablesNat] is false.
-     */
     fun buildIpv6DnsCommands(
         uidIpv6Resolvers: Map<Int, List<String>>,
         uidIpv4FallbackUids: Collection<Int>,
@@ -647,223 +485,19 @@ object RouteRuleBuilder {
         dnsMarkPref: Int = DNS_MARK_PREF,
         dnsBlockPref: Int = IPV6_DNS_BLOCK_PREF,
         useRestore: Boolean = false
-    ): List<String> {
-        val firewall = DnsFirewall(useRestore, capabilities)
+    ): List<String> =
+        DnsRules.buildIpv6DnsCommands(
+            uidIpv6Resolvers, uidIpv4FallbackUids, uidInterfaces,
+            capabilities, dnsMarkPref, dnsBlockPref, useRestore
+        )
 
-        // Capability-gated cleanup so unsupported tables are never touched.
-        if (capabilities.ip6tablesNat) {
-            firewall.legacy("while $IP6TABLES_BIN -t nat -D OUTPUT -j $DNS6_NAT_CHAIN 2>/dev/null; do :; done;")
-            firewall.legacy("$IP6TABLES_BIN -t nat -F $DNS6_NAT_CHAIN 2>/dev/null || true;")
-            firewall.legacy("$IP6TABLES_BIN -t nat -X $DNS6_NAT_CHAIN 2>/dev/null || true;")
-            firewall.legacy("while $IP6TABLES_BIN -t nat -D POSTROUTING -j $DNS6_SNAT_CHAIN 2>/dev/null; do :; done;")
-            firewall.legacy("$IP6TABLES_BIN -t nat -F $DNS6_SNAT_CHAIN 2>/dev/null || true;")
-            firewall.legacy("$IP6TABLES_BIN -t nat -X $DNS6_SNAT_CHAIN 2>/dev/null || true;")
-        }
-        if (capabilities.ip6tablesMangle) {
-            firewall.legacy("while $IP6TABLES_BIN -t mangle -D OUTPUT -j $DNS6_MANGLE_CHAIN 2>/dev/null; do :; done;")
-            firewall.legacy("$IP6TABLES_BIN -t mangle -F $DNS6_MANGLE_CHAIN 2>/dev/null || true;")
-            firewall.legacy("$IP6TABLES_BIN -t mangle -X $DNS6_MANGLE_CHAIN 2>/dev/null || true;")
-        }
-        if (capabilities.ip6tablesFilter) {
-            firewall.legacy("while $IP6TABLES_BIN -t filter -D OUTPUT -j $DNS6_FILTER_CHAIN 2>/dev/null; do :; done;")
-            firewall.legacy("$IP6TABLES_BIN -t filter -F $DNS6_FILTER_CHAIN 2>/dev/null || true;")
-            firewall.legacy("$IP6TABLES_BIN -t filter -X $DNS6_FILTER_CHAIN 2>/dev/null || true;")
-        }
-
-        val usableL1 = if (capabilities.canIpv6DnsDnat) {
-            uidIpv6Resolvers.filterKeys(::isValidUid)
-                .mapValues { (_, resolvers) ->
-                    resolvers.firstNotNullOfOrNull(Ipv6Governance::normalizeGlobalIpv6Address)
-                }
-                .filterValues { it != null }
-        } else {
-            emptyMap()
-        }
-
-        if (usableL1.isNotEmpty()) {
-            firewall.legacy("$IP6TABLES_BIN -t nat -N $DNS6_NAT_CHAIN 2>/dev/null || true;")
-            firewall.legacy("$IP6TABLES_BIN -t nat -F $DNS6_NAT_CHAIN;")
-            firewall.legacy(
-                "$IP6TABLES_BIN -t nat -C OUTPUT -j $DNS6_NAT_CHAIN 2>/dev/null || " +
-                    "$IP6TABLES_BIN -t nat -A OUTPUT -j $DNS6_NAT_CHAIN;"
-            )
-
-            val referencedIfaces = usableL1.keys
-                .mapNotNull { uidInterfaces[it]?.takeIf(::isValidInterfaceName) }
-                .distinct()
-                .sorted()
-                .take(127)
-            val ifaceMarks = referencedIfaces.mapIndexed { idx, iface ->
-                iface to String.format(java.util.Locale.US, "0x%08x", (idx + 1) shl 24)
-            }.toMap()
-
-            if (ifaceMarks.isNotEmpty()) {
-                firewall.legacy("$IP6TABLES_BIN -t mangle -N $DNS6_MANGLE_CHAIN 2>/dev/null || true;")
-                firewall.legacy("$IP6TABLES_BIN -t mangle -F $DNS6_MANGLE_CHAIN;")
-                firewall.legacy("$IP6TABLES_BIN -t mangle -I OUTPUT 1 -j $DNS6_MANGLE_CHAIN;")
-                firewall.legacy("$IP6TABLES_BIN -t nat -N $DNS6_SNAT_CHAIN 2>/dev/null || true;")
-                firewall.legacy("$IP6TABLES_BIN -t nat -F $DNS6_SNAT_CHAIN;")
-                firewall.legacy(
-                    "$IP6TABLES_BIN -t nat -C POSTROUTING -j $DNS6_SNAT_CHAIN 2>/dev/null || " +
-                        "$IP6TABLES_BIN -t nat -A POSTROUTING -j $DNS6_SNAT_CHAIN;"
-                )
-                firewall.append(
-                    "nat", DNS6_SNAT_CHAIN,
-                    "-m mark ! --mark 0x0/$DNS_FWMARK_MASK -j MASQUERADE"
-                )
-                for ((iface, markHex) in ifaceMarks) {
-                    firewall.policy("$IP_BIN -6 rule add fwmark $markHex/$DNS_FWMARK_MASK lookup $iface pref $dnsMarkPref;")
-                }
-            }
-
-            for ((uid, resolver) in usableL1.toSortedMap()) {
-                val markHex = uidInterfaces[uid]?.let { ifaceMarks[it] }
-                for (proto in listOf("udp", "tcp")) {
-                    if (markHex != null) {
-                        firewall.append(
-                            "mangle", DNS6_MANGLE_CHAIN,
-                            "-m owner --uid-owner $uid " +
-                                "! -d ::1/128 -p $proto --dport 53 -j MARK --set-xmark $markHex/$DNS_FWMARK_MASK"
-                        )
-                    }
-                    firewall.append(
-                        "nat", DNS6_NAT_CHAIN,
-                        "-m owner --uid-owner $uid " +
-                            "! -d ::1/128 -p $proto --dport 53 -j DNAT --to-destination [$resolver]:53"
-                    )
-                }
-            }
-        }
-
-        val fallbackUids = uidIpv4FallbackUids
-            .filter { isValidUid(it) && it !in usableL1 }
-            .distinct()
-            .sorted()
-
-        if (fallbackUids.isNotEmpty()) {
-            if (capabilities.ip6tablesFilter) {
-                firewall.legacy("$IP6TABLES_BIN -t filter -N $DNS6_FILTER_CHAIN 2>/dev/null || true;")
-                firewall.legacy("$IP6TABLES_BIN -t filter -F $DNS6_FILTER_CHAIN;")
-                firewall.legacy(
-                    "$IP6TABLES_BIN -t filter -C OUTPUT -j $DNS6_FILTER_CHAIN 2>/dev/null || " +
-                        "$IP6TABLES_BIN -t filter -A OUTPUT -j $DNS6_FILTER_CHAIN;"
-                )
-                for (uid in fallbackUids) {
-                    firewall.append(
-                        "filter", DNS6_FILTER_CHAIN,
-                        "-m owner --uid-owner $uid " +
-                            "! -d ::1/128 -p udp --dport 53 -j REJECT --reject-with icmp6-port-unreachable"
-                    )
-                    firewall.append(
-                        "filter", DNS6_FILTER_CHAIN,
-                        "-m owner --uid-owner $uid " +
-                            "! -d ::1/128 -p tcp --dport 53 -j REJECT --reject-with tcp-reset"
-                    )
-                }
-            } else if (capabilities.ip6Rule && capabilities.ip6RuleDport) {
-                for (uid in fallbackUids) {
-                    firewall.policy(
-                        "$IP_BIN -6 rule add uidrange $uid-$uid ipproto udp dport 53 unreachable pref $dnsBlockPref;"
-                    )
-                    firewall.policy(
-                        "$IP_BIN -6 rule add uidrange $uid-$uid ipproto tcp dport 53 unreachable pref $dnsBlockPref;"
-                    )
-                }
-            }
-        }
-
-        return firewall.build()
-    }
-
-    /**
-     * Builds the NAT + mangle rules that send an assigned app's DNS queries to its channel's own resolver.
-     *
-     * Android chooses the resolver from the *default* network, independently of where the kernel routes
-     * the packets, so an assigned app would otherwise query an address that may only be reachable over a
-     * different link (or keep querying the resolver of a VPN tunnel). DNAT rewrites the destination,
-     * which triggers `ip_route_me_harder()` with `uid=0` — so we also stamp an interface-specific fwmark
-     * in `mangle OUTPUT` (and masquerade in `nat POSTROUTING` if the source address changed) so the
-     * rerouted packet still hits its assigned channel's routing table.
-     */
     fun buildDnsRedirectCommands(
         uidResolvers: Map<Int, List<String>>,
         uidInterfaces: Map<Int, String> = emptyMap(),
         dnsMarkPref: Int = DNS_MARK_PREF,
         useRestore: Boolean = false
-    ): List<String> {
-        // Every command ends with `;`: the whole sync script is joined with spaces, so a missing separator
-        // makes the shell treat the next command as an argument of this one (that silently produced an
-        // empty chain containing nothing but the flush).
-        val firewall = DnsFirewall(useRestore)
-        firewall.legacy("$IPTABLES_BIN -t nat -N $DNS_NAT_CHAIN 2>/dev/null || true;")
-        firewall.legacy("$IPTABLES_BIN -t nat -F $DNS_NAT_CHAIN;")
-        firewall.legacy("$IPTABLES_BIN -t mangle -N $DNS_MANGLE_CHAIN 2>/dev/null || true;")
-        firewall.legacy("$IPTABLES_BIN -t mangle -F $DNS_MANGLE_CHAIN;")
-        firewall.legacy("$IPTABLES_BIN -t nat -N $DNS_SNAT_CHAIN 2>/dev/null || true;")
-        firewall.legacy("$IPTABLES_BIN -t nat -F $DNS_SNAT_CHAIN;")
-
-        val usable = uidResolvers.filterKeys { isValidUid(it) }
-            .mapValues { (_, resolvers) -> resolvers.firstOrNull { isValidPrefix("$it/32") } }
-            .filterValues { it != null }
-
-        if (usable.isEmpty()) {
-            firewall.legacy("$IPTABLES_BIN -t nat -D OUTPUT -j $DNS_NAT_CHAIN 2>/dev/null || true;")
-            firewall.legacy("$IPTABLES_BIN -t mangle -D OUTPUT -j $DNS_MANGLE_CHAIN 2>/dev/null || true;")
-            firewall.legacy("$IPTABLES_BIN -t nat -D POSTROUTING -j $DNS_SNAT_CHAIN 2>/dev/null || true;")
-            return firewall.build()
-        }
-        firewall.legacy(
-            "$IPTABLES_BIN -t nat -C OUTPUT -j $DNS_NAT_CHAIN 2>/dev/null || " +
-                    "$IPTABLES_BIN -t nat -A OUTPUT -j $DNS_NAT_CHAIN;"
-        )
-
-        val referencedIfaces = usable.keys
-            .mapNotNull { uidInterfaces[it]?.takeIf(::isValidInterfaceName) }
-            .distinct()
-            .sorted()
-            .take(127)
-        val ifaceMarks = referencedIfaces.mapIndexed { idx, iface ->
-            iface to String.format(java.util.Locale.US, "0x%08x", (idx + 1) shl 24)
-        }.toMap()
-
-        if (ifaceMarks.isNotEmpty()) {
-            firewall.legacy("while $IPTABLES_BIN -t mangle -D OUTPUT -j $DNS_MANGLE_CHAIN 2>/dev/null; do :; done;")
-            firewall.legacy("$IPTABLES_BIN -t mangle -I OUTPUT 1 -j $DNS_MANGLE_CHAIN;")
-            firewall.legacy(
-                "$IPTABLES_BIN -t nat -C POSTROUTING -j $DNS_SNAT_CHAIN 2>/dev/null || " +
-                        "$IPTABLES_BIN -t nat -A POSTROUTING -j $DNS_SNAT_CHAIN;"
-            )
-            firewall.append(
-                "nat", DNS_SNAT_CHAIN,
-                "-m mark ! --mark 0x0/$DNS_FWMARK_MASK -j MASQUERADE"
-            )
-            for ((iface, markHex) in ifaceMarks) {
-                firewall.policy("$IP_BIN rule add fwmark $markHex/$DNS_FWMARK_MASK lookup $iface pref $dnsMarkPref;")
-            }
-        } else {
-            firewall.legacy("$IPTABLES_BIN -t mangle -D OUTPUT -j $DNS_MANGLE_CHAIN 2>/dev/null || true;")
-            firewall.legacy("$IPTABLES_BIN -t nat -D POSTROUTING -j $DNS_SNAT_CHAIN 2>/dev/null || true;")
-        }
-
-        for ((uid, resolver) in usable.toSortedMap()) {
-            val markHex = uidInterfaces[uid]?.let { ifaceMarks[it] }
-            for (proto in listOf("udp", "tcp")) {
-                if (markHex != null) {
-                    firewall.append(
-                        "mangle", DNS_MANGLE_CHAIN,
-                        "-m owner --uid-owner $uid " +
-                                "-p $proto --dport 53 -j MARK --set-xmark $markHex/$DNS_FWMARK_MASK"
-                    )
-                }
-                firewall.append(
-                    "nat", DNS_NAT_CHAIN,
-                    "-m owner --uid-owner $uid " +
-                            "-p $proto --dport 53 -j DNAT --to-destination $resolver:53"
-                )
-            }
-        }
-        return firewall.build()
-    }
+    ): List<String> =
+        DnsRules.buildDnsRedirectCommands(uidResolvers, uidInterfaces, dnsMarkPref, useRestore)
 
     /**
      * Parses `iptables -t mangle -S OUTPUT` lines to determine whether `qcom_SLM_wapper` is present
@@ -914,22 +548,6 @@ object RouteRuleBuilder {
         return commands
     }
 
-    /**
-     * Builds a self-healing boot-time recovery script for Magisk/KernelSU `service.d`.
-     *
-     * `service.d` runs during `late_start`, i.e. usually before Wi-Fi/cellular routing tables exist.
-     * Two failure modes were observed on a real device and shape this design:
-     *
-     *  1. applying too early fails for every interface-dependent rule, and because applying starts with
-     *     a cleanup pass it can also *delete* rules another component (the app) already installed;
-     *  2. a long-running watch loop is unreliable here - the shell interpreter reads the script file
-     *     incrementally, so when the app rewrites it (which it does on every sync) the running
-     *     instance can die mid-flight.
-     *
-     * Therefore the generated script stays short-lived and only applies once **every** referenced
-     * channel has a routing table, and otherwise logs and exits, leaving later network changes to the
-     * app (which keeps a NetworkCallback and is woken by the module's boot broadcast).
-     */
     fun buildBootRestoreScript(
         applyScript: String,
         interfaces: Collection<String>,
@@ -939,228 +557,11 @@ object RouteRuleBuilder {
         vpnInterfaces: Set<String> = emptySet(),
         managedCellularUids: Collection<Int> = emptySet(),
         clearCellularOnBootUids: Collection<Int> = emptySet()
-    ): String {
-        val safeIfaces = interfaces.filter { isValidInterfaceName(it) }.distinct().sorted()
-        val logDir = logPath.substringBeforeLast('/', "/data/adb/multiroute")
-        val uninstallCellularCleanup = buildUninstallCellularCleanupSnippet(managedCellularUids, indent = "    ")
-        val uninstallCellularCleanupIndented = buildUninstallCellularCleanupSnippet(managedCellularUids, indent = "      ")
-        val staleCellularCleanup = buildBootStaleCellularCleanupSnippet(clearCellularOnBootUids, logPath, indent = "")
-
-        // Without any channel there is usually nothing to restore, and an empty `for` list would be a
-        // shell syntax error - emit a no-op script unless channel-independent rules (e.g. IPv6 disable)
-        // or stale dynamic cellular UIDs to clear on boot exist.
-        if (safeIfaces.isEmpty()) {
-            val trimmedApply = applyScript.trim()
-            if (trimmedApply.isEmpty()) {
-                val cleanupBlock = if (uninstallCellularCleanup.isNotEmpty()) "\n$uninstallCellularCleanup" else ""
-                if (staleCellularCleanup.isEmpty()) {
-                    return """
-                        |#!/system/bin/sh
-                        |# MultiRoute boot-time policy routing recovery
-                        |# Generated automatically - do not edit by hand.
-                        |mkdir -p $logDir && chmod 700 $logDir
-                        |if [ "${'$'}(getprop sys.boot_completed 2>/dev/null)" = "1" ] && /system/bin/pm path android >/dev/null 2>&1; then
-                        |  if ! /system/bin/pm path io.github.linoleic.multiroute >/dev/null 2>&1; then$cleanupBlock
-                        |    rm -f /data/adb/service.d/00-multiroute-restore.sh /data/adb/service.d/01-multiroute-dualwifi.sh /data/adb/service.d/02-multiroute-adb.sh /data/adb/service.d/03-multiroute-dualsim.sh /data/system/multiroute_active /data/system/multiroute_rules_cache /data/system/multiroute_scenario_plans /data/system/multiroute_configured_route_interfaces "$logPath" /data/adb/multiroute/adb_boot_status /data/adb/multiroute/last_adb_boot.log /data/adb/multiroute/last_dualsim_boot.log /data/adb/multiroute/dualsim_effective_mode 2>/dev/null
-                        |    exit 0
-                        |  fi
-                        |fi
-                        |echo "[${'$'}(date '+%Y-%m-%d %H:%M:%S')] no channels configured; nothing to restore" >> "$logPath" && chmod 600 "$logPath" 2>/dev/null
-                        |exit 0
-                        """.trimMargin()
-                }
-                val stalePlaceholder = staleCellularCleanup.replace("$", "@@")
-                val cleanupPlaceholder = if (uninstallCellularCleanupIndented.isNotEmpty()) {
-                    "\n${uninstallCellularCleanupIndented.replace("$", "@@")}"
-                } else ""
-                val staleOnlyTemplate = """
-#!/system/bin/sh
-# MultiRoute boot-time policy routing recovery
-# Generated automatically - do not edit by hand.
-mkdir -p @@LOG_DIR@@ && chmod 700 @@LOG_DIR@@
-
-cleanup_if_uninstalled() {
-  if [ "@@(getprop sys.boot_completed 2>/dev/null)" = "1" ] && /system/bin/pm path android >/dev/null 2>&1; then
-    if ! /system/bin/pm path io.github.linoleic.multiroute >/dev/null 2>&1; then@@CELLULAR_CLEANUP@@
-      rm -f /data/adb/service.d/00-multiroute-restore.sh /data/adb/service.d/01-multiroute-dualwifi.sh /data/adb/service.d/02-multiroute-adb.sh /data/adb/service.d/03-multiroute-dualsim.sh /data/system/multiroute_active /data/system/multiroute_rules_cache /data/system/multiroute_scenario_plans /data/system/multiroute_configured_route_interfaces "@@LOG_PATH@@" /data/adb/multiroute/adb_boot_status /data/adb/multiroute/last_adb_boot.log /data/adb/multiroute/last_dualsim_boot.log /data/adb/multiroute/dualsim_effective_mode 2>/dev/null
-      exit 0
-    fi
-  fi
-}
-
-log() {
-  echo "[@@(/system/bin/date '+%Y-%m-%d %H:%M:%S')] @@*" >> "@@LOG_PATH@@" && chmod 600 "@@LOG_PATH@@" 2>/dev/null
-}
-
-_mr_wait=0
-while [ "@@_mr_wait" -lt 15 ]; do
-  cleanup_if_uninstalled
-  if [ "@@(getprop sys.boot_completed 2>/dev/null)" = "1" ]; then
-    break
-  fi
-  _mr_wait=@@((_mr_wait + 1))
-  sleep 2
-done
-cleanup_if_uninstalled
-@@STALE_CELLULAR_CLEANUP@@
-log "no channels configured; nothing to restore"
-exit 0
-"""
-                return staleOnlyTemplate
-                    .trimIndent()
-                    .replace("@@CELLULAR_CLEANUP@@", cleanupPlaceholder)
-                    .replace("@@STALE_CELLULAR_CLEANUP@@", stalePlaceholder)
-                    .replace("@@LOG_DIR@@", logDir)
-                    .replace("@@LOG_PATH@@", logPath)
-                    .replace("@@", "$")
-            }
-            val indentedIndependent = trimmedApply.lines().joinToString("\n") { "  $it" }
-            val cleanupPlaceholder = if (uninstallCellularCleanupIndented.isNotEmpty()) {
-                "\n${uninstallCellularCleanupIndented.replace("$", "@@")}"
-            } else ""
-            val stalePlaceholder = if (staleCellularCleanup.isNotEmpty()) {
-                "\n${staleCellularCleanup.replace("$", "@@")}\n"
-            } else ""
-            val independentTemplate = """
-#!/system/bin/sh
-# MultiRoute boot-time policy routing recovery
-# Generated automatically - do not edit by hand.
-mkdir -p @@LOG_DIR@@ && chmod 700 @@LOG_DIR@@
-
-cleanup_if_uninstalled() {
-  if [ "@@(getprop sys.boot_completed 2>/dev/null)" = "1" ] && /system/bin/pm path android >/dev/null 2>&1; then
-    if ! /system/bin/pm path io.github.linoleic.multiroute >/dev/null 2>&1; then@@CELLULAR_CLEANUP@@
-      rm -f /data/adb/service.d/00-multiroute-restore.sh /data/adb/service.d/01-multiroute-dualwifi.sh /data/adb/service.d/02-multiroute-adb.sh /data/adb/service.d/03-multiroute-dualsim.sh /data/system/multiroute_active /data/system/multiroute_rules_cache /data/system/multiroute_scenario_plans /data/system/multiroute_configured_route_interfaces "@@LOG_PATH@@" /data/adb/multiroute/adb_boot_status /data/adb/multiroute/last_adb_boot.log /data/adb/multiroute/last_dualsim_boot.log /data/adb/multiroute/dualsim_effective_mode 2>/dev/null
-      exit 0
-    fi
-  fi
-}
-
-cleanup_if_uninstalled
-
-log() {
-  echo "[@@(/system/bin/date '+%Y-%m-%d %H:%M:%S')] @@*" >> "@@LOG_PATH@@" && chmod 600 "@@LOG_PATH@@" 2>/dev/null
-}@@STALE_CELLULAR_CLEANUP@@
-
-apply_rules() {
-@@BODY@@
-}
-
-log "applying channel-independent rules"
-apply_rules
-log "apply finished (rc=@@?)"
-exit 0
-"""
-            return independentTemplate
-                .trimIndent()
-                .replace("@@CELLULAR_CLEANUP@@", cleanupPlaceholder)
-                .replace("@@STALE_CELLULAR_CLEANUP@@", stalePlaceholder)
-                .replace("@@BODY@@", indentedIndependent)
-                .replace("@@LOG_DIR@@", logDir)
-                .replace("@@LOG_PATH@@", logPath)
-                .replace("@@", "$")
-        }
-
-        val body = applyScript.trim().ifEmpty { ":" }
-        val indentedBody = body.lines().joinToString("\n") { "  $it" }
-        val cleanupPlaceholder = if (uninstallCellularCleanupIndented.isNotEmpty()) {
-            "\n${uninstallCellularCleanupIndented.replace("$", "@@")}"
-        } else ""
-        val stalePlaceholder = if (staleCellularCleanup.isNotEmpty()) {
-            "\n${staleCellularCleanup.replace("$", "@@")}\n"
-        } else ""
-
-        val template = """
-#!/system/bin/sh
-# MultiRoute boot-time policy routing recovery
-# Generated automatically - do not edit by hand.
-mkdir -p @@LOG_DIR@@ && chmod 700 @@LOG_DIR@@
-
-# Remove leftover root artifacts on post-boot invocation if the package was uninstalled.
-cleanup_if_uninstalled() {
-  if [ "@@(getprop sys.boot_completed 2>/dev/null)" = "1" ] && /system/bin/pm path android >/dev/null 2>&1; then
-    if ! /system/bin/pm path io.github.linoleic.multiroute >/dev/null 2>&1; then@@CELLULAR_CLEANUP@@
-      rm -f /data/adb/service.d/00-multiroute-restore.sh /data/adb/service.d/01-multiroute-dualwifi.sh /data/adb/service.d/02-multiroute-adb.sh /data/adb/service.d/03-multiroute-dualsim.sh /data/system/multiroute_active /data/system/multiroute_rules_cache /data/system/multiroute_scenario_plans /data/system/multiroute_configured_route_interfaces "@@LOG_PATH@@" /data/adb/multiroute/adb_boot_status /data/adb/multiroute/last_adb_boot.log /data/adb/multiroute/last_dualsim_boot.log /data/adb/multiroute/dualsim_effective_mode 2>/dev/null
-      exit 0
-    fi
-  fi
-}
-
-cleanup_if_uninstalled
-
-# service.d scripts are launched with busybox in PATH, whose `ip` applet does not support
-# `ip route show table <name>` - so the readiness probe would always report "not ready".
-# Absolute paths to the platform tools are therefore mandatory here.
-log() {
-  echo "[@@(/system/bin/date '+%Y-%m-%d %H:%M:%S')] @@*" >> "@@LOG_PATH@@" && chmod 600 "@@LOG_PATH@@" 2>/dev/null
-}@@STALE_CELLULAR_CLEANUP@@
-
-# VPN channels can have split routes instead of a default route.
-is_ready() {
-  case "@@1" in
-@@READY_CASES@@
-    *) return 1 ;;
-  esac
-}
-
-# Readiness mask of all channels, e.g. "10" = first ready, second not ready yet.
-ready_state() {
-  _st=""
-  for _f in @@IFACES@@; do
-    if is_ready "@@_f"; then _st="@@_st""1"; else _st="@@_st""0"; fi
-  done
-  echo "@@_st"
-}
-
-apply_rules() {
-@@BODY@@
-}
-
-# service.d runs before the interfaces are connected, so wait (bounded) for their routing tables.
-# Applying while a table is missing would both fail and wipe rules the app may already have set.
-_n=0
-while [ "@@_n" -lt @@WAIT_ATTEMPTS@@ ]; do
-  cleanup_if_uninstalled
-  _state="@@(ready_state)"
-  case "@@_state" in
-    *0*) ;;
-    *) break ;;
-  esac
-  _n=@@((_n + 1))
-  sleep @@WAIT_INTERVAL@@
-done
-
-cleanup_if_uninstalled
-
-_state="@@(ready_state)"
-case "@@_state" in
-  *0*)
-    log "channels not ready (mask @@_state) after @@_n attempt(s); skipping apply - the MultiRoute app will apply once networks are up"
-    ;;
-  *)
-    log "all channels ready (mask @@_state); applying rules"
-    apply_rules
-    log "apply finished (rc=@@?)"
-    ;;
-esac
-exit 0
-"""
-
-        return template
-            .trimIndent()
-            .replace("@@CELLULAR_CLEANUP@@", cleanupPlaceholder)
-            .replace("@@STALE_CELLULAR_CLEANUP@@", stalePlaceholder)
-            .replace("@@BODY@@", indentedBody)
-            .replace("@@READY_CASES@@", safeIfaces.joinToString("\n") { iface ->
-                "    $iface) ${buildRouteReadinessProbe(iface, iface in vpnInterfaces)} ;;"
-            })
-            .replace("@@IFACES@@", safeIfaces.joinToString(" "))
-            .replace("@@WAIT_ATTEMPTS@@", waitAttempts.toString())
-            .replace("@@WAIT_INTERVAL@@", waitIntervalSeconds.toString())
-            .replace("@@LOG_DIR@@", logDir)
-            .replace("@@LOG_PATH@@", logPath)
-            .replace("@@", "$")
-    }
+    ): String =
+        BootRestoreScript.buildBootRestoreScript(
+            applyScript, interfaces, logPath,
+            waitAttempts, waitIntervalSeconds, vpnInterfaces, managedCellularUids, clearCellularOnBootUids
+        )
 
     /**
      * Parses the output of `cmd package list packages -U` (`package:<name> uid:<uid>` lines) into a
@@ -1333,61 +734,18 @@ exit 0
         }
     }
 
-    /**
-     * Builds a POSIX `/system/bin/sh` snippet executed on boot before the app has published a fresh
-     * `#boot:<boot_count>` rule snapshot. Removes only stale dynamic [staleUids] from
-     * `Settings.Secure.mobile_data_preferred_uids` so Wi-Fi LAN access is never blocked by leftover
-     * SIM preferences from the previous boot.
-     */
     fun buildBootStaleCellularCleanupSnippet(
         staleUids: Collection<Int>,
         logPath: String = BOOT_LOG_PATH,
         indent: String = ""
-    ): String {
-        val managed = buildUidList(staleUids)
-        if (managed.isEmpty()) return ""
-        val removal = buildUninstallCellularCleanupSnippet(staleUids, indent = "$indent  ")
-        return buildString {
-            appendLine("${indent}_mr_boot=\$($SETTINGS_BIN get global boot_count 2>/dev/null)")
-            appendLine("${indent}_mr_cache_boot=\$(/system/bin/head -n 1 $RULE_CACHE_PATH 2>/dev/null)")
-            appendLine("${indent}if [ -n \"\$_mr_boot\" ] && [ \"\$_mr_boot\" != \"null\" ] && [ \"\$_mr_cache_boot\" != \"#boot:\$_mr_boot\" ]; then")
-            appendLine(removal)
-            appendLine("${indent}  echo \"[\$(/system/bin/date '+%Y-%m-%d %H:%M:%S')] cleared stale dynamic cellular preferred UIDs\" >> \"$logPath\" && chmod 600 \"$logPath\" 2>/dev/null")
-            append("${indent}fi")
-        }
-    }
+    ): String =
+        BootRestoreScript.buildBootStaleCellularCleanupSnippet(staleUids, logPath, indent)
 
-    /**
-     * Builds a POSIX `/system/bin/sh` snippet run on uninstall to remove only [managedUids]
-     * from `Settings.Secure.mobile_data_preferred_uids` while preserving third-party/system UIDs.
-     */
     fun buildUninstallCellularCleanupSnippet(
         managedUids: Collection<Int>,
         indent: String = "    "
-    ): String {
-        val managed = buildUidList(managedUids)
-        if (managed.isEmpty()) return ""
-        return buildString {
-            appendLine("${indent}_mr_mdp=\$($SETTINGS_BIN get secure $MOBILE_DATA_PREFERRED_UIDS_KEY 2>/dev/null)")
-            appendLine("${indent}if [ -n \"\$_mr_mdp\" ] && [ \"\$_mr_mdp\" != \"null\" ]; then")
-            appendLine("${indent}  _mr_keep=\"\"")
-            appendLine("${indent}  _mr_old_ifs=\"\$IFS\"")
-            appendLine("${indent}  IFS=\";\"")
-            appendLine("${indent}  for _mr_u in \$_mr_mdp; do")
-            appendLine("${indent}    case \";$managed;\" in")
-            appendLine("${indent}      *\";\$_mr_u;\"*) ;;")
-            appendLine("${indent}      *) [ -n \"\$_mr_u\" ] && _mr_keep=\"\${_mr_keep:+\$_mr_keep;}\$_mr_u\" ;;")
-            appendLine("${indent}    esac")
-            appendLine("${indent}  done")
-            appendLine("${indent}  IFS=\"\$_mr_old_ifs\"")
-            appendLine("${indent}  if [ -n \"\$_mr_keep\" ]; then")
-            appendLine("${indent}    $SETTINGS_BIN put secure $MOBILE_DATA_PREFERRED_UIDS_KEY \"\$_mr_keep\" 2>/dev/null || true")
-            appendLine("${indent}  else")
-            appendLine("${indent}    $SETTINGS_BIN delete secure $MOBILE_DATA_PREFERRED_UIDS_KEY 2>/dev/null || true")
-            appendLine("${indent}  fi")
-            append("${indent}fi")
-        }
-    }
+    ): String =
+        BootRestoreScript.buildUninstallCellularCleanupSnippet(managedUids, indent)
 
     /**
      * Reconciles the assigned cellular UIDs with the platform's list.
