@@ -766,11 +766,12 @@ class RouteConfigProvider : ContentProvider() {
                 .apply()
         }
 
+        private fun ruleStore(context: Context) =
+            RouteRuleStore(context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE))
+
         fun getTargetChannel(context: Context, ruleKey: String): String {
             getInternetBlockedRuleKeys(context)
-            if (!isValidRuleKey(ruleKey)) return CHANNEL_DEFAULT
-            val sp = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
-            return sp.getString(ruleKey, null) ?: CHANNEL_DEFAULT
+            return ruleStore(context).getTargetChannel(ruleKey)
         }
 
         /**
@@ -791,50 +792,14 @@ class RouteConfigProvider : ContentProvider() {
 
         fun setTargetChannels(context: Context, targets: Collection<RuleTarget>, channelId: String) {
             getInternetBlockedRuleKeys(context)
-            if (targets.isEmpty()) return
-            val sanitizedChannel = if (isValidChannelId(channelId)) channelId else CHANNEL_DEFAULT
-            val sp = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
-            val editor = sp.edit()
-            for (target in targets) {
-                if (!isValidRuleKey(target.key)) continue
-                if (sanitizedChannel == CHANNEL_DEFAULT || sanitizedChannel.isEmpty()) {
-                    editor.remove(target.key)
-                    if (target.uid > 0) editor.remove("uid_${target.uid}")
-                } else {
-                    editor.putString(target.key, sanitizedChannel)
-                    if (RouteRuleBuilder.isValidUid(target.uid)) {
-                        editor.putString("uid_${target.uid}", sanitizedChannel)
-                    }
-                }
-            }
-            editor.apply()
+            ruleStore(context).setTargetChannels(targets, channelId)
         }
 
-        /**
-         * UID→channel map, i.e. exactly the `uid_<n>` keys the injected module reads. This is the single
-         * source of truth for kernel rules, so clone-space UIDs are routed like any other UID.
-         */
-        fun getUidRules(context: Context): Map<Int, String> {
-            val sp = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
-            val result = mutableMapOf<Int, String>()
-            sp.all.forEach { (key, value) ->
-                if (key.startsWith("uid_") && value is String) {
-                    key.removePrefix("uid_").toIntOrNull()?.let { result[it] = value }
-                }
-            }
-            return result
-        }
+        fun getUidRules(context: Context): Map<Int, String> = ruleStore(context).getUidRules()
 
         fun getAllRules(context: Context): Map<String, String> {
             getInternetBlockedRuleKeys(context)
-            val sp = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
-            val result = mutableMapOf<String, String>()
-            sp.all.forEach { (key, value) ->
-                if (isValidRuleKey(key) && value is String && isValidChannelId(value)) {
-                    result[key] = value
-                }
-            }
-            return result
+            return ruleStore(context).getAllRules()
         }
 
         fun getMergedCellularUids(context: Context): Set<Int> {
@@ -873,59 +838,19 @@ class RouteConfigProvider : ContentProvider() {
             return fresh
         }
 
-        fun replaceUidRules(context: Context, freshUidRules: Map<Int, String>): Boolean {
-            if (getUidRules(context) == freshUidRules) return false
-            val sp = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
-            val editor = sp.edit()
-            sp.all.keys.filter { Regex("uid_[0-9]+").matches(it) }.forEach(editor::remove)
-            freshUidRules.forEach { (uid, channelId) ->
-                if (RouteRuleBuilder.isValidUid(uid) && isValidChannelId(channelId)) {
-                    editor.putString("uid_$uid", channelId)
-                }
-            }
-            editor.apply()
-            return true
-        }
+        fun replaceUidRules(context: Context, freshUidRules: Map<Int, String>): Boolean =
+            ruleStore(context).replaceUidRules(freshUidRules)
 
         fun clearAllRules(context: Context) {
             getInternetBlockedRuleKeys(context)
-            val sp = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
-            val editor = sp.edit()
-            sp.all.keys.filter(::isStoredRuleKey).forEach(editor::remove)
-            // Keep cellular UID ownership until the next sync can remove our platform entries.
-            editor.apply()
+            ruleStore(context).clearAllRules()
         }
 
         internal fun isStoredRuleKey(key: String): Boolean =
             isValidRuleKey(key) || Regex("uid_[0-9]+").matches(key)
 
-        fun migrateLegacyVpnTargets(context: Context, ifaceToPersistentId: Map<String, String>): Boolean {
-            if (ifaceToPersistentId.isEmpty()) return false
-            val sp = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
-            val editor = sp.edit()
-            var changed = false
-            for ((key, value) in sp.all) {
-                if (value !is String) continue
-                if (isStoredRuleKey(key)) {
-                    val migrated = ifaceToPersistentId[value]?.takeIf(com.multiroute.util.VpnTargets::isVpn)
-                    if (migrated != null && migrated != value) {
-                        editor.putString(key, migrated)
-                        changed = true
-                    }
-                }
-            }
-            val backups = getChannelBackupMap(context)
-            val migratedBackups = com.multiroute.util.VpnTargets.migrateBackupMap(backups, ifaceToPersistentId)
-            if (migratedBackups != backups) {
-                val json = org.json.JSONObject()
-                migratedBackups.forEach { (k, v) -> json.put(k, v) }
-                if (json.length() == 0) editor.remove(KEY_CHANNEL_BACKUP_MAP)
-                else editor.putString(KEY_CHANNEL_BACKUP_MAP, json.toString())
-                changed = true
-            }
-            if (changed) editor.apply()
-            return changed
-        }
+        fun migrateLegacyVpnTargets(context: Context, ifaceToPersistentId: Map<String, String>): Boolean =
+            ruleStore(context).migrateLegacyVpnTargets(ifaceToPersistentId)
     }
 
     override fun onCreate(): Boolean = true
