@@ -508,6 +508,37 @@ class RootShellExecutorTest {
         }
     }
 
+    private val probes = setOf(IpRuleBatch.probe, DnsFirewall.probe(false), DnsFirewall.probe(true))
+    private val kernelPlan = KernelRoutePlan(
+        RoutePlan.resolve(emptyMap(), emptyMap(), ChannelFailoverResolver.FailoverResolution(
+            mapOf("wlan0" to listOf(10001)), emptyMap()
+        )),
+        Ipv6KernelCapabilities.DEFAULT_ASSUMED, emptySet(), emptySet(), emptySet(), emptyList()
+    )
+
+    @Test fun lostBatchAcknowledgementDoesNotReplayThroughTheSessionPool() {
+        val scripts = AtomicInteger()
+        val shell = RootShellExecutor(
+            processStarter = {
+                FakeShellProcess { command ->
+                    if (command in probes) ScriptReply() else {
+                        scripts.incrementAndGet()
+                        ScriptReply(crashBeforeSentinel = true)
+                    }
+                }
+            },
+            logError = { _, _ -> }
+        )
+        try {
+            val result = KernelRouteExecutor(shell).apply(kernelPlan, cleanup = false)
+            assertTrue(result.batch)
+            assertFalse(result.success)
+            assertEquals(1, scripts.get())
+        } finally {
+            shell.closeAllIdle()
+        }
+    }
+
     @Test
     fun routeSyncRetriesOnceAfterHungSessionTimeout() {
         val starts = AtomicInteger(0)
@@ -515,17 +546,18 @@ class RootShellExecutorTest {
         val executor = RootShellExecutor(
             processStarter = {
                 val id = starts.incrementAndGet()
-                FakeShellProcess {
-                    if (id == 1) ScriptReply(hangUntilDestroyed = true)
+                FakeShellProcess { command ->
+                    if (command in probes) ScriptReply(exitCode = 1)
+                    else if (id == 1) ScriptReply(hangUntilDestroyed = true)
                     else ScriptReply(exitCode = 0)
                 }.also { processes += it }
             },
             logError = { _, _ -> }
         )
-        val coordinator = RouteSyncCoordinator(executor)
+        val routeExecutor = KernelRouteExecutor(executor, legacyTimeoutSeconds = 1L)
 
         try {
-            assertTrue(coordinator.executeRuleScriptWithRetry("sync-script", timeoutSeconds = 1L))
+            assertTrue(routeExecutor.apply(kernelPlan, cleanup = false).success)
             assertEquals(2, starts.get())
             assertTrue(processes[0].wasDestroyed)
         } finally {
@@ -537,16 +569,16 @@ class RootShellExecutorTest {
         val alwaysFailingExecutor = RootShellExecutor(
             processStarter = {
                 failingStarts.incrementAndGet()
-                FakeShellProcess {
-                    failingExecs.incrementAndGet()
+                FakeShellProcess { command ->
+                    if (command !in probes) failingExecs.incrementAndGet()
                     ScriptReply(exitCode = 1)
                 }
             },
             logError = { _, _ -> }
         )
-        val failingCoordinator = RouteSyncCoordinator(alwaysFailingExecutor)
+        val failingRouteExecutor = KernelRouteExecutor(alwaysFailingExecutor)
         try {
-            assertFalse(failingCoordinator.executeRuleScriptWithRetry("sync-script", timeoutSeconds = 1L))
+            assertFalse(failingRouteExecutor.apply(kernelPlan, cleanup = false).success)
             assertEquals(1, failingStarts.get())
             assertEquals(2, failingExecs.get())
         } finally {

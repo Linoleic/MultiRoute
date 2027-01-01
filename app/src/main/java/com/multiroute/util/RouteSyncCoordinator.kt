@@ -11,15 +11,12 @@ import com.multiroute.cellular.CellularSubscriptions
 import com.multiroute.cellular.CellularTargets
 import com.multiroute.data.RouteConfigProvider
 import com.multiroute.data.ScenarioStore
-import com.multiroute.data.TrafficHistoryStore
-import com.multiroute.data.TrafficSnapshotCollector
 import com.multiroute.model.NetworkChannel
 import com.multiroute.model.CHANNEL_DEFAULT
 import com.multiroute.model.ScenarioObservation
 import com.multiroute.model.ScenarioResolution
 import com.multiroute.model.ScenarioTrigger
 import com.multiroute.tile.TileRefreshHelper
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -39,10 +36,6 @@ internal class RouteSyncCoordinator(
 ) {
     companion object {
         private const val TAG = "MultiRoute-SU"
-
-        /** Full scripts can still contain hundreds of netfilter or legacy ip invocations. */
-        private const val RULE_SCRIPT_TIMEOUT_SECONDS = 30L
-        private const val RULE_SCRIPT_ATTEMPT_TIMEOUT_SECONDS = 15L
     }
 
     /**
@@ -51,45 +44,23 @@ internal class RouteSyncCoordinator(
      * soft reboot: one rule present, the second one only a minute later).
      */
     private val syncGate = RouteSyncGate()
-    private val supportsIpBatch by lazy { shell.executeCommand(IpRuleBatch.probe) }
-    private val supportsRestore4 by lazy { shell.executeCommand(DnsFirewall.probe(ipv6 = false)) }
-    private val supportsRestore6 by lazy { shell.executeCommand(DnsFirewall.probe(ipv6 = true)) }
+    private val firewall = FirewallSupport(shell)
+    private val executor = KernelRouteExecutor(shell, firewall)
+    private val accounting = RouteAccounting(shell, firewall)
     private val _activeFailoverMap = MutableStateFlow<Map<String, String>>(emptyMap())
     val activeFailoverMap: StateFlow<Map<String, String>> = _activeFailoverMap.asStateFlow()
     private val _routeSyncCompleted = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val routeSyncCompleted: kotlinx.coroutines.flow.SharedFlow<Unit> = _routeSyncCompleted.asSharedFlow()
-    private val statsSlotAllocator = StatsSlotAllocator()
-    @Volatile private var verification: EgressVerificationWindow? = null
 
-    // A cold process may still have accounting rules. Read them without guessing the route.
-    fun hasAppTrafficTargets(): Boolean = verification?.expected?.isNotEmpty() ?: true
+    fun hasAppTrafficTargets(): Boolean = accounting.hasAppTrafficTargets()
 
-    suspend fun readAppTrafficStats(): Map<Int, AppTrafficSnapshot> = syncGate.withSnapshot {
-        val lines = shell.executeShellWithOutput(RouteRuleBuilder.buildStatsReadCommand(), timeoutSeconds = 4)
-        val counters = AppTrafficStatsParser.parseBidirectionalChainOutput(lines)
-        val window = verification ?: EgressVerificationWindow()
-        window.summarize(counters)
-    }
+    suspend fun readAppTrafficStats(): Map<Int, AppTrafficSnapshot> =
+        syncGate.withSnapshot { accounting.readAppTrafficStats() }
 
-    // Caller holds the route gate, including when resetting all history.
-    fun resetAppTrafficStatsLocked(): Boolean {
-        val ok = shell.executeCommand(RouteRuleBuilder.buildStatsResetCommands(), timeoutSeconds = 3)
-        verification = if (ok) verification?.let { EgressVerificationWindow(it.expected) } else null
-        return ok
-    }
+    fun resetAppTrafficStatsLocked(): Boolean = accounting.resetAppTrafficStatsLocked()
 
     @Volatile
     private var cachedIpv6Capabilities: Ipv6KernelCapabilities? = null
-    @Volatile
-    private var cachedConnmarkSupport: Boolean? = null
-
-    fun probeConnmarkSupport(force: Boolean = false): Boolean {
-        val existing = cachedConnmarkSupport
-        if (!force && existing != null) return existing
-        val supported = shell.executeCommand(RouteRuleBuilder.buildConnmarkProbeCommand(), timeoutSeconds = 2)
-        cachedConnmarkSupport = supported
-        return supported
-    }
 
     fun probeIpv6Capabilities(force: Boolean = false): Ipv6KernelCapabilities {
         val existing = cachedIpv6Capabilities
@@ -657,7 +628,7 @@ internal class RouteSyncCoordinator(
                     syncAllRouteRulesInternal(context, timings).also { applied = it }
                 } finally {
                     // A failed or cancelled script may have applied only part of the plan.
-                    if (!applied) verification = null
+                    if (!applied) accounting.invalidate()
                 }
             }
         }
@@ -819,11 +790,9 @@ internal class RouteSyncCoordinator(
         } else emptySet()
 
         val ipv6Caps = probeIpv6Capabilities()
-        val restore4 = supportsRestore4
         if (blocked.isNotEmpty() && (!ipv6Caps.probed || !ipv6Caps.ip6Rule)) {
             DiagnosticEventLog.record("RouteSync", "IPv6 blocking unavailable or unverified for ${blocked.size} UID(s)")
         }
-        val restore6 = ipv6Caps.probed && ipv6Caps.ip6tablesFilter && supportsRestore6
         val ipv6DisabledUids = resolveIpv6DisabledUids(context)
 
         // 2. Validate interface route tables
@@ -938,7 +907,6 @@ internal class RouteSyncCoordinator(
         )
 
         // 4. Sync Linux kernel policy routing dynamically for active interfaces
-        val batch = supportsIpBatch
         val kernel = KernelRoutePlan(
             routes = plan, ipv6 = ipv6Caps, disabledUids = ipv6DisabledUids,
             vpnInterfaces = if (cleanup && ScenarioStore.isRoutingPaused(context)) emptySet() else vpnChannels.keys,
@@ -946,27 +914,19 @@ internal class RouteSyncCoordinator(
             passthrough = vpnCidrTargets, prefixes = connectedPrefixes,
             resolvers = channelResolvers, vpnOwners = vpnOwnerUids
         )
-        val script = kernel.liveScript(batch, restore4, restore6)
         timings.mark("dns")
-        val scriptStartNs = System.nanoTime()
-        // A failed batch may have installed only part of the primary rules. Replaying from
-        // the start would remove the guards protecting those UIDs.
-        val success = if (cleanup || batch || restore4 || restore6) {
-            shell.executeCommand(script, timeoutSeconds = RULE_SCRIPT_TIMEOUT_SECONDS)
-        } else {
-            executeRuleScriptWithRetry(script)
-        }
+        val execution = executor.apply(kernel, cleanup)
+        val success = execution.success
         timings.mark("apply")
-        val endNs = System.nanoTime()
-        val elapsedMs = (endNs - syncStartNs) / 1_000_000
-        val scriptMs = (endNs - scriptStartNs) / 1_000_000
+        val elapsedMs = (System.nanoTime() - syncStartNs) / 1_000_000
         val scenarioSuffix = if (scenario.activeNames.isNotEmpty()) {
             " scenario=${scenario.activeNames.joinToString("+")}"
         } else ""
         DiagnosticEventLog.record(
             "RouteSync",
             "Sync ${if (success) "ok" else "failed"} (${elapsedMs}ms): " +
-                "script=${scriptMs}ms batch=$batch restore4=$restore4 restore6=$restore6 " +
+                "script=${execution.scriptMs}ms batch=${execution.batch} " +
+                "restore4=${execution.restore4} restore6=${execution.restore6} " +
                 "active=${activeChannelMap.mapValues { it.value.size }} " +
                 "blocked=${failoverResolution.blockedUids.size} " +
                 "ipv6Off=${ipv6DisabledUids.size} " +
@@ -1010,43 +970,14 @@ internal class RouteSyncCoordinator(
             notify = { notifyRouteRulesChanged(context) }
         )
         timings.mark("publish")
-        val routedUids = activeChannelMap.values.flatten()
-        val physicalRoutedUids = activeChannelMap
-            .filterKeys { RouteRuleBuilder.isValidInterfaceName(it) && it !in vpnChannels.keys && !RouteRuleBuilder.isTunnelInterface(it) }
-            .values
-            .flatten()
-        val physicalExtraV6Prefixes = kernel.prefixes
-            .filterKeys { it !in vpnChannels.keys && !RouteRuleBuilder.isTunnelInterface(it) }
-            .values
-            .flatten()
-            .filter { it.contains(':') && RouteRuleBuilder.isValidPrefix(it) && !RouteRuleBuilder.isLinkLocalIpv6Prefix(it) }
-            .distinct()
-            .sorted()
-        val vpnPassthroughList = kernel.passthrough
-            .map { it.ownerUid to it.prefixes.filter(RouteRuleBuilder::isValidPrefix).distinct().sorted() }
-            .filter { it.second.isNotEmpty() }
-            .sortedBy { it.first }
-        val accountingIfaces = readyRuntimeChannels.filterNot { it.isHotspot }.map { it.interfaceName } + activeChannelMap.keys
-        val accounting = syncStatsAccounting(
-            context = context,
-            channels = readyRuntimeChannels,
-            ipv6 = kernel.ipv6,
-            routedUids = routedUids,
-            accountingInterfaces = accountingIfaces,
-            lanBypassUids = physicalRoutedUids,
-            lanBypassExtraPrefixes = physicalExtraV6Prefixes,
-            vpnPassthroughCidrs = vpnPassthroughList
-        )
+        val updated = accounting.reconcile(context, kernel, readyRuntimeChannels)
         timings.mark("stats")
         runCatching {
             com.multiroute.hotspot.HotspotPolicyReconciler.reconcileFromBackground(context, routeChannels = readyRuntimeChannels)
         }.onFailure {
             Log.w(TAG, "Background hotspot policy reconcile failed: ${it.message}")
         }
-        verification = accounting?.let {
-            (verification ?: EgressVerificationWindow()).applied(activeChannelMap, it)
-        }
-        return publication.report(accounting != null)
+        return publication.report(updated)
     }
 
     private fun RoutePublication.report(accountingUpdated: Boolean): Boolean {
@@ -1056,92 +987,6 @@ internal class RouteSyncCoordinator(
         }
         // Accounting is optional on kernels without the necessary mangle support.
         return complete
-    }
-
-    internal fun executeRuleScriptWithRetry(
-        script: String,
-        timeoutSeconds: Long = RULE_SCRIPT_ATTEMPT_TIMEOUT_SECONDS
-    ): Boolean {
-        if (shell.executeCommand(script, timeoutSeconds = timeoutSeconds)) {
-            return true
-        }
-        runCatching { Log.w(TAG, "Rule sync script failed or timed out; retrying once on fresh su session") }
-        return shell.executeCommand(script, timeoutSeconds = timeoutSeconds)
-    }
-
-    private suspend fun syncStatsAccounting(
-        context: Context,
-        channels: List<NetworkChannel>,
-        ipv6: Ipv6KernelCapabilities,
-        routedUids: Collection<Int>,
-        accountingInterfaces: Collection<String>,
-        lanBypassUids: Collection<Int> = emptyList(),
-        lanBypassExtraPrefixes: Collection<String> = emptyList(),
-        vpnPassthroughCidrs: List<Pair<Int, List<String>>> = emptyList()
-    ): List<StatsUpdate>? {
-        return try {
-            val bidirectional = routedUids.isNotEmpty() && probeConnmarkSupport()
-            val slots = if (bidirectional) statsSlotAllocator.assign(routedUids) else emptyMap()
-            fun commands(rx: Boolean) = RouteRuleBuilder.buildStatsAccountingCommands(
-                routedUids, accountingInterfaces, rx, lanBypassUids.toSet(),
-                lanBypassExtraPrefixes, vpnPassthroughCidrs, slots
-            )
-            val families = buildMap {
-                put(RouteRuleBuilder.IPTABLES_BIN, supportsRestore4)
-                if (ipv6.ip6tablesMangle) put(RouteRuleBuilder.IP6TABLES_BIN, supportsRestore6)
-            }
-            TrafficSnapshotCollector.withAccountingLock {
-                val snapshots = families.mapValues { (binary, restore) ->
-                    val result = shell.runCommand(StatsFirewall.read(binary, restore), sensitive = true)
-                    check(result.completedCleanly && result.exitCode == 0) { "Stats inventory failed" }
-                    result.output
-                }
-                fun plans(rx: Boolean): List<StatsUpdate> {
-                    val desired = commands(rx)
-                    return snapshots.map { (binary, lines) -> StatsFirewall.plan(binary, lines, desired) }
-                }
-                var updates = plans(bidirectional)
-                if (updates.all { it.edits.isEmpty() }) {
-                    if (routedUids.isEmpty()) statsSlotAllocator.clear()
-                    Log.d(TAG, "Stats rules unchanged; reused live counters")
-                    return@withAccountingLock updates
-                }
-                // Check CONNMARK support before either address family changes. Never replay
-                // positional edits after an ambiguous write or downgrade on a lock timeout.
-                if (bidirectional && updates.any { update ->
-                        update.edits.any { " -j CONNMARK " in it } && families.getValue(update.binary) &&
-                            !shell.executeCommand(update.script(restore = true, test = true))
-                    }) {
-                    if (updates.any { it.counters.isNotEmpty() }) {
-                        Log.w(TAG, "Stats dry run failed; retaining existing accounting")
-                        return@withAccountingLock null
-                    }
-                    updates = plans(false)
-                }
-                if (updates.any { it.removed.isNotEmpty() }) {
-                    TrafficSnapshotCollector.checkpointAppStats(
-                        context, StatsFirewall.sum(updates.map { it.counters }), channels
-                    )
-                }
-                for (update in updates) {
-                    if (update.edits.isEmpty()) continue
-                    val result = shell.runCommand(
-                        update.script(families.getValue(update.binary)),
-                        timeoutSeconds = RULE_SCRIPT_TIMEOUT_SECONDS,
-                        retryStaleSession = false
-                    )
-                    check(result.completedCleanly && result.exitCode == 0) { "Stats update failed" }
-                    if (update.removed.isNotEmpty()) TrafficHistoryStore.retireCounters(context, update.removed)
-                }
-                if (routedUids.isEmpty()) statsSlotAllocator.clear()
-                updates
-            }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            Log.w(TAG, "Stats reconciliation incomplete; will recheck next sync (${error.javaClass.simpleName})")
-            null
-        }
     }
 
     private fun readMobileDataPreferredUids(context: Context): String? {
