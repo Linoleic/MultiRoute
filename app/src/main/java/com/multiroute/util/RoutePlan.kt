@@ -21,6 +21,8 @@ internal class RoutePlan private constructor(
         routes.filterKeys(CellularDefaultNetworkPolicy::isCellular).values.flatten().toSet()
 
     companion object {
+        fun cleanup() = RoutePlan(FailoverResolution(emptyMap(), emptyMap()), emptySet(), emptyMap(), emptySet())
+
         fun resolve(
             targets: Map<Int, String>,
             configured: Map<String, List<Int>>,
