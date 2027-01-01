@@ -23,6 +23,7 @@ internal class CachedFileSnapshot<T>(
 
     private val lock = Any()
     private var initialized = false
+    private var invalidated = false
     private var lastStatCheckMs = 0L
     private var cachedExists = false
     private var cachedLastModified = -1L
@@ -32,7 +33,7 @@ internal class CachedFileSnapshot<T>(
     fun read(force: Boolean = false): ReadResult<T> {
         val checkNow = nowMs()
         synchronized(lock) {
-            if (!force && initialized && minStatIntervalMs > 0L && checkNow - lastStatCheckMs < minStatIntervalMs) {
+            if (!force && !invalidated && initialized && minStatIntervalMs > 0L && checkNow - lastStatCheckMs < minStatIntervalMs) {
                 return ReadResult(value = cachedValue, exists = cachedExists, changed = false)
             }
         }
@@ -44,11 +45,12 @@ internal class CachedFileSnapshot<T>(
 
         synchronized(lock) {
             lastStatCheckMs = checkNow
-            if (!force && initialized && exists == cachedExists && mtime == cachedLastModified && len == cachedLength) {
+            if (!force && !invalidated && initialized && exists == cachedExists && mtime == cachedLastModified && len == cachedLength) {
                 return ReadResult(value = cachedValue, exists = cachedExists, changed = false)
             }
             if (!exists) {
                 val changed = !initialized || cachedExists
+                invalidated = false
                 initialized = true
                 cachedExists = false
                 cachedLastModified = -1L
@@ -60,6 +62,7 @@ internal class CachedFileSnapshot<T>(
                 val raw = file.readText()
                 val parsed = parse(raw)
                 val changed = !initialized || !cachedExists || parsed != cachedValue
+                invalidated = false
                 initialized = true
                 cachedExists = true
                 cachedLastModified = mtime
@@ -75,9 +78,7 @@ internal class CachedFileSnapshot<T>(
 
     fun invalidate() {
         synchronized(lock) {
-            lastStatCheckMs = 0L
-            cachedLastModified = -1L
-            cachedLength = -1L
+            invalidated = true
         }
     }
 }

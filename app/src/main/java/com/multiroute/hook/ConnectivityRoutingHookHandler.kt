@@ -14,7 +14,6 @@ import android.util.Log
 import android.util.SparseArray
 import com.multiroute.util.RouteRuleBuilder
 import io.github.libxposed.api.XposedInterface
-import java.io.File
 import java.lang.reflect.Field
 import java.util.Collections
 import java.util.WeakHashMap
@@ -59,9 +58,12 @@ internal class ConnectivityRoutingHookHandler(
     @Volatile private var suspendedSimUids: Set<Int> = emptySet()
     private val bootCountCache = BootCountCache()
     @Volatile private var isPhysicalPinningHooked: Boolean = false
-    private var lastRuleFileExists: Boolean? = null
-    private var lastRuleFileMtime: Long = -1L
-    private var lastRuleFileLength: Long = -1L
+    private val ruleFile = CachedFileSnapshot<String?>(
+        path = RouteRuleBuilder.RULE_CACHE_PATH,
+        defaultValue = null,
+        onError = { xposed.log(Log.WARN, HOOK_TAG, "Route snapshot read failed: ${it.message}") }
+    ) { it }
+    private var lastAppliedText: String? = null
 
     private val networkAgentRegistry = NetworkAgentRegistry()
     private val linkPropertiesFieldCache = ConcurrentHashMap<Class<*>, List<Field>>()
@@ -323,6 +325,12 @@ internal class ConnectivityRoutingHookHandler(
     }
 
     fun refreshCellularDefaults() {
+        // A rename can preserve both timestamp and length. Invalidate even when the
+        // service handler is unavailable so the next lookup observes the publication.
+        synchronized(prefCacheLock) {
+            ruleFile.invalidate()
+            lastPrefCacheTime = -PREF_CACHE_TTL_MS
+        }
         val service = resolveConnectivityServiceInstance()
         if (service == null) {
             xposed.log(Log.WARN, HOOK_TAG, "[PhysicalDefault] Refresh skipped: ConnectivityService instance unavailable")
@@ -332,7 +340,6 @@ internal class ConnectivityRoutingHookHandler(
             ?.apply { isAccessible = true }?.get(service) as? Handler ?: return
         handler.post {
             try {
-                lastPrefCacheTime = 0L
                 reloadPreferencesCacheIfNeeded()
                 val routes = cachedUidRoutes.filterValues {
                     if (isPhysicalPinningHooked) CellularDefaultNetworkPolicy.isPhysicalPinEligible(it)
@@ -540,19 +547,16 @@ internal class ConnectivityRoutingHookHandler(
             val lockedNow = SystemClock.elapsedRealtime()
             if (lockedNow - lastPrefCacheTime < PREF_CACHE_TTL_MS) return
             try {
-                val file = File(RouteRuleBuilder.RULE_CACHE_PATH)
-                val exists = file.exists()
-                val mtime = if (exists) file.lastModified() else -1L
-                val len = if (exists) file.length() else -1L
-                if (exists && lastRuleFileExists == true && bootCountCache.isFinalized &&
-                    mtime == lastRuleFileMtime && len == lastRuleFileLength
-                ) {
+                val snapshot = ruleFile.read()
+                val published = snapshot.value
+                if (snapshot.exists && published == null) {
                     lastPrefCacheTime = lockedNow
                     return
                 }
-                // Never replace an effective scenario/online snapshot with base assignments. A
-                // present but unreadable file is an error, not permission to resurrect base rules.
-                val published = if (exists) file.readText() else null
+                if (published != null && published == lastAppliedText && bootCountCache.isFinalized) {
+                    lastPrefCacheTime = lockedNow
+                    return
+                }
                 val preferences = if (published == null) {
                     xposed.getRemotePreferences(PREF_NAME).all.mapNotNull { (key, value) ->
                         val uid = key.removePrefix("uid_").toIntOrNull()
@@ -566,9 +570,7 @@ internal class ConnectivityRoutingHookHandler(
                 suspendedSimUids = EffectiveRouteSnapshot.suspendedSimUids(published, bootCount)
                 cachedCellularUids = routes.filterValues { CellularDefaultNetworkPolicy.isCellular(it) }.keys.toSet()
                 cachedPhysicalPinnedUids = routes.filterValues { CellularDefaultNetworkPolicy.isPhysicalPinEligible(it) }.keys.toSet()
-                lastRuleFileExists = exists
-                lastRuleFileMtime = mtime
-                lastRuleFileLength = len
+                lastAppliedText = published
                 lastPrefCacheTime = lockedNow
             } catch (t: Throwable) {
                 lastPrefCacheTime = lockedNow

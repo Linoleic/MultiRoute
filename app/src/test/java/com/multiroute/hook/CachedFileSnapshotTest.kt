@@ -13,6 +13,19 @@ class CachedFileSnapshotTest {
     @get:Rule
     val tempFolder = TemporaryFolder()
 
+    @Test fun invalidationReloadsEqualSizeReplacementEvenWithSameTimestamp() {
+        val file = tempFolder.newFile()
+        file.writeText("10568 tun0")
+        val snapshot = CachedFileSnapshot(file.path, "", minStatIntervalMs = 1500, nowMs = { 100L }) { it }
+        assertEquals("10568 tun0", snapshot.read().value)
+        val replacement = tempFolder.newFile()
+        replacement.writeText("10568 tun1")
+        assertTrue(replacement.setLastModified(file.lastModified()))
+        assertTrue(replacement.renameTo(file))
+        snapshot.invalidate()
+        assertEquals("10568 tun1", snapshot.read().value)
+    }
+
     @Test
     fun missingFileReturnsDefaultAndSkipsRepeatedParsing() {
         val missing = File(tempFolder.root, "missing.txt")
