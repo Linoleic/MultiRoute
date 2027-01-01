@@ -38,9 +38,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.repeatOnLifecycle
 import com.multiroute.R
 import com.multiroute.data.ChannelCategory
 import com.multiroute.data.SimTrafficQuotaPolicy
@@ -49,19 +46,14 @@ import com.multiroute.theme.RoutingDimensions
 import com.multiroute.ui.common.AutoSizeDialogTitle
 import com.multiroute.ui.main.MainScreenViewModel
 import com.multiroute.ui.main.MainUiState
-import com.multiroute.util.ChannelTrafficTracker
 import com.multiroute.util.LiveProcessTrafficEntry
 import com.multiroute.util.NetworkUtils
 import com.multiroute.util.SystemUidCatalog
-import com.multiroute.util.TrafficPoint
 import com.multiroute.util.VpnTargets
 import java.text.SimpleDateFormat
 import java.time.format.DateTimeFormatter
 import java.util.Date
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import java.util.Locale
-import kotlinx.coroutines.launch
 
 internal enum class TrafficSubView {
     OVERVIEW,
@@ -280,37 +272,16 @@ internal fun TrafficStatsTab(
         }
     }
 
-    val lifecycle = LocalLifecycleOwner.current
-    LaunchedEffect(isActiveTab, isRealtimeMode, isRealtimePaused, lifecycle) {
-        if (!isActiveTab || !isRealtimeMode || isRealtimePaused) return@LaunchedEffect
-        lifecycle.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            launch { viewModel.observeChannelTraffic() }
-            launch { viewModel.observeLiveProcessTraffic() }
-        }
+    val inspectedLiveCh = inspectedLiveChannelIface?.let { iface ->
+        uiState.channels.firstOrNull { it.interfaceName == iface }
     }
-
-    val physicalSpeedHistory = remember { mutableStateListOf<TrafficPoint>() }
-    LaunchedEffect(channelTraffic, isActiveTab, isRealtimeMode, isRealtimePaused) {
-        if (!isActiveTab || !isRealtimeMode || isRealtimePaused || channelTraffic.isEmpty()) return@LaunchedEffect
-        var rx = 0L
-        var tx = 0L
-        var hasAnySample = false
-        for (ch in uiState.channels) {
-            if (ch.isVpn || ch.isHotspot) continue
-            val st = channelTraffic[ch.interfaceName] ?: continue
-            if (st.hasSpeedSample) {
-                hasAnySample = true
-                rx += st.rxBytesPerSec
-                tx += st.txBytesPerSec
-            }
-        }
-        if (hasAnySample) {
-            if (physicalSpeedHistory.size >= ChannelTrafficTracker.DEFAULT_HISTORY_POINTS) {
-                physicalSpeedHistory.removeAt(0)
-            }
-            physicalSpeedHistory.add(TrafficPoint(rxBytesPerSec = rx, txBytesPerSec = tx))
-        }
-    }
+    val physicalSpeedHistory = rememberTrafficMonitoring(
+        viewModel = viewModel,
+        enabled = isActiveTab && isRealtimeMode && !isRealtimePaused,
+        hotspotIface = inspectedLiveCh?.takeIf { it.isHotspot }?.interfaceName,
+        channels = uiState.channels,
+        stats = channelTraffic
+    )
 
     val context = LocalContext.current
     val channelLabelsByIface = remember(uiState.channels) {
@@ -757,16 +728,6 @@ internal fun TrafficStatsTab(
         )
     }
 
-    val inspectedLiveCh = inspectedLiveChannelIface?.let { iface ->
-        uiState.channels.firstOrNull { it.interfaceName == iface }
-    }
-    LaunchedEffect(inspectedLiveCh?.interfaceName, inspectedLiveCh?.isHotspot, isRealtimeMode, isRealtimePaused) {
-        if (!isRealtimeMode || isRealtimePaused || inspectedLiveCh?.isHotspot != true) return@LaunchedEffect
-        while (isActive) {
-            viewModel.hotspotController.refresh(includeConfig = false)
-            delay(2_000L)
-        }
-    }
     if (inspectedLiveCh != null) {
         val scopedHotspotClients = if (inspectedLiveCh.isHotspot) {
             val onlineHotspotClients = hotspotState.clients.filter { it.isOnline }

@@ -356,14 +356,9 @@ internal fun LiveTrafficOverviewView(
     val context = LocalContext.current
     val (rxColor, txColor) = rememberTrafficSemanticColors()
 
-    var physRxSec = 0L
-    var physTxSec = 0L
-    for (ch in channels) {
-        if (ch.isHotspot || ch.isVpn) continue
-        val st = channelTraffic[ch.interfaceName] ?: continue
-        physRxSec += st.rxBytesPerSec
-        physTxSec += st.txBytesPerSec
-    }
+    val speed = physicalSpeedSample(channels, channelTraffic)
+    val physRxSec = speed?.rxBytesPerSec ?: 0L
+    val physTxSec = speed?.txBytesPerSec ?: 0L
     val physCombined = physRxSec + physTxSec
     val peakCombined = physicalSpeedHistory.maxOfOrNull { it.rxBytesPerSec + it.txBytesPerSec } ?: 0L
 
