@@ -46,6 +46,10 @@ internal class RouteSyncCoordinator(
     private val firewall = FirewallSupport(shell)
     private val executor = KernelRouteExecutor(shell, firewall)
     private val accounting = RouteAccounting(shell, firewall)
+    // Only the route gate writes this immutable snapshot. Diagnostics need no lock.
+    @Volatile var lastSync: RouteSyncStatus? = null
+        private set
+
     private val _activeFailoverMap = MutableStateFlow<Map<String, String>>(emptyMap())
     val activeFailoverMap: StateFlow<Map<String, String>> = _activeFailoverMap.asStateFlow()
     private val _routeSyncCompleted = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
@@ -618,12 +622,14 @@ internal class RouteSyncCoordinator(
         val result = withContext(Dispatchers.IO) {
             syncGate.sync {
                 timings.mark("queue")
-                var applied = false
+                lastSync = RouteSyncStatus()
+                var applied: Boolean? = null
                 try {
                     syncAllRouteRulesInternal(context, timings).also { applied = it }
                 } finally {
                     // A failed or cancelled script may have applied only part of the plan.
-                    if (!applied) accounting.invalidate()
+                    lastSync = lastSync?.copy(finished = true, interrupted = applied == null)
+                    if (applied != true) accounting.invalidate()
                 }
             }
         }
@@ -678,6 +684,9 @@ internal class RouteSyncCoordinator(
             )
         }
         val rawEffectiveRules = scenario.effectiveRules
+        lastSync = RouteSyncStatus(requested = rawEffectiveRules.count { (uid, target) ->
+            RouteRuleBuilder.isValidUid(uid) && target != com.multiroute.model.CHANNEL_DEFAULT
+        })
         val autoFailover = RouteConfigProvider.isAutoFailoverEnabled(context)
         val candidates = RouteCandidates(environment, rawEffectiveRules, backupMap, autoFailover) { uid ->
             runCatching { context.packageManager.getPackagesForUid(uid)?.asList().orEmpty() }
@@ -739,7 +748,8 @@ internal class RouteSyncCoordinator(
         timings.mark("ready")
         // 3. Collect connected local subnet prefixes & resolvers for active channels
         val connectedPrefixes = if (cleanup) emptyMap() else getConnectedSubnetPrefixes(context, activeChannelMap.keys - vpnChannels.keys)
-        val channelResolvers = if (!cleanup && RouteConfigProvider.isDnsFollowsChannel(context)) {
+        val followDns = RouteConfigProvider.isDnsFollowsChannel(context)
+        val channelResolvers = if (!cleanup && followDns) {
             getChannelResolvers(context, activeChannelMap.keys)
         } else {
             emptyMap()
@@ -763,8 +773,10 @@ internal class RouteSyncCoordinator(
             resolvers = channelResolvers, vpnOwners = vpnOwnerUids
         )
         timings.mark("dns")
+        lastSync = lastSync?.applying(plan)
         val execution = executor.apply(kernel, cleanup)
         val success = execution.success
+        if (success) lastSync = lastSync?.copy(kernel = RouteSyncStatus.Kernel.APPLIED)
         timings.mark("apply")
         val elapsedMs = (System.nanoTime() - syncStartNs) / 1_000_000
         val scenarioSuffix = if (scenario.activeNames.isNotEmpty()) {
@@ -772,13 +784,13 @@ internal class RouteSyncCoordinator(
         } else ""
         DiagnosticEventLog.record(
             "RouteSync",
-            "Sync ${if (success) "ok" else "failed"} (${elapsedMs}ms): " +
+            "Kernel ${if (success) "ok" else "failed"} (${elapsedMs}ms): " +
                 "script=${execution.scriptMs}ms batch=${execution.batch} " +
                 "restore4=${execution.restore4} restore6=${execution.restore6} " +
                 "active=${activeChannelMap.mapValues { it.value.size }} " +
                 "blocked=${failoverResolution.blockedUids.size} " +
                 "ipv6Off=${ipv6DisabledUids.size} " +
-                "dnsFollow=${RouteConfigProvider.isDnsFollowsChannel(context)}$scenarioSuffix",
+                "dnsFollow=$followDns$scenarioSuffix",
             level = if (success) "I" else "E"
         )
 
@@ -862,24 +874,22 @@ internal class RouteSyncCoordinator(
             saveBoot = { bootStore.save(kernel, it) },
             notify = { notifyRouteRulesChanged(context) }
         )
+        lastSync = lastSync?.copy(publication = publication)
         timings.mark("publish")
         val updated = accounting.reconcile(context, kernel, environment.channels)
+        lastSync = lastSync?.copy(accounting = updated)
         timings.mark("stats")
         runCatching {
             com.multiroute.hotspot.HotspotPolicyReconciler.reconcileFromBackground(context, routeChannels = environment.channels)
         }.onFailure {
             Log.w(TAG, "Background hotspot policy reconcile failed: ${it.message}")
         }
-        return publication.report(updated)
-    }
-
-    private fun RoutePublication.report(accountingUpdated: Boolean): Boolean {
-        if (!complete || !accountingUpdated) {
+        if (!publication.complete || !updated) {
             DiagnosticEventLog.record("RouteSync",
-                "Kernel applied: $this accountingUpdated=$accountingUpdated", level = "W")
+                "Kernel applied: $publication accountingUpdated=$updated", level = "W")
         }
         // Accounting is optional on kernels without the necessary mangle support.
-        return complete
+        return publication.complete
     }
 
     private fun readMobileDataPreferredUids(context: Context): String? {

@@ -685,6 +685,7 @@ internal class ModuleDiagnosticsCollector(
             val probeInternet = RouteConfigProvider.isFailoverProbeInternet(context)
             val probeLabel = customProbeUrl.ifBlank { "(default)" }
             val backupMap = RouteConfigProvider.getChannelBackupMap(context)
+            routeSync.lastSync?.let { sb.appendLine("• Latest route sync (this process): ${it.summary()}") }
             val activeFailover = routeSync.activeFailoverMap.value
             sb.appendLine(
                 "• Failover: enabled=$autoFailover holdOff=${holdOff}s probeInternet=$probeInternet probeUrl=$probeLabel"
@@ -693,7 +694,7 @@ internal class ModuleDiagnosticsCollector(
                 "• Backup map: ${if (backupMap.isEmpty()) "(empty)" else backupMap.entries.joinToString { "${it.key}->${it.value}" }}"
             )
             sb.appendLine(
-                "• Live failover active: ${if (activeFailover.isEmpty()) "(none)" else activeFailover.entries.joinToString { "${it.key}->${it.value}" }}"
+                "• Last applied failover: ${if (activeFailover.isEmpty()) "(none)" else activeFailover.entries.joinToString { "${it.key}->${it.value}" }}"
             )
             val cacheLines = shell.executeShellWithOutput(
                 "echo __MR_CACHE__; /system/bin/head -n 60 ${RouteRuleBuilder.RULE_CACHE_PATH} 2>/dev/null; " +

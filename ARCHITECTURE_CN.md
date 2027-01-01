@@ -89,6 +89,8 @@ MultiRoute 在 IPv4 `nat` 表中创建 `MULTIROUTE_DNS` 链（挂接于 `OUTPUT`
 
 内核执行成功后，`publishAppliedRoutes` 协调 Hook 快照、蜂窝偏好和 `RouteBootStore`，随后 `RouteAccounting` 在采样锁内核对计数器。需要两把锁时，始终先获取路由锁，再获取采样锁。发布失败与统计异常分别上报。
 
+`RouteCandidates` 使用同一份 `RouteEnvironment` 筛选并分配通道，VPN 刷新后也会同步更新热点排除列表。`RouteRuleBuilder` 分别委托 `DnsRules`、`AccountingRules` 和 `BootRestoreScript` 生成规则。诊断报告中的 `RouteSyncStatus` 只记录当前进程最近一次同步。请求数和计划数表示预期，`APPLIED` 表示内核脚本返回成功，`UNCONFIRMED` 表示执行结果未确认，可能只有部分规则生效。缓存、蜂窝偏好、开机脚本和统计结果分别显示。核对实时状态仍需查看内核规则。
+
 - **开机脚本（`/data/adb/service.d/00-multiroute-restore.sh`）**：当 Root 管理器支持 `service.d` 时生成。开机后最多等待 36 轮（每轮 5 秒）检测目标接口，就绪后应用一次 IPv4/IPv6 路由规则，并将日志以 `0700`/`0600` 权限写入 `/data/adb/multiroute/last_boot_sync.log` 后退出；若在系统启动完成后检测到主包已卸载，会自动清理残留脚本与外部运行文件。该脚本仅恢复路由规则，不会建立副 Wi-Fi 连接。
 - **无线调试自动触发（`BootRestoreWatchdog` + `WirelessAdbController`）**：无需 `service.d` 脚本或 `JobScheduler`，解锁后由 `system_server` 内的 `ACTION_USER_UNLOCKED` 与 `ConnectivityManager` Wi-Fi 回调按事件直接唤醒执行，支持开机恢复、指定信任 Wi-Fi 列表触发以及接管系统原生受信任网络自启（清除 `persist.adb.tls_server.enable`）；策略、状态与滚动日志均保存在应用私有 `noBackupFilesDir`。
 - **规则缓存（`/data/system/multiroute_rules_cache`）**：保存 UID → 接口 映射供框架 Hook 读取。
