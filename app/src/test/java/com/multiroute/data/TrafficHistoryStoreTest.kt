@@ -8,6 +8,23 @@ import org.junit.Test
 import java.time.LocalDate
 
 class TrafficHistoryStoreTest {
+    @Test fun partialFirstSampleAfterRebootInvalidatesBothBaselinesAcrossReload() {
+        val day = LocalDate.of(2026, 1, 1)
+        val proc = mapOf("wlan0" to InterfaceByteCounters(100, 0))
+        val apps = mapOf(10250 to mapOf("wlan0" to (1L to 100L)))
+        for (appFirst in listOf(true, false)) {
+            val state = TrafficHistoryState()
+            TrafficHistoryCodec.recordSnapshot(state, proc, apps, 1, day)
+            TrafficHistoryCodec.recordSnapshot(state, if (appFirst) emptyMap() else proc,
+                if (appFirst) apps else emptyMap(), 2, day)
+            val restored = TrafficHistoryCodec.decode(TrafficHistoryCodec.encode(state), strict = true)
+            TrafficHistoryCodec.recordSnapshot(restored, proc, apps, 2, day)
+            val summary = TrafficHistoryCodec.querySummary(restored, TrafficTimeRange.TODAY, day)
+            assertEquals(100L, summary.totalChannelRxBytes)
+            assertEquals(200L, summary.totalAppOutboundBytes)
+        }
+    }
+
 
     @Test
     fun initialProcBaselineDoesNotDumpPreExistingBytesAndHandlesResetsAndReboots() {

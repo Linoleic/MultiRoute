@@ -260,6 +260,13 @@ internal object TrafficHistoryCodec {
         val hourKey = Instant.ofEpochMilli(nowMs).atZone(zoneId).toLocalDateTime().format(HOUR_FORMAT)
         val rebooted = state.lastBootCount > 0 && bootCount > 0 && bootCount != state.lastBootCount
 
+        if (rebooted) {
+            // A checkpoint may cover only one source. Persist zero for known interfaces
+            // so their first post-boot sample is credited even after a process restart.
+            state.lastProcCounters.replaceAll { _, _ -> ChannelByteTotal(0L, 0L) }
+            state.lastAppCounters.clear()
+        }
+
         if (procCounters.isNotEmpty()) {
             val staleTuns = (state.ifaceToChannelKey.keys + state.lastProcCounters.keys)
                 .filter { RouteRuleBuilder.isTunnelInterface(it) && it !in procCounters }
