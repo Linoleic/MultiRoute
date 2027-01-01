@@ -12,7 +12,6 @@ import com.multiroute.cellular.CellularTargets
 import com.multiroute.data.RouteConfigProvider
 import com.multiroute.data.ScenarioStore
 import com.multiroute.model.NetworkChannel
-import com.multiroute.model.CHANNEL_DEFAULT
 import com.multiroute.model.ScenarioObservation
 import com.multiroute.model.ScenarioResolution
 import com.multiroute.model.ScenarioTrigger
@@ -488,31 +487,27 @@ internal class RouteSyncCoordinator(
             .toSortedSet()
     }
 
-    private suspend fun ensureVpnCidrTargetsReady(
-        context: Context,
-        runtimeChannels: List<com.multiroute.model.NetworkChannel>,
-        vpnChannels: Map<String, com.multiroute.model.NetworkChannel>,
-        initialTargets: List<VpnIntranetPassthroughPolicy.VpnPassthroughTarget>
-    ): Triple<
-        List<com.multiroute.model.NetworkChannel>,
-        Map<String, com.multiroute.model.NetworkChannel>,
-        List<VpnIntranetPassthroughPolicy.VpnPassthroughTarget>
-        > {
-        if (initialTargets.isEmpty()) {
-            return Triple(runtimeChannels, vpnChannels, initialTargets)
+    private data class ReadyTopology(
+        val environment: RouteEnvironment,
+        val targets: List<VpnIntranetPassthroughPolicy.VpnPassthroughTarget>
+    )
+
+    private suspend fun readyEnvironment(
+        context: Context, snapshot: NetworkUtils.ChannelSnapshot
+    ): ReadyTopology {
+        fun capture(source: NetworkUtils.ChannelSnapshot): ReadyTopology {
+            val hotspots = source.hotspot?.takeIf { it.isEnabled }?.activeIfaces.orEmpty()
+            val env = RouteEnvironment(source.channels, hotspots)
+            return ReadyTopology(env, resolveVpnCidrPassthroughTargets(context, env.channels, env.vpns))
         }
-        val cidrIfaces = initialTargets.map { it.interfaceName }.toSet()
-        val ready = getInterfacesWithDefaultRoute(cidrIfaces, cidrIfaces)
-        if (ready.containsAll(cidrIfaces)) {
-            return Triple(runtimeChannels, vpnChannels, initialTargets)
-        }
-        val pending = cidrIfaces - ready
+        val initial = capture(snapshot)
+        val cidrIfaces = initial.targets.map { it.interfaceName }.toSet()
+        if (cidrIfaces.isEmpty()) return initial
+        val pending = cidrIfaces - getInterfacesWithDefaultRoute(cidrIfaces, cidrIfaces)
+        if (pending.isEmpty()) return initial
         Log.i(TAG, "[RouteSync] Waiting for secondary VPN CIDR table readiness: $pending")
         delay(650L)
-        val refreshedChannels = NetworkUtils.channelSnapshot(context, forRouting = true).channels
-        val refreshedVpnChannels = refreshedChannels.filter { it.isVpn }.associateBy { it.interfaceName }
-        val refreshedTargets = resolveVpnCidrPassthroughTargets(context, refreshedChannels, refreshedVpnChannels)
-        return Triple(refreshedChannels, refreshedVpnChannels, refreshedTargets)
+        return capture(NetworkUtils.channelSnapshot(context, forRouting = true))
     }
 
     private fun resolveVpnCidrPassthroughTargets(
@@ -673,14 +668,8 @@ internal class RouteSyncCoordinator(
             DiagnosticEventLog.record("RouteSync", "Routing paused, persistent blocks still apply")
         }
         timings.mark("config")
-        val initialVpnChannels = runtimeChannels.filter { it.isVpn }.associateBy { it.interfaceName }
-        val initialVpnCidrTargets = resolveVpnCidrPassthroughTargets(context, runtimeChannels, initialVpnChannels)
-        val (readyRuntimeChannels, vpnChannels, vpnCidrTargets) = ensureVpnCidrTargetsReady(
-            context = context,
-            runtimeChannels = runtimeChannels,
-            vpnChannels = initialVpnChannels,
-            initialTargets = initialVpnCidrTargets
-        )
+        val (environment, vpnCidrTargets) = readyEnvironment(context, snapshot)
+        val vpnChannels = environment.vpns
         if (vpnCidrTargets.isNotEmpty()) {
             Log.i(
                 TAG,
@@ -688,14 +677,13 @@ internal class RouteSyncCoordinator(
                     vpnCidrTargets.joinToString { "${it.interfaceName}(${it.ownerPackage})=${it.prefixes.size} prefixes" }
             )
         }
-        val simInterfaces = readyRuntimeChannels.filter { CellularTargets.isSim(it.id) }
-            .groupBy({ it.id }, { it.interfaceName })
-        val vpnInterfaces = readyRuntimeChannels.filter { VpnTargets.isVpn(it.id) }
-            .groupBy({ it.id }, { it.interfaceName })
         val rawEffectiveRules = scenario.effectiveRules
-        val uidRules = rawEffectiveRules.mapNotNull { (uid, target) ->
-            VpnTargets.resolveDynamicTarget(target, simInterfaces, vpnInterfaces)?.let { uid to it }
-        }.toMap()
+        val autoFailover = RouteConfigProvider.isAutoFailoverEnabled(context)
+        val candidates = RouteCandidates(environment, rawEffectiveRules, backupMap, autoFailover) { uid ->
+            runCatching { context.packageManager.getPackagesForUid(uid)?.asList().orEmpty() }
+                .getOrDefault(emptyList())
+        }
+        val uidRules = candidates.resolvedTargets
 
         Log.i(
             TAG,
@@ -728,67 +716,8 @@ internal class RouteSyncCoordinator(
             }
         )
 
-        val channelToUidsMap = mutableMapOf<String, MutableList<Int>>()
-        val hotspotInfo = snapshot.hotspot
         timings.mark("targets")
-        val vpnOwnerPackages = mutableMapOf<Int, List<String>>()
-
-        val allVpnOwnerUids = vpnChannels.values
-            .map { it.vpnOwnerUid }
-            .filter { it > 0 }
-            .toSet()
-
-        fun packagesForOwnerUid(uid: Int): List<String> =
-            if (uid <= 0) emptyList()
-            else vpnOwnerPackages.getOrPut(uid) {
-                runCatching { context.packageManager.getPackagesForUid(uid)?.asList().orEmpty() }
-                    .getOrDefault(emptyList())
-            }
-
-        fun isVpnLoopForTarget(uid: Int, iface: String): Boolean {
-            if (iface !in vpnChannels && !RouteRuleBuilder.isTunnelInterface(iface)) return false
-            val vpnChannel = vpnChannels[iface]
-            val ownerUid = vpnChannel?.vpnOwnerUid ?: -1
-            val candidatePackages = runCatching {
-                context.packageManager.getPackagesForUid(uid)?.asList().orEmpty()
-            }.getOrDefault(emptyList())
-            val ownerPackages = packagesForOwnerUid(ownerUid)
-            val otherOwnerUids = if (ownerUid > 0) allVpnOwnerUids - ownerUid else allVpnOwnerUids
-            val otherOwnerPackages = otherOwnerUids.flatMapTo(mutableSetOf()) { packagesForOwnerUid(it) }
-            return VpnRouteLoopGuard.shouldSkip(
-                isVpn = true,
-                ownerUid = ownerUid,
-                candidateUid = uid,
-                candidatePackageNames = candidatePackages,
-                vpnOwnerPackageNames = ownerPackages,
-                otherVpnOwnerUids = otherOwnerUids,
-                otherVpnOwnerPackages = otherOwnerPackages
-            )
-        }
-
-        for ((uid, channelId) in uidRules) {
-            if (channelId == CHANNEL_DEFAULT) continue
-            if (!RouteRuleBuilder.isValidUid(uid)) continue
-            if (!RouteRuleBuilder.isValidInterfaceName(channelId)) continue
-            if (NetworkUtils.isHotspotInterface(channelId, hotspotInfo)) continue
-
-            if (isVpnLoopForTarget(uid, channelId)) {
-                Log.w(TAG, "Skipping UID $uid on VPN channel $channelId to prevent routing loopback")
-                continue
-            }
-
-            channelToUidsMap.getOrPut(channelId) { mutableListOf() }.add(uid)
-        }
-
-        val hasAnyConfiguredTargets = rawEffectiveRules.any { (uid, target) ->
-            target != CHANNEL_DEFAULT && RouteRuleBuilder.isValidUid(uid)
-        }
-        val autoFailover = RouteConfigProvider.isAutoFailoverEnabled(context)
         val probeInternet = RouteConfigProvider.isFailoverProbeInternet(context)
-        val backupCandidateChannels = if (autoFailover) {
-            ChannelFailoverResolver.collectBackupCandidateInterfaces(backupMap, simInterfaces, vpnInterfaces)
-        } else emptySet()
-
         val ipv6Caps = probeIpv6Capabilities()
         if (blocked.isNotEmpty() && (!ipv6Caps.probed || !ipv6Caps.ip6Rule)) {
             DiagnosticEventLog.record("RouteSync", "IPv6 blocking unavailable or unverified for ${blocked.size} UID(s)")
@@ -796,95 +725,14 @@ internal class RouteSyncCoordinator(
         val ipv6DisabledUids = resolveIpv6DisabledUids(context)
 
         // 2. Validate interface route tables
-        val wifiInterfaces = readyRuntimeChannels
-            .filter { it.transportType == "WLAN" && !it.isHotspot }
-            .sortedWith(policyChannelOrder)
-            .map { it.interfaceName }
-        val orderedVpnInterfaces = vpnChannels.values
-            .sortedWith(policyChannelOrder)
-            .map { it.interfaceName }
-        val hasWifiOnlyTargets = rawEffectiveRules.values.any(com.multiroute.model.PolicyTargets::isWifiOnly)
-        val hasVpnOnlyTargets = rawEffectiveRules.values.any(com.multiroute.model.PolicyTargets::isVpnOnly)
-        val hasPolicyBlockOrWifiOnly = rawEffectiveRules.values.any(com.multiroute.model.PolicyTargets::isPolicyTarget)
-        val candidateChannels = (
-            channelToUidsMap.keys +
-                backupCandidateChannels +
-                (if (hasWifiOnlyTargets) wifiInterfaces else emptyList()) +
-                (if (hasVpnOnlyTargets) orderedVpnInterfaces else emptyList())
-            )
-            .filterNot { NetworkUtils.isHotspotInterface(it, hotspotInfo) }
-            .toSet()
-        val hasOfflineBlockConfigured = backupMap.values.any(ChannelFailoverResolver::isBlockOfflineTarget)
-        val cleanup = !hasAnyConfiguredTargets ||
-            (candidateChannels.isEmpty() && !hasOfflineBlockConfigured && !hasPolicyBlockOrWifiOnly)
-        val splitVpnInterfaces = vpnChannels.filterValues { it.vpnOwnerUid > 0 }.keys
-        val plan = if (cleanup) {
-            RoutePlan.cleanup()
-        } else {
-            var routeReadyChannels = if (candidateChannels.isEmpty()) {
-                emptySet()
-            } else {
-                getInterfacesWithDefaultRoute(candidateChannels, splitVpnInterfaces)
-            }
-            if (candidateChannels.isNotEmpty() && (candidateChannels intersect splitVpnInterfaces).any { it !in routeReadyChannels }) {
-                // Network callbacks may precede installation of the VPN routing table by netd.
-                delay(650L)
-                routeReadyChannels = getInterfacesWithDefaultRoute(candidateChannels, splitVpnInterfaces)
-            }
-
-            val onlineChannels = if (autoFailover) {
-                if (probeInternet && routeReadyChannels.isNotEmpty()) {
-                    val validated = filterInterfacesWithInternet(context, routeReadyChannels)
-                    Log.i(TAG, "Failover check: usableRoutes=$routeReadyChannels, internetValidated=$validated")
-                    validated
-                } else {
-                    routeReadyChannels
-                }
-            } else {
-                routeReadyChannels
-            }
-
-            val hotspotInterfaces = if (hotspotInfo?.isEnabled == true) hotspotInfo.activeIfaces else emptySet()
-            val failoverResolution = ChannelFailoverResolver.resolveAssignments(
-                rawUidTargets = rawEffectiveRules,
-                simInterfaces = simInterfaces,
-                onlineInterfaces = onlineChannels,
-                backupMap = backupMap,
-                autoFailoverEnabled = autoFailover,
-                hotspotInterfaces = hotspotInterfaces,
-                isVpnLoop = ::isVpnLoopForTarget,
-                vpnInterfaces = vpnInterfaces,
-                wifiInterfaces = wifiInterfaces,
-                vpnChannelInterfaces = orderedVpnInterfaces
-            )
-            if (failoverResolution.fallbackRoutes.isNotEmpty()) {
-                val failoverSummary = failoverResolution.fallbackRoutes.entries.joinToString { "${it.key}->${it.value}" }
-                Log.i(TAG, "Backup failover active: $failoverSummary")
-                DiagnosticEventLog.record("Failover", "Backup failover active: $failoverSummary")
-            }
-            if (failoverResolution.blockedUids.isNotEmpty()) {
-                Log.i(TAG, "Offline fallback block active for ${failoverResolution.blockedUids.size} UID(s)")
-                DiagnosticEventLog.record(
-                    "Failover",
-                    "Offline fallback block active for ${failoverResolution.blockedUids.size} UID(s)"
-                )
-            }
-
-            if (failoverResolution.activeChannelMap.isEmpty() && candidateChannels.isNotEmpty() && failoverResolution.blockedUids.isEmpty()) {
-                Log.w(
-                    TAG,
-                    "None of $candidateChannels is currently usable (offline or unvalidated); clearing their kernel rules " +
-                        "(traffic falls back to the default network in that state anyway)"
-                )
-                DiagnosticEventLog.record(
-                    "RouteSync",
-                    "No usable candidate channels: $candidateChannels",
-                    level = "W"
-                )
-            }
-
-            RoutePlan.resolve(rawEffectiveRules, channelToUidsMap, failoverResolution)
-        }
+        val candidateChannels = candidates.interfaces
+        val splitVpnInterfaces = environment.splitVpns
+        val cleanup = candidates.cleanup
+        val online = if (cleanup) emptySet() else onlineInterfaces(
+            context, candidateChannels, splitVpnInterfaces, autoFailover && probeInternet
+        )
+        val plan = candidates.resolve(online)
+        if (!cleanup) reportFailover(plan.live, candidateChannels)
         val failoverResolution = plan.live
         val activeChannelMap = failoverResolution.activeChannelMap
 
@@ -942,21 +790,66 @@ internal class RouteSyncCoordinator(
             }
             return false
         }
-        return finishAppliedRoutes(context, kernel, rawEffectiveRules, readyRuntimeChannels, vpnChannels, timings)
+        return finishAppliedRoutes(context, kernel, rawEffectiveRules, environment, timings)
+    }
+
+    private suspend fun onlineInterfaces(
+        context: Context, candidates: Set<String>, splitVpns: Set<String>, probeInternet: Boolean
+    ): Set<String> {
+        if (candidates.isEmpty()) return emptySet()
+        var ready = getInterfacesWithDefaultRoute(candidates, splitVpns)
+        if (candidates.any { it in splitVpns && it !in ready }) {
+            // Network callbacks may precede installation of the VPN routing table by netd.
+            delay(650L)
+            ready = getInterfacesWithDefaultRoute(candidates, splitVpns)
+        }
+        if (!probeInternet || ready.isEmpty()) return ready
+        val validated = filterInterfacesWithInternet(context, ready)
+        Log.i(TAG, "Failover check: usableRoutes=$ready, internetValidated=$validated")
+        return validated
+    }
+
+    private fun reportFailover(
+        failoverResolution: ChannelFailoverResolver.FailoverResolution, candidateChannels: Set<String>
+    ) {
+        if (failoverResolution.fallbackRoutes.isNotEmpty()) {
+            val failoverSummary = failoverResolution.fallbackRoutes.entries.joinToString { "${it.key}->${it.value}" }
+            Log.i(TAG, "Backup failover active: $failoverSummary")
+            DiagnosticEventLog.record("Failover", "Backup failover active: $failoverSummary")
+        }
+        if (failoverResolution.blockedUids.isNotEmpty()) {
+            Log.i(TAG, "Offline fallback block active for ${failoverResolution.blockedUids.size} UID(s)")
+            DiagnosticEventLog.record(
+                "Failover",
+                "Offline fallback block active for ${failoverResolution.blockedUids.size} UID(s)"
+            )
+        }
+
+        if (failoverResolution.activeChannelMap.isEmpty() && candidateChannels.isNotEmpty() && failoverResolution.blockedUids.isEmpty()) {
+            Log.w(
+                TAG,
+                "None of $candidateChannels is currently usable (offline or unvalidated); clearing their kernel rules " +
+                    "(traffic falls back to the default network in that state anyway)"
+            )
+            DiagnosticEventLog.record(
+                "RouteSync",
+                "No usable candidate channels: $candidateChannels",
+                level = "W"
+            )
+        }
     }
 
     private suspend fun finishAppliedRoutes(
         context: Context,
         kernel: KernelRoutePlan,
         rawEffectiveRules: Map<Int, String>,
-        readyRuntimeChannels: List<NetworkChannel>,
-        vpnChannels: Map<String, NetworkChannel>,
+        environment: RouteEnvironment,
         timings: RouteSyncTimings
     ): Boolean {
         val plan = kernel.routes
         val failoverResolution = plan.live
         val activeChannelMap = failoverResolution.activeChannelMap
-        val vpnPkgRoutes = collectVpnPackageRoutes(rawEffectiveRules, activeChannelMap, vpnChannels)
+        val vpnPkgRoutes = collectVpnPackageRoutes(rawEffectiveRules, activeChannelMap, environment.vpns)
         _activeFailoverMap.value = failoverResolution.fallbackRoutes
         val publication = publishAppliedRoutes(
             publish = {
@@ -970,10 +863,10 @@ internal class RouteSyncCoordinator(
             notify = { notifyRouteRulesChanged(context) }
         )
         timings.mark("publish")
-        val updated = accounting.reconcile(context, kernel, readyRuntimeChannels)
+        val updated = accounting.reconcile(context, kernel, environment.channels)
         timings.mark("stats")
         runCatching {
-            com.multiroute.hotspot.HotspotPolicyReconciler.reconcileFromBackground(context, routeChannels = readyRuntimeChannels)
+            com.multiroute.hotspot.HotspotPolicyReconciler.reconcileFromBackground(context, routeChannels = environment.channels)
         }.onFailure {
             Log.w(TAG, "Background hotspot policy reconcile failed: ${it.message}")
         }
