@@ -1,6 +1,7 @@
 package com.multiroute.util
 
 import com.multiroute.data.TrafficHistoryCodec
+import com.multiroute.data.TrafficHistoryLedger
 import com.multiroute.data.TrafficHistoryState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -35,7 +36,7 @@ class StatsFirewallTest {
             val counters = StatsFirewall.sample(includeV6 = true) { binary ->
                 if (binary == bin) ShellExecResult(0, old, completedCleanly = true) else v6
             }
-            TrafficHistoryCodec.recordSnapshotBidirectional(state,
+            TrafficHistoryLedger.recordSnapshotBidirectional(state,
                 mapOf("wlan0" to InterfaceByteCounters(bytes, 0)), counters.orEmpty(), 1)
         }
         val ok = ShellExecResult(0, old, completedCleanly = true)
@@ -111,16 +112,16 @@ class StatsFirewallTest {
         assertEquals(listOf(4, 3, 2, 1), update.edits.filter { it.startsWith("-D MULTIROUTE_STATS ") }
             .map { it.substringAfterLast(' ').toInt() })
         val state = TrafficHistoryState()
-        fun record(values: StatsCounters) = TrafficHistoryCodec.recordSnapshotBidirectional(
+        fun record(values: StatsCounters) = TrafficHistoryLedger.recordSnapshotBidirectional(
             state, emptyMap(), values, bootCount = 7
         )
         val both = StatsFirewall.sum(listOf(update.counters, update.counters))
         record(both)
         record(both)
-        TrafficHistoryCodec.retireCounters(state, update.removed)
+        TrafficHistoryLedger.retireCounters(state, update.removed)
         assertEquals(1200L, state.lastAppCounters["10234:wlan0"]?.bytes)
         record(update.counters)
-        TrafficHistoryCodec.retireCounters(state, update.removed)
+        TrafficHistoryLedger.retireCounters(state, update.removed)
         // Recreated counters already exceed the old values before the next sample.
         record(both)
         val totals = state.appDaily.values.flatMap { it.values }.flatMap { it.values }

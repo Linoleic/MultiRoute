@@ -185,7 +185,7 @@ object TrafficFusionEngine {
         val minDate = when (range) {
             TrafficTimeRange.TODAY -> today
             TrafficTimeRange.DAYS_7 -> today.minusDays(6L)
-            TrafficTimeRange.BILLING_CYCLE -> TrafficHistoryCodec.billingCycleStartDate(today, billingCycleStartDay)
+            TrafficTimeRange.BILLING_CYCLE -> TrafficHistoryQuery.billingCycleStartDate(today, billingCycleStartDay)
             TrafficTimeRange.DAYS_30 -> today.minusDays(29L)
             TrafficTimeRange.ALL -> LocalDate.MIN
             TrafficTimeRange.CUSTOM -> resolvedRange!!.startDate
@@ -303,7 +303,7 @@ object TrafficFusionEngine {
             val activeIface = identity.activeInterface
                 ?: netStats.activeInterfaceByIdentityKey[identity.identityKey()]
             val liveVpns = liveChannels.filter {
-                !it.isHotspot && TrafficHistoryCodec.classifyChannel(it.key, it.interfaceName, it.transportType) == ChannelCategory.VPN
+                !it.isHotspot && TrafficHistoryQuery.classifyChannel(it.key, it.interfaceName, it.transportType) == ChannelCategory.VPN
             }
             val singleLiveVpn = liveVpns.singleOrNull()
             if (singleLiveVpn != null) {
@@ -347,7 +347,7 @@ object TrafficFusionEngine {
         fun resolveHistoryChannel(key: String): ChannelInfo {
             val live = liveByKey[key] ?: liveByIface[key]
             if (live != null) {
-                val cat = if (live.isHotspot) ChannelCategory.HOTSPOT else TrafficHistoryCodec.classifyChannel(
+                val cat = if (live.isHotspot) ChannelCategory.HOTSPOT else TrafficHistoryQuery.classifyChannel(
                     live.key,
                     live.interfaceName,
                     live.transportType
@@ -363,8 +363,8 @@ object TrafficFusionEngine {
             }
             val meta = historyState.channelMeta[key]
             val iface = meta?.interfaceName ?: key
-            val type = meta?.transportType ?: TrafficHistoryCodec.inferTransportType(iface)
-            val cat = TrafficHistoryCodec.classifyChannel(key, iface, type)
+            val type = meta?.transportType ?: TrafficHistoryQuery.inferTransportType(iface)
+            val cat = TrafficHistoryQuery.classifyChannel(key, iface, type)
             return ChannelInfo(
                 key = key,
                 interfaceName = iface,
@@ -404,7 +404,7 @@ object TrafficFusionEngine {
                 simSubId = ch.simSubId,
                 fallbackStartDay = billingCycleStartDay
             )
-            return TrafficHistoryCodec.billingCycleStartDate(today, startDay)
+            return TrafficHistoryQuery.billingCycleStartDate(today, startDay)
         }
         var netStatsVpnTotal = 0L
         var netStatsHotspotTotal = 0L
@@ -494,7 +494,7 @@ object TrafficFusionEngine {
         }
 
         // 2. Fuse History channels: virtual (VPN / Hotspot); physical only as fallback if NetStats empty
-        val historySummary = TrafficHistoryCodec.querySummary(
+        val historySummary = TrafficHistoryQuery.querySummary(
             state = historyState,
             range = range,
             today = today,
@@ -794,7 +794,7 @@ object TrafficFusionEngine {
         val startDate = when (range) {
             TrafficTimeRange.TODAY -> today
             TrafficTimeRange.DAYS_7 -> today.minusDays(6L)
-            TrafficTimeRange.BILLING_CYCLE -> TrafficHistoryCodec.billingCycleStartDate(today, billingCycleStartDay)
+            TrafficTimeRange.BILLING_CYCLE -> TrafficHistoryQuery.billingCycleStartDate(today, billingCycleStartDay)
             TrafficTimeRange.DAYS_30 -> today.minusDays(29L)
             TrafficTimeRange.ALL -> today.minusDays(29L)
             TrafficTimeRange.CUSTOM -> customRange?.startDate ?: today

@@ -14,12 +14,12 @@ class TrafficHistoryStoreTest {
         val apps = mapOf(10250 to mapOf("wlan0" to (1L to 100L)))
         for (appFirst in listOf(true, false)) {
             val state = TrafficHistoryState()
-            TrafficHistoryCodec.recordSnapshot(state, proc, apps, 1, day)
-            TrafficHistoryCodec.recordSnapshot(state, if (appFirst) emptyMap() else proc,
+            TrafficHistoryLedger.recordSnapshot(state, proc, apps, 1, day)
+            TrafficHistoryLedger.recordSnapshot(state, if (appFirst) emptyMap() else proc,
                 if (appFirst) apps else emptyMap(), 2, day)
             val restored = TrafficHistoryCodec.decode(TrafficHistoryCodec.encode(state), strict = true)
-            TrafficHistoryCodec.recordSnapshot(restored, proc, apps, 2, day)
-            val summary = TrafficHistoryCodec.querySummary(restored, TrafficTimeRange.TODAY, day)
+            TrafficHistoryLedger.recordSnapshot(restored, proc, apps, 2, day)
+            val summary = TrafficHistoryQuery.querySummary(restored, TrafficTimeRange.TODAY, day)
             assertEquals(100L, summary.totalChannelRxBytes)
             assertEquals(200L, summary.totalAppOutboundBytes)
         }
@@ -32,7 +32,7 @@ class TrafficHistoryStoreTest {
         val day1 = LocalDate.of(2026, 11, 28)
 
         // 1. First baseline: 10000 RX / 2000 TX already on wlan0 -> should NOT count into Today
-        TrafficHistoryCodec.recordSnapshot(
+        TrafficHistoryLedger.recordSnapshot(
             state = state,
             procCounters = mapOf("wlan0" to InterfaceByteCounters(10_000L, 2_000L)),
             appCounters = mapOf(10250 to mapOf("wlan0" to (10L to 1500L))),
@@ -42,13 +42,13 @@ class TrafficHistoryStoreTest {
             channelMetaByIface = mapOf("wlan0" to ChannelTrafficMeta("wlan0", "wlan0", "WLAN (wlan0)", "WLAN")),
             appMetaByUid = mapOf(10250 to AppTrafficMeta("com.example", 10250, "Example"))
         )
-        var summary = TrafficHistoryCodec.querySummary(state, TrafficTimeRange.TODAY, day1)
+        var summary = TrafficHistoryQuery.querySummary(state, TrafficTimeRange.TODAY, day1)
         assertEquals(0L, summary.totalChannelRxBytes)
         assertEquals(0L, summary.totalChannelTxBytes)
         assertEquals(1500L, summary.totalAppOutboundBytes)
 
         // 2. Same-boot delta: wlan0 grows +3000 RX / +500 TX
-        TrafficHistoryCodec.recordSnapshot(
+        TrafficHistoryLedger.recordSnapshot(
             state = state,
             procCounters = mapOf("wlan0" to InterfaceByteCounters(13_000L, 2_500L)),
             appCounters = mapOf(10250 to mapOf("wlan0" to (14L to 2000L))),
@@ -56,13 +56,13 @@ class TrafficHistoryStoreTest {
             today = day1,
             nowMs = 2000L
         )
-        summary = TrafficHistoryCodec.querySummary(state, TrafficTimeRange.TODAY, day1)
+        summary = TrafficHistoryQuery.querySummary(state, TrafficTimeRange.TODAY, day1)
         assertEquals(3_000L, summary.totalChannelRxBytes)
         assertEquals(500L, summary.totalChannelTxBytes)
         assertEquals(2_000L, summary.totalAppOutboundBytes)
 
         // 3. Interface/chain counter reset within same boot (curr < prev)
-        TrafficHistoryCodec.recordSnapshot(
+        TrafficHistoryLedger.recordSnapshot(
             state = state,
             procCounters = mapOf("wlan0" to InterfaceByteCounters(1_000L, 200L)),
             appCounters = mapOf(10250 to mapOf("wlan0" to (2L to 400L))),
@@ -70,14 +70,14 @@ class TrafficHistoryStoreTest {
             today = day1,
             nowMs = 3000L
         )
-        summary = TrafficHistoryCodec.querySummary(state, TrafficTimeRange.TODAY, day1)
+        summary = TrafficHistoryQuery.querySummary(state, TrafficTimeRange.TODAY, day1)
         assertEquals(4_000L, summary.totalChannelRxBytes)
         assertEquals(700L, summary.totalChannelTxBytes)
         assertEquals(2_400L, summary.totalAppOutboundBytes)
 
         // 4. Reboot (bootCount 10 -> 11) on next day: full new boot counters credited to day2
         val day2 = day1.plusDays(1)
-        TrafficHistoryCodec.recordSnapshot(
+        TrafficHistoryLedger.recordSnapshot(
             state = state,
             procCounters = mapOf("wlan0" to InterfaceByteCounters(5_000L, 1_000L)),
             appCounters = emptyMap(),
@@ -85,11 +85,11 @@ class TrafficHistoryStoreTest {
             today = day2,
             nowMs = 4000L
         )
-        val today2 = TrafficHistoryCodec.querySummary(state, TrafficTimeRange.TODAY, day2)
+        val today2 = TrafficHistoryQuery.querySummary(state, TrafficTimeRange.TODAY, day2)
         assertEquals(5_000L, today2.totalChannelRxBytes)
         assertEquals(1_000L, today2.totalChannelTxBytes)
 
-        val week = TrafficHistoryCodec.querySummary(state, TrafficTimeRange.DAYS_7, day2)
+        val week = TrafficHistoryQuery.querySummary(state, TrafficTimeRange.DAYS_7, day2)
         assertEquals(9_000L, week.totalChannelRxBytes)
         assertEquals(1_700L, week.totalChannelTxBytes)
         assertEquals(7, week.dailyTotals.size)
@@ -104,7 +104,7 @@ class TrafficHistoryStoreTest {
         val currentDay = LocalDate.of(2026, 11, 29)
 
         state.channelDaily[oldDay.toString()] = linkedMapOf("wlan0" to ChannelByteTotal(999L, 999L))
-        TrafficHistoryCodec.recordSnapshot(
+        TrafficHistoryLedger.recordSnapshot(
             state = state,
             procCounters = mapOf("wlan0" to InterfaceByteCounters(100L, 50L), "lo" to InterfaceByteCounters(999L, 999L)),
             appCounters = mapOf(10250 to mapOf("wlan0" to (3L to 600L))),
@@ -116,17 +116,17 @@ class TrafficHistoryStoreTest {
         assertFalse(state.lastProcCounters.containsKey("lo"))
 
         val decoded = TrafficHistoryCodec.decode(TrafficHistoryCodec.encode(state))
-        val decodedSummary = TrafficHistoryCodec.querySummary(decoded, TrafficTimeRange.ALL, currentDay)
+        val decodedSummary = TrafficHistoryQuery.querySummary(decoded, TrafficTimeRange.ALL, currentDay)
         assertEquals(600L, decodedSummary.totalAppOutboundBytes)
         assertEquals(5000L, decodedSummary.lastRecordedAtMs)
 
-        TrafficHistoryCodec.clearHistory(
+        TrafficHistoryLedger.clearHistory(
             state = decoded,
             procCounters = mapOf("wlan0" to InterfaceByteCounters(200L, 80L)),
             bootCount = 5,
             nowMs = 6000L
         )
-        val cleared = TrafficHistoryCodec.querySummary(decoded, TrafficTimeRange.ALL, currentDay)
+        val cleared = TrafficHistoryQuery.querySummary(decoded, TrafficTimeRange.ALL, currentDay)
         assertTrue(cleared.channels.isEmpty())
         assertTrue(cleared.apps.isEmpty())
         assertEquals(0L, cleared.totalChannelRxBytes)
@@ -143,7 +143,7 @@ class TrafficHistoryStoreTest {
         val appMeta = AppTrafficMeta("com.carriez.flutter_hbb", 10568, "RustDesk")
 
         // 1. Initial baseline on tun2 (lastRecordedAtMs == 0L -> proc baseline is 0)
-        TrafficHistoryCodec.recordSnapshot(
+        TrafficHistoryLedger.recordSnapshot(
             state = state,
             procCounters = mapOf("tun2" to InterfaceByteCounters(1_000L, 500L)),
             appCounters = mapOf(10568 to mapOf("tun2" to (5L to 400L))),
@@ -155,7 +155,7 @@ class TrafficHistoryStoreTest {
         )
 
         // 2. Delta on tun2 (+2000 RX / +1000 TX, app +600B)
-        TrafficHistoryCodec.recordSnapshot(
+        TrafficHistoryLedger.recordSnapshot(
             state = state,
             procCounters = mapOf("tun2" to InterfaceByteCounters(3_000L, 1_500L)),
             appCounters = mapOf(10568 to mapOf("tun2" to (10L to 1_000L))),
@@ -167,7 +167,7 @@ class TrafficHistoryStoreTest {
         )
 
         // 3. Tailscale disconnects, then reconnects on tun1 with initial counters (500 RX / 250 TX)
-        TrafficHistoryCodec.recordSnapshot(
+        TrafficHistoryLedger.recordSnapshot(
             state = state,
             procCounters = emptyMap(),
             appCounters = emptyMap(),
@@ -176,7 +176,7 @@ class TrafficHistoryStoreTest {
             nowMs = 3_000L
         )
         val tsMetaTun1 = tsMeta.copy(interfaceName = "tun1")
-        TrafficHistoryCodec.recordSnapshot(
+        TrafficHistoryLedger.recordSnapshot(
             state = state,
             procCounters = mapOf("tun1" to InterfaceByteCounters(500L, 250L)),
             appCounters = mapOf(10568 to mapOf("tun1" to (3L to 500L))),
@@ -189,7 +189,7 @@ class TrafficHistoryStoreTest {
 
         // 4. Another VPN (WireGuard) reuses tun2: must NOT bleed into Tailscale
         val wgMeta = ChannelTrafficMeta(wgKey, "tun2", "VPN · WireGuard", "vpn")
-        TrafficHistoryCodec.recordSnapshot(
+        TrafficHistoryLedger.recordSnapshot(
             state = state,
             procCounters = mapOf(
                 "tun1" to InterfaceByteCounters(500L, 250L),
@@ -202,7 +202,7 @@ class TrafficHistoryStoreTest {
             channelMetaByIface = mapOf("tun1" to tsMetaTun1, "tun2" to wgMeta)
         )
 
-        val summary = TrafficHistoryCodec.querySummary(state, TrafficTimeRange.TODAY, day)
+        val summary = TrafficHistoryQuery.querySummary(state, TrafficTimeRange.TODAY, day)
         val tsAgg = summary.virtualChannels.single { it.key == tsKey }
         val wgAgg = summary.virtualChannels.single { it.key == wgKey }
         assertEquals(2_500L, tsAgg.rxBytes)
@@ -221,10 +221,10 @@ class TrafficHistoryStoreTest {
 
     @Test
     fun billingCycleStartDateClampsEndOfMonthSafely() {
-        assertEquals(LocalDate.of(2026, 2, 28), TrafficHistoryCodec.billingCycleStartDate(LocalDate.of(2026, 3, 15), 31))
-        assertEquals(LocalDate.of(2024, 2, 29), TrafficHistoryCodec.billingCycleStartDate(LocalDate.of(2024, 3, 10), 31))
-        assertEquals(LocalDate.of(2026, 3, 31), TrafficHistoryCodec.billingCycleStartDate(LocalDate.of(2026, 3, 31), 31))
-        assertEquals(LocalDate.of(2026, 3, 15), TrafficHistoryCodec.billingCycleStartDate(LocalDate.of(2026, 3, 20), 15))
+        assertEquals(LocalDate.of(2026, 2, 28), TrafficHistoryQuery.billingCycleStartDate(LocalDate.of(2026, 3, 15), 31))
+        assertEquals(LocalDate.of(2024, 2, 29), TrafficHistoryQuery.billingCycleStartDate(LocalDate.of(2024, 3, 10), 31))
+        assertEquals(LocalDate.of(2026, 3, 31), TrafficHistoryQuery.billingCycleStartDate(LocalDate.of(2026, 3, 31), 31))
+        assertEquals(LocalDate.of(2026, 3, 15), TrafficHistoryQuery.billingCycleStartDate(LocalDate.of(2026, 3, 20), 15))
     }
 
     @Test
@@ -241,7 +241,7 @@ class TrafficHistoryStoreTest {
             }
         """.trimIndent()
         val decoded = TrafficHistoryCodec.decode(v1Json)
-        val summary = TrafficHistoryCodec.querySummary(decoded, TrafficTimeRange.ALL, LocalDate.of(2026, 12, 17))
+        val summary = TrafficHistoryQuery.querySummary(decoded, TrafficTimeRange.ALL, LocalDate.of(2026, 12, 17))
         assertEquals(4000L, summary.totalChannelRxBytes)
         assertEquals(1000L, summary.totalChannelTxBytes)
         assertEquals(800L, summary.apps.single().totalBytes)
