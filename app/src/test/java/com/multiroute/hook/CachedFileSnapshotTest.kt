@@ -7,6 +7,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 class CachedFileSnapshotTest {
 
@@ -21,7 +23,7 @@ class CachedFileSnapshotTest {
         val replacement = tempFolder.newFile()
         replacement.writeText("10568 tun1")
         assertTrue(replacement.setLastModified(file.lastModified()))
-        assertTrue(replacement.renameTo(file))
+        Files.move(replacement.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
         snapshot.invalidate()
         assertEquals("10568 tun1", snapshot.read().value)
     }
