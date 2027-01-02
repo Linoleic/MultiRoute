@@ -30,5 +30,14 @@ class CellularPreferencesTest {
         assertTrue(retry.success)
         assertEquals(setOf(10003), retry.owned)
         assertNull(ShellExecResult(0, listOf("null"), completedCleanly = true).checkedSetting())
+        assertEquals("", ShellExecResult(0, listOf(""), completedCleanly = true).checkedSetting())
+        val fromEmpty = reconcileCellularPreferences(
+            assigned = setOf(10005),
+            owned = emptySet(),
+            read = { ShellExecResult(0, listOf(""), completedCleanly = true).checkedSetting() },
+            write = { it == setOf(10005) }
+        )
+        assertTrue(fromEmpty.success)
+        assertEquals(setOf(10005), fromEmpty.owned)
     }
 }

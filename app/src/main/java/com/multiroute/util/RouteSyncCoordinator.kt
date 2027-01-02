@@ -899,7 +899,7 @@ internal class RouteSyncCoordinator(
         direct.getOrNull()?.let { return it }
         // Settings.Secure may also return null on provider failure. Confirm absence.
         return shell.runCommand(
-            "${RouteRuleBuilder.SETTINGS_BIN} get secure ${RouteRuleBuilder.MOBILE_DATA_PREFERRED_UIDS_KEY}",
+            "${RouteRuleBuilder.SETTINGS_BIN} get secure ${RouteRuleBuilder.MOBILE_DATA_PREFERRED_UIDS_KEY} 2>/dev/null",
             timeoutSeconds = 3
         ).checkedSetting()
     }
